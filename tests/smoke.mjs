@@ -18,6 +18,10 @@ const cell = async (fx, fy) => {
 
 try {
   await b.send('Page.navigate', {url: pathToFileURL(at('../index.html')).href}); await b.wait(1500);
+  // 内置示例图按钮可直接加载
+  await click('#trySampleEmpty'); await b.wait(800);
+  assert.ok(await laid() > 0); ok('内置示例图一键试用');
+
   await b.upload('#file', at('sample.png')); await b.wait(1500);
   assert.ok(await laid() > 0); ok('上传后生成地砖画');
 
@@ -40,6 +44,17 @@ try {
   await click('#redo2'); assert.equal(await laid(), before - 1);
   await click('#undo2'); assert.equal(await laid(), before); ok('画笔、撤销和重做');
 
+  // 笔刷大小 2x2 与左右对称画笔
+  await click('[data-bs="2"]');
+  await cell(.5, .45);
+  assert.equal(await laid(), before - 4);
+  await click('#undo2'); assert.equal(await laid(), before);
+  await click('[data-bs="1"]');
+  await click('#sym');
+  await cell(.35, .45);
+  assert.equal(await laid(), before - 2);
+  await click('#undo2'); await click('#sym'); assert.equal(await laid(), before); ok('笔刷大小与左右对称画笔');
+
   // 像素图下选画笔应自动切回地砖效果，不会隐形修改
   await click('[data-v=pix]');
   await click('[data-t=brush]');
@@ -61,6 +76,20 @@ try {
   await click('[data-t=fill]'); await click('#brush button'); await cell(.5, .45);
   assert.ok(await laid() < before - 1); await click('#clearOver'); assert.equal(await laid(), before); ok('同类全换和清掉手动修改');
 
+  // 画面微调（亮度 / 翻转 / 旋转 / 重置）与远景缩略图
+  assert.equal(await b.ev(`return document.getElementById('minimap').hidden`), false);
+  assert.ok(await b.ev(`return document.getElementById('mcv').width`) > 0);
+  await click('#mini');
+  assert.equal(await b.ev(`return document.getElementById('minimap').hidden`), true);
+  await click('#mini'); ok('远景缩略图');
+
+  await set('bri', 15);
+  await click('#flipX');
+  await click('#rot90');
+  assert.equal(await b.ev(`return document.getElementById('rot90').textContent`), '旋转 90°');
+  await click('#resetAdj');
+  assert.equal(await b.ev(`return document.getElementById('bri').value`), '0'); ok('画面微调与翻转旋转');
+
   // 抖动、色域适配、杂点清理、快捷尺寸、紧贴裁剪、网格线、材料高亮、主题切换
   await click('#gamut'); assert.ok(await laid() > 0); await click('#gamut');
   await click('#clean'); assert.ok(await laid() > 0); await click('#clean'); ok('色域适配与杂点清理');
@@ -81,6 +110,18 @@ try {
   assert.equal(await b.ev(`return document.documentElement.dataset.theme`), 'dark');
   await click('#themeBtn');
   assert.equal(await b.ev(`return document.documentElement.dataset.theme || ''`), ''); ok('浅色/深色主题切换');
+
+  // 互动施工打卡与逐行标尺
+  await click('[data-v=plan]');
+  assert.equal(await b.ev(`return document.getElementById('planBar').hidden`), false);
+  await click('#rowNext');
+  assert.ok((await b.ev(`return document.getElementById('planProg').textContent`)).includes('当前第 1/32 行'));
+  await click('#rowDone');
+  const progAfter = await b.ev(`return document.getElementById('planProg').textContent`);
+  assert.ok(progAfter.includes('已铺 1/32 行') && progAfter.includes('当前第 2/32 行'));
+  await click('#planReset');
+  assert.ok((await b.ev(`return document.getElementById('planProg').textContent`)).includes('已铺 0/32 行')); ok('互动施工逐行标尺与打卡进度');
+  await click('[data-v=tile]');
 
   // 清空宽输入框不应触发 1x1 破坏状态
   await b.ev(`const e=document.getElementById('w');e.value='';e.dispatchEvent(new Event('input'))`);

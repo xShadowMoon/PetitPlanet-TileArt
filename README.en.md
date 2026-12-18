@@ -42,13 +42,13 @@ Mirror (GitHub Pages, may need a VPN in mainland China): <https://xshadowmoon.gi
   <img src="docs/screenshots/02-steps.png" alt="Original picture, pixel art, tile preview" width="900"/>
 </p>
 
-- **Detail keeping**: small features such as eyes and outlines survive the downscale. The strength is adjustable.
-- **Difficulty control**: limit the number of path types (2–24).
-- **Background removal**: automatic, plus magic wand, eraser and restore brush.
-- **Path selection**: 29 paths and 27 prints. The one path known to be gacha-only is off by default.
-- **Manual editing**: brush, eyedropper, area fill, replace-all, undo and redo (`Ctrl+Z` / `Ctrl+Y`). The preview stays in view while you scroll the settings.
-- **Easy checking**: hold to compare with the original, show grid lines, click a path in the material list to highlight it.
-- **Export**: building plan, tile preview, pixel art and a copyable material list. Projects can be saved and reopened.
+- **Auto-crop & clarity**: trims letterbox bars and large margins automatically, plus detail keeping, adaptive lightness gamut mapping, edge-preserving despeckle, and CIEDE2000 matching.
+- **Image adjustments**: collapsible brightness, contrast, saturation, horizontal flip, and 90° rotation controls.
+- **Difficulty control**: limit the number of path types (2–24), with quick size presets (`40 / 64 / 96 / 128`).
+- **Background removal**: automatic (handles two-layer borders), plus magic wand, eraser and restore brush.
+- **Path selection**: 29 paths and 27 prints, saved locally. The gacha-only path is off by default.
+- **Manual editing**: `1×1 / 2×2 / 3×3` brush, horizontal symmetry, eyedropper, connected flood fill, replace-all, undo/redo (`Ctrl+Z` / `Ctrl+Y`), gridlines, distance minimap, and hold-to-compare original.
+- **Interactive building & export**: click any material to highlight its cells; interactive row ruler & progress tracking in the building plan view; export building plan, tile preview, pixel art, copyable material list, and save/load project `.json`.
 
 <p align="center">
   <img src="docs/screenshots/03-plan.png" alt="Cell-by-cell plan with row and column numbers and a material list" width="760"/>

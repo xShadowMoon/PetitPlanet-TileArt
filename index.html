@@ -32,17 +32,23 @@ label{font-size:14px;color:var(--mut)}
 .drop.on{background:var(--drop-on)}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 input[type=number]{width:84px;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-input[type=range]{flex:1;min-width:120px}
+input[type=range]{flex:1;min-width:100px}
 button{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
 button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
 button.sm{min-height:34px;padding:4px 10px;font-size:13px}
+button.sm.on{background:var(--grass);border-color:var(--grass);color:#fff;font-weight:700}
 button:disabled{opacity:.45;cursor:not-allowed}
-button:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:focus-visible,input:focus-visible,.drop:focus-visible,summary:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .hint{font-size:13px;color:var(--mut);margin:6px 0 0}
 .chk{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);min-height:36px;cursor:pointer}
 .chk input{width:20px;height:20px}
 .chk-sm{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--ink);cursor:pointer;white-space:nowrap}
 .chk-sm input{width:16px;height:16px}
+details.fold{margin-top:8px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg)}
+details.fold summary{cursor:pointer;font-size:14px;color:var(--ink);font-weight:600;user-select:none;padding:2px 0}
+details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.adj-row{display:grid;grid-template-columns:46px 1fr 34px;gap:6px;align-items:center;font-size:13px}
+.adj-row span:last-child{text-align:right;color:var(--mut);font-variant-numeric:tabular-nums}
 .pal{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;max-height:300px;overflow:auto;padding:2px}
 .pal label{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;color:var(--ink);text-align:center;cursor:pointer;border-radius:8px;padding:4px;border:2px solid transparent}
 .pal label.sel{border-color:var(--grass)}
@@ -54,12 +60,21 @@ button:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid v
 .tabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center}
 .tabs button{border:0;background:transparent}
 .tabs button.on{background:var(--grass);color:#fff;font-weight:700}
+.planbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--bg);font-size:13px}
+.planbar[hidden]{display:none}
+.planbar .prog{font-weight:700;color:var(--deep);margin-left:auto}
+.stage-wrap{position:relative}
 .stage{position:relative;overflow:auto;min-height:340px;max-height:58vh;display:grid;place-items:center;background:var(--stage);padding:12px}
 .stage canvas{image-rendering:pixelated;max-width:none}
-.stage.paint canvas,.stage.crop canvas{touch-action:none}
-.stage.paint canvas{cursor:crosshair}
-.stage.crop canvas{cursor:crosshair}
-.empty{color:var(--mut);text-align:center;padding:40px}
+.stage.paint canvas,.stage.crop canvas{touch-action:none;cursor:crosshair}
+.stage.panning,.stage.panning canvas{cursor:grabbing!important}
+.stage.pan-ready,.stage.pan-ready canvas{cursor:grab!important}
+.minimap{position:absolute;right:14px;bottom:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 4px 16px rgba(0,0,0,.18);display:flex;flex-direction:column;align-items:center;gap:3px;z-index:2;pointer-events:none}
+.minimap[hidden]{display:none}
+.minimap canvas{display:block;border-radius:4px;background:var(--stage)}
+.minimap span{font-size:11px;color:var(--mut);line-height:1}
+.empty{color:var(--mut);text-align:center;padding:40px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.empty[hidden]{display:none}
 .stats{display:flex;gap:18px;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line);font-size:14px;color:var(--mut)}
 .stats strong{color:var(--ink);font-size:20px}
 .list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;padding:10px 14px;max-height:176px;overflow:auto}
@@ -80,6 +95,7 @@ button:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid v
 .tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
 .tools.grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .tools button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+.brush-opts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .brush{display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;max-height:180px;overflow:auto;margin-top:8px;padding:2px}
 .brush button{min-height:0;padding:2px;border:2px solid transparent;background:none;border-radius:6px}
 .brush button.on{border-color:var(--acc)}
@@ -107,7 +123,7 @@ button:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid v
   <input type="file" id="file" accept="image/*" hidden>
   <label class="chk" style="margin-top:6px"><input type="checkbox" id="autoCrop" checked>上传时自动裁掉黑边/大留白</label>
   <p class="hint" id="cropHint">上传后，在「原图」里拖一个框可以只用图片的一部分。</p>
-  <div class="row" style="margin-top:6px"><button type="button" class="sm" id="cropSubject">紧贴主体裁剪</button><button type="button" class="sm" id="resetCrop">不裁剪（用整张图）</button></div>
+  <div class="row" style="margin-top:6px"><button type="button" class="sm" id="trySample">用示例图试试</button><button type="button" class="sm" id="cropSubject">紧贴主体裁剪</button><button type="button" class="sm" id="resetCrop">不裁剪</button></div>
  </section>
  <section>
   <h2><b>2</b>大小</h2>
@@ -128,6 +144,19 @@ button:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid v
   <label class="chk"><input type="checkbox" id="clean" checked>清理孤立杂点（让色块更干净，不伤细线）</label>
   <label class="chk"><input type="checkbox" id="dither">抖动（颜色过渡更细腻，但更难铺）</label>
   <label class="chk"><input type="checkbox" id="grass" checked>草地也算一种颜色（不铺的格子）</label>
+  <details class="fold" id="adjFold">
+   <summary>画面微调（亮度 / 对比度 / 饱和度 / 翻转）</summary>
+   <div class="fold-body">
+    <div class="adj-row"><label for="bri">亮度</label><input type="range" id="bri" min="-40" max="40" value="0"><span id="briv">0</span></div>
+    <div class="adj-row"><label for="con">对比度</label><input type="range" id="con" min="-40" max="40" value="0"><span id="conv">0</span></div>
+    <div class="adj-row"><label for="sat">饱和度</label><input type="range" id="sat" min="-50" max="50" value="0"><span id="satv">0</span></div>
+    <div class="row">
+     <button type="button" class="sm" id="flipX">水平翻转</button>
+     <button type="button" class="sm" id="rot90">旋转 90°</button>
+     <button type="button" class="sm" id="resetAdj">重置微调</button>
+    </div>
+   </div>
+  </details>
  </section>
  <section>
   <h2><b>4</b>去背景</h2>
@@ -151,20 +180,43 @@ button:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid v
   <div class="tools grid2">
    <button type="button" data-t="brush">画笔</button><button type="button" data-t="pick">吸管</button><button type="button" data-t="bucket">区域填充</button><button type="button" data-t="fill">同类全换</button>
   </div>
+  <div class="brush-opts">
+   <span style="font-size:13px;color:var(--mut)">笔刷大小</span>
+   <div class="row" id="brushSizes" style="gap:4px">
+    <button type="button" class="sm on" data-bs="1">1×1</button><button type="button" class="sm" data-bs="2">2×2</button><button type="button" class="sm" data-bs="3">3×3</button>
+   </div>
+   <label class="chk-sm"><input type="checkbox" id="sym">左右对称</label>
+  </div>
   <div class="cur" id="cur"></div>
   <div class="brush" id="brush"></div>
   <div class="row" style="margin-top:8px"><button type="button" id="undo2">撤销</button><button type="button" id="redo2">重做</button><button type="button" id="clearOver">清掉手动修改</button></div>
-  <p class="hint">点一种路面（第一个是草地 = 不铺），再到「地砖效果」里点或拖。吸管拿画里已有的路面；区域填充替换连在一起的同种格子；同类全换把全图同种路面一起换掉。Ctrl+Z 撤销，Ctrl+Y / Ctrl+Shift+Z 重做。</p>
+  <p class="hint">点一种路面（第一个是草地 = 不铺），再到「地砖效果」里点或拖。支持笔刷大小与左右对称；Ctrl+Z 撤销，Ctrl+Y / Ctrl+Shift+Z 重做，按住空格可拖动画布。</p>
  </section>
 </div>
 <div class="view">
  <div class="tabs" id="tabs">
   <button type="button" data-v="orig">原图</button><button type="button" data-v="pix">像素图</button><button type="button" data-v="tile" class="on">地砖效果</button><button type="button" data-v="plan">施工图</button>
  </div>
- <div class="stage" id="stage"><div class="empty" id="empty">先在左边上传一张图片</div><canvas id="cv" hidden></canvas></div>
+ <div class="planbar" id="planBar" hidden>
+  <button type="button" class="sm" id="rowPrev" title="上一行（方向键 ↑）">↑ 上一行</button>
+  <button type="button" class="sm" id="rowNext" title="下一行（方向键 ↓）">↓ 下一行</button>
+  <button type="button" class="sm" id="rowDone">✓ 标记本行已铺</button>
+  <button type="button" class="sm" id="rowClear">隐藏标尺</button>
+  <label class="chk-sm" title="开启后点击施工图某一行直接切换已铺状态"><input type="checkbox" id="planClickDone">点击行直接打卡</label>
+  <span class="prog" id="planProg"></span>
+  <button type="button" class="sm" id="planReset">清空进度</button>
+ </div>
+ <div class="stage-wrap">
+  <div class="stage" id="stage">
+   <div class="empty" id="empty"><span>先在左边上传一张图片</span><button type="button" class="sm" id="trySampleEmpty">用示例图试试</button></div>
+   <canvas id="cv" hidden></canvas>
+  </div>
+  <div class="minimap" id="minimap" hidden><canvas id="mcv"></canvas><span>远景预览</span></div>
+ </div>
  <div class="zoom">
   <label for="zm">缩放</label><input type="range" id="zm" min="1" max="24" value="8"><span id="zv"></span>
   <label class="chk-sm"><input type="checkbox" id="grid">网格线</label>
+  <label class="chk-sm"><input type="checkbox" id="mini" checked>远景缩略图</label>
   <button type="button" class="sm" id="cmp" title="按住对比原图">按住对比原图</button>
  </div>
  <div class="hov" id="hov" aria-live="polite"></div>
@@ -178,56 +230,30 @@ button:focus-visible,input:focus-visible,.drop:focus-visible{outline:3px solid v
 </main>
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle"><div class="box"><div class="mhead"><div><strong id="mtitle">长按或右键图片保存</strong><div class="hint" id="msub" style="margin:2px 0 0">已尝试自动下载；若未触发，可长按或右键下方图片保存</div></div><button type="button" id="mclose" class="sm">关闭</button></div><div class="mbody"><img id="mimg" alt="生成的图片"><pre id="mtxt" hidden></pre></div></div></div>
 <script type="application/json" id="palette">[{"id": "path-overgrown-dirt", "name": "野趣沙土路", "rgb": [192, 173, 137], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-rustic-dirt", "name": "原始沙土路", "rgb": [235, 163, 107], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEG0lEQVR42l2WwY4sWQ1Ez3HmG5AYEHuQ+MH5q/k2JIQEm5GAx1Q6WNi3qkV2Sd2dlelrh8MR9p8///RKPwkdbAUksa5E5dIqSSBUoRLhkipLwgVC9/M8nUYCFnUhd4RognFCk8YEmgiVhAIUTQhgOlaCxXxFYWPoEEInob2TCM5DGxytDiQyNzZhKGkIAZOIxgqIWprJbU5KuLvn+JqTtbBNGyJKCxQbJpOvBAjwYKUNqHVX5Hk90HR4mnuSKYk2gUBjqbJXT4lEkkkSinTzsjOVUlXKppXsu3fZoRIiNGGKUCthHpxXFu7zakdZtBGqn70DA3oocz9dVfOOCtakMJ9JvaQsqJDOtPlE33K0sch0Oz34dKy//uv6bxaCktJLLimdz6VlYVF77MQMSRh6d05hCcNK+N787d9Vv/xqUpORWlIT+HNN9GIiqzgdPvG3KIh6JqC+t//47v3nH/tbLRR90K3hJIELi/k7JAhaPSjktH/61FKVqoDN7749f/qx7z/+JtOkuCVLnoCUM30n29MSoCahNoSpqMO1Twwvf/vNH6rvZO/ljaMA3eTy0jiQhz5TzpkCSdpIbNDWpQEhMXD3/NNkswuOZJBnO5B0P88BmvOL7dGws3mBGa5CTJN4d4eYg//Ml9CQhFenYtLJ1DfUnLkCatBKeijbjlSke6bqnt41e/CUNkFCku7OxPqkPqR4D/oZSDkQz5vBcE/MHavpdt69pGkdVTvd0YWGdyumz3u6GbKMAHKXeNlvEXP1aNHYvBXLsPiduF/7MT95fzM3uBVD6ZZeNXLc3W8AJqyMkIxm5aNnsO9nR2nMYYC5j5YAY1FVofvF/12aA0+QdnVRqArG8GoO2uIkeOcTAauGlsavknvqHt8Lq7gAFloZ5O0V3iFqhNwV6sg9M9QzwGrO/EKSZ9kAeq+oT2kp0iGS2mx+feXv/ymLW99KQ/eDLThTuF49nR83Mt1VDFJj1I4djPL5GfJfvqfxdhiFOXb9Jty4JYQ+AtrjJSPKFHR49ej8FLQYfrv8yx+S9J1+WrSGREl2qvvY0jAp9bVZbyvd5aPWxexszfL7HwBuq4ayvleFQ2wOdRn93eZS02DpfPz6kGFUjCFa4+11jRh+WJ2TjmfuxxhFLMcStrp8nbocC/9YBPd5cjO2akTEQ/rZzD7oaHkk4gjQCMwcfPRqYPGWPE33J6+61hirqCH41o5SDjNnGujZzA7TRxU7etTtTtLNWNj1gZ7I2tkUuyCtNibW0Q8rFUdEpDo5yyQkd/dwfETbWW+zGzC9smk2XIZTb16ecbmoHt9Mj2oWdLJS8baSpocl7kJ17ao2OyM1QEV2j6mVhGprKH5dwwdJhdzreWvXfcR4JJT0dOtt/PW127vK15etNWa6BNGi/geY/Bw1GaoTVgAAAABJRU5ErkJggg=="}, {"id": "path-tilled-soil", "name": "耕种土路", "rgb": [145, 90, 40], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAADm0lEQVR42nWWUZbsNAxEbymZd2Ah7IldsVk+eNDW5cN2ku6BzJzTaacjy1WlkvLH778lhxCAhAZCRAIyr8Q2+8t8kgBCHJ1udIVIJBYCZ5L5a6Dmc663mTGD19LeBBCBDDOkc6dyxLB2O+d63e8FXJuyD0ZcyWaFnreBvjYy0Q5KiSFUONfv5qldt+4glfl+5Mpe7l3mORI7kGAMRAJFgidJwrdzoHP1sRRyRb+uInqIYnJokEzgIXWG0BP+ZyhSEVESpKBnzj7TJ1LBCmikILXJSOC8j+oE+QEzm4mLkWttHcaJbRIS6EnB4/KcqPumjACtak2+p3gn/89jPmV7ye35PB/Q7PWW1tZ/ZHAl1d9jPzXbj/BLO3DeB38coUXpKZ7OGQlOnfUGMSvl/bfkeml5Xue968JejU5edx1cn0Yoby3JM0BBB6FqY3lu0TwhNaiJCVRN+g2r/laZaowyOKbEi0Hiqj+L4Nzg5miFqf7GH9+INC2dH379Ujnw5fgLXxPg/V7OSUfeJVBJIuqF6zJDwCK9QD/48evx9UtC/GIc/v1n9LaZUDpt5L/EdIunPyS0fbTqOBMqpJLjizo2N+mm5XRWsR+im7kr78+2u66c7PTIcaDRMUb3iE8Zed6++1DLu+y26TwIKdJBHOPvs6J0jzF++hoVcttYnZjh8uM3j+Tj5sHC/n5Iv36O8cJI65jGUWWBjXqCTcr/q9DLuLjT2J5eE8t+aS+tFJDRIR6h7VMaS5P0Yw8/vDUXeG8fRAwrw1B2YROwS6FQGfraNRnvnjI7x+4YV1/aCdRHLj51lim9SXKvJmm4OloCVnbvyGXEy3mKWCsF39Gs44rmuUVto1ipSjaYmV1wY6LbjjIZIIEaszFv6FJfR6mj23ACPc+qoWo1j22ZGPNoXz5sZbWzFGl68RJhjN4e77n6/BoUUlDgZ2P6RvzVuCUhlZKR2Rb71bcez8JgUyRVy5FGP1rHHCs+XC+Pf0gLlHmBsR51fwJVwVwdxTl77JzdgskloWki1nN+mW0qc2zZTkBxLmKi3fTs4pmjV+6hbg0euUwE6E5yCbpbY66ZzjWXnb2Mq12GOS1usT1HwWtM8kP0y/vSy0X6qgx3vZwufPON0Z626J5S2j2cJqjWc8SZ5dmPCM1Iz7GFB4u5WoVEuabYWWBRTG+Ip2nPkZSHZcKaUtfwO0v32osbXB8jqemnuS8pz+pjKX+eOq62CP8CBqd5lg1iOU4AAAAASUVORK5CYII="}, {"id": "path-blue-board", "name": "蓝色棋格路", "rgb": [149, 171, 195], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-classic-basketweave-brick", "name": "经典木纹砖路", "rgb": [194, 167, 166], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFGUlEQVR42lVWS7IbxxHMzOoBwEdKITmk+6+98F18FQfJBwymK9OLHoB2Y4EIYKa++Wn++1//LBIIASAJ1nECilQSu2P/3LtVf//j99tWR/vH5+P+2Im0w3H548/ftm3Mmft/vvv+M8exH123y2ACBExCIAFAEgICwHESJ0naNlViFW1IHCKBJBRIMmZMNGMwYkiMR1skgMSJEYIMjCBIgHQ6jn0/5kbCRgqESJACijSC9S6yDgIA7YzariST5hrPa0QBARhIGR3HathxNywRIBCAyBqtHSpJ4rTjOAA1rpcLYpvrSfAMH2DVEcsVI8/ZPTsJkoBIkHj1GcRBZQ2i3UISFzmmm4nba895fXJ2C6+igO4GEjAk/D/V4Gz8fAV8/2Fk3B87gcQg0O+4Xh04aTt2wMd+jFEhAwYBSYkI2jj7OrMG6LXSYw4hes8RiX0mWA/bXH3ABQvl2HHOweBV+Gp5oRAB9n3fZyMZo0pEEtigI8VOBDCAowSOAdixAGfNJ8mcLS7GvINjpZt9HMcBcgTM6oAKCAFcARCcG0iIIOwkPlMkiW2+gOecwMsbXgCA8f379xJ9FvB69aSc4/h1ju7tyweqIqWN0IGI1et7OGeOgNScPbw/QMQLfIgNACLAuO0ghkM3ZnK52jBowoATh6+g8YI1GOdcUjyGpDR0LipFApTiNFE6Gdpk0Yx7vQyFBF/wgACB/L/NAyRGA4ECBH6jmsaC6ol6rKqZ5GjvbSTTABXCMZJ2jkVgp6mU4gowDpMJwHDUUBF2JlCXrZDp7n2OSxUyZjfrsT9DArbDquTc577vx0EAE8DtBhuannMIZAAyNS4f102azzmljz++itn34/PH/ct2K+KY8/M5WapSQFXGVjwRsXgWkuN2Qa4WvT/zeAwgggFGKKlKFlUaY5DYjG2b21ZCkqoN2i7jsuHUIZ8yj8A0LHBJaokqEhrdZsJaqnWWAf5SGYAgRWkAcz73XYhEhAtHeAkrAhJr80d7zvT0cBtcwmG3V36Cwan45PlVVen8+PF93zRKohZpX7WQAAhRAPf7fT/m7DnyS3JfVnFijXiFBiDwfKJbmoS0OAaeqkoAZEiZYGVuNJQBMC92L8bbfOFY7wZACFyagyWnWT+Dv1LxJGlIlVBsjNU9ybcJnJQOAYKiRBXFIKQOZ7cmKZyeKZPSGixJmA72VCcdDkpkIIYKBEqyVwvEig4SEhPVGEPcilqJ144kaS2BEkIY6o5breHEsVDQUpSQAuglCSTEpdCBSF4u43rdahRFUSSkkkQwzHIiBNfbBuLx+Rgv5zp1+XVgL4qGZPy+CyAQqli1QEMuMAgkl/bCAIdEqarGKVhvTQ8SB8u21h6VhVoJ4Dz6eM4YVVqmIUW97he9IACwaYrHcw4vQ4ISOulkOY4NZ8FmSR+Xm9txJ4IJLQiHcbgY+oI1yISJBtYFhC/5XNUGfaorA6ZjkgIAilUaRUnSm4aLZ0v5eHKf6m2OTjrhWmOnGSKzU93dJtlt28NK2wtbL0DbEbW8hCc/CZ7EWK4wjhAcANwp9jJgYxb3tdtjf3rm2DYRP+/353GoGAdUkAWkM9iSZUmqpWHPxzG+fny5jEL8IjuWwzDR4xHwuoBxzCTy/LjdPm7XGnw++/k8qHVfUW3jdh0gn/vRn3cBPSeA8ddvl1F1akn8Mu6lSotfstvufabq8u3bx+0yjHx+7g9F65Kn8e33r7frpduf/OEcnPOAcdn+C8jF+07AuAh9AAAAAElFTkSuQmCC"}, {"id": "path-classic-mosaic-brick", "name": "经典拼花砖路", "rgb": [204, 200, 192], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-cobblestone", "name": "广场石砖路", "rgb": [162, 161, 151], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFmklEQVR42jVWS5YkuQ0DQEZkZlU/r3xoH8W38JnGM66uDImAF1GjjRZ6+pH48T///tfX9p/71PkhFYmiZ/bv7z1hAkrdB8XE9XidXfb+63+/146qSNbxkDSZ5+ujj8dsA0n8/v5a19UMSAUIAKK6C569EoNNhAgllWZAwMne2wlUYAGhRJXf1/X9PXYiAPFca3nvBsHAe5kXc+zE8VrjBCQIkCSI7Ot7rXf16cQBVABAJkDs/f76/kKfUBFFxOvNoKkiBjPJApg9hukIZQAJCCBIMtde1quOPkIt3EtAJqiAAGMgIXMcvaa8p6uKNA3GnAGgEiQCFGEQAUKI6uoIEAnc/yNgSVSBzSqxAVS3urA0WW2PZ+IdcW+QJCsUQoKgSigSSMKAxs8KQEoCAnuWM0CRBKkqUmTg3V+L3zsmRQVJYheLgG2LJDF7zczMBjqBHSReF6oGid8OZkZFCSSlkthV6e73858bX1h/IgEA0AnHs9ZkLM7dAsR2dQLMzKydHU8CMCGIEAWIJEncpXt+/Go+fsEMv5BNKIAde83a1MEQ934QDgoA7BlbUlcHyAzAAcAiSN3fBtXVR1eV1Ly7St5ITwxQpEQbHgdwQFAAEN4QIjweG2BIkRClIhkgVMju4+xjqTvvyxlSCGADCLD3zGQcAFZoewwkCKBr7xk7uvngjK0rWaN47Pn4/GyqwMrAKwSISTJ2oBXvbeCucwiKYioJzCtj56ZjYpWez4/Hx4sgydh7/e5SA0TAUDx4MyvDYOyVnfzULY66z8eHSrNnr3WXBkgyCJyoj8fjgwEJZJa2jc4seCckRCIJGBUJYgIEcUI7dEiKBaWqMIDtcRIAhbY9Ht9sJRAJ7j/++8e8f9tTP/yMpAC0+XPC8H5gmgB/eOZqiD07NpLcAJy9ZjYoqWBkdv/+WtlbMQU4JIpwppTz8ylmZgflvasbAjD0iHl8PHWemWXIttc4XnsBJjAGPDNX9/EKkbWbEZnZ9E54vl76/FWC7UDee62/tRiJuh9P9ZEqgHF2Zduc3VUAiBgG1TdIAFWVBCeOSagefTxu/DFh155tZyUeb6AHODoUEtCg4bExosCKYSdoZQbYnvcakRnbtodJs0mKQRJFe/b2zKx9DYWJDIQJACWzru+9pD4KLAUYSQ2wqvg6DlgkTAczwln8GUlIgLRyHc/HQ7UcK+NhguC2HK/lsepaYJVEnM9Hhyzp9fn8PFm83c5r9vdoCJKJSAS+ZfLsUhf3/A7ghLfZ3tcQwM80oehBI7YNoqtaIhkH5JWYul2TACBKtxwnse0Mb6oBt3wSACgRYZWIJNOzF+HIhID4fqgIJJ5AYchIkHDbp0DB6/3la5dKJRKZrcyPUxH3fu+r3+/fRfMQUYhuTInxfn9fb1KUqgsMZpG5iQZ7f39vv7vU56OPmuvyHhbAAlXVMcarb6mCg1t3RElJ4PHaQKQ66kXHe6h73GY8mORugx5IHFcooKqqD1tIdZFIBqS6+kyikmOCzMQTxDOSfnJDMs54kIEN0rNn2r5DmkqUNI4dkL1sBO/l7zVHrjgh93pf633HHwTek8JMiCxPxu/rPQ5YJgh4btVbt3KFALj2UnePUbfOk05uM1p7thH2HbwCISDTncdZiWadVbMHlMgmVZqz9Xp1t9Sqeqzd78Vmpkofz+fnx6tVCMcj4FpZ3wOKKnXDfpz9+XlUHXvNPlsCxnd0KcLE46x//Hodx0l2H48d/PHXamAAkhaCxDNJeIceJkCpqgSC0I1uMiJJIY6TZLw9y25H9m1ok5B0J7THe2Ytc+4wexvy36nRIBIn2TvdvKORCBK3he+9Z6/z0WPSlIjJ9jV7OkFmbisOLOrmrmc886OtRDzxqqXuBrBnd+n1POs8j/OZmfe7z6NBBQxqjdd7zZ7/A52wGyDfdIsqAAAAAElFTkSuQmCC"}, {"id": "path-diamond-mosaic-brick", "name": "菱形拼花砖路", "rgb": [187, 205, 204], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-fan-shaped-brick", "name": "扇形拼砖路", "rgb": [192, 153, 117], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-green-board", "name": "绿色棋格路", "rgb": [169, 204, 198], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-herringbone-clay-brick", "name": "波纹陶土砖路", "rgb": [189, 160, 148], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-park-stone", "name": "公园石板路", "rgb": [140, 130, 127], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-pink-board", "name": "粉色棋格路", "rgb": [213, 166, 185], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-yellow-board", "name": "黄色棋格路", "rgb": [217, 187, 154], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-floral-brick", "name": "花径砖路", "rgb": [135, 101, 95], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFBUlEQVR42k2WWZJjtxVETyZAVpXaUju8SC/Ae/EyLbWjVRP5kOkPPJbMLwbwMN2crv79r39KFP14Xf/47dfnp0tB8Pp++7zf/v7L9TKU8vP13W8/vs+jDfRAP/P0y7fnlwuiRkf9n/e8XK8vU7Zf7/njPWOM+fO9NsCxsC2J1pbsj/v6/efHsNIe92WuK9emqIE7fkIVQimItfr7f9+tWlrl4yge8+Kn4TZ86F4JANoCqhRUlF40fPkWSy2SQOsOoQ1AU3Ks1x9/sg7LEkGrmt+uE5H2bS1SmiYgYNrPU1POY2wYG6FV0pWspICgbVu3WrGKRWg6C6laCFCKioQpbULctK0oi6agtEranm8FWrWs1IAkVApMEKIVkKQVLWhfiXM5UET3/qi0nJP7q9DS0oBUyVJt5qLtXtCmK0k2SmpJSRuKQGSltulK7ult9VP7FAXu5Y6EqmEZFZg/Xt+kQfn8vP2RY4i2ttfiOO5rWFLTSjnBFzTNLf2pTp3PLHzcextPOBrDEiuzmbfbzRKwjrXe38gSXQhpCm2NwM26e46xi0Xae3QrbfcTd+1qo2Fbtl3ROUFU6FCv9EIfVbXaFkttj+XlThRObIY8h5usjXWz0VlJKrcG0Exiu7C50kcVtDEUaVa6NgXsvRPFlsdIaYOgLs2Gs6FapTD3k0W3esSDHMRshGkjm81kaUiSNWc0Qfm8rXCKtFSWJFuFdm6ZALaxNl8BCUmigikvzzXnGCfHNQbjYhxZR0TgfPgAD8lDrZop7x0F/fQ4QNsn7C991NxR90xbwVoHXiKJhAdsplPvUhAVo1l0bk+5CEYpVB63QysghS6YnPhKbbWOYzyN5+t8eTIgdDvW8bmehmQhHUcu7cxTHHdJq1dlaIu/kIG6sZaWfKIl1c2lLF3E5dzcuz5ur7ZtyhXcTqyNDFbLOt1B8H+4S0IbKwmZJclKe7sfgB2kLixHajWaC1TMcTNSzWEvLidDUdCK4GFajamQVMXjbi5jDMtQZGXVxnIFlcrFCpriNDddNAaIgMRx+H48jKbMVGx/k9GQnp7ny8vVxhLyx9uhI1epcJTbLbOdwxOkzaTGSgmlGNR6s8Ynk78ojdQh5sCWZcl3y2J6k4xDGAad/LWYrFZNHs5c9curv4ChoeBHDtBWfrh3dx6qVdGCeewh6LkcWoSrqS/1dGxigc9kKpIkHuoXPdbahy5I1p0uNGdDWVK2OVHAYOX7XC+DzdokW9VG0JumSPslK4m+5O25931mTWjLfOoCbuigPQEEoeT7XL/OJJAsB2pkgfRavTe08iYBpn/T7be+7bJW2kWbKqhGZ+JZgCUsOO+xupSHNpDEOCOStlL18GJRf+V0JXU+XHnXNZtAW3wUb2/YlwoAo2fGn7hLUtumR7pD+yvIU80vEjWtGOMBRDeGhsj7IAoRxsXni6W//mikI+wsR6XS/DOStaqjou7CWxjRH+PyyYWcHFsrK9nmcTCOLB+fw6cw1gprpM9ntegRMS6z16dSmllvrkq4jllj9Hqx2G708fH54+3DqjFCLcdNZ3IY9M2aU0YNt9W7hudljmGaRlLPj8FSxHXOl+t1aAtIH/dj72X5HNKpPamSpvqLTjsY67i1F18fXsQj8SioYrdtm/t72tr9wimwr57uofTd5m2lh4ea55fBaDdKZxy0aDXrbKY7p/fvK//QI8LOy7E7h9WmSUJJ+z/X60HAoq29ZQAAAABJRU5ErkJggg=="}, {"id": "path-garden-stone", "name": "庭院碎石路", "rgb": [178, 154, 135], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-geometric-terracotta", "name": "菱花砖路", "rgb": [187, 117, 101], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFkklEQVR42j2WbZLkthFEX2ah2dMzs1pZDtvy9XwGH9DXkWWFNrQf000Clf7B0f5iBAiCFVWZL6H//PtfSIY9+nW57Z+velFIIyTUKQCO9j4TYiIQLNev7S/J3wYfK04DSHTLtjxhnFsbP6jnCuRt7zFyNSAapJCEPVmkEoEE6EvH6R+Vju+tG9hCkgsS8rawQMlMH+kX9w9enewhiAAhAVr+2goZjq0qxX6sXNWvhckeWoUsGVtS0N4ZLXc4AmklZWPt4d5Uci0Cj+YR3lJOXpwDv3UaEChCwBG9hS1cBfDAKxyMcUcHLEAtIQl0Xz2bITTG0fl2zJm+RwWP+C18W7E7tFoYw+z+sijndbjkLyvdvTdjxa9ukYAh5KNBALv023LWepE+FB973ptfpjbxUm0LCkiykc2Q7Mnvk4IPmVvSZCTL59CiEJJCOXUSfZn9RG+OOgNZNN1B4IDI+8wlAAqtxcz6QTEtacxjfcaSFG5mwCPZI6QpvzrBn3HRq9vJT8NH8taRNMOzcrWO6BGRkHygUb6FXbXweBVrZYlDegoSO5nIocTtwoz21hGm9KJ1EwN26YC9eTKSOszVm7lo3QjwhiLuMJ4Ldd9RMwQBUIkrkRZ4WKVeSUljqbuHNMwB+9mbRNFGXliDCAivpGGikSCdzcyUglZS4rsN3qUVurtJi9ObFkPskZJJBm0CSTgLFVTakMBGntV/rPxvBrJZktDpx9BxeDIlGgUAk9diqv7btTpPijmtQeDUy/P7IjQClPM85X0nEOcEQ/LeQL4/jwayKU1W/nwpR+9FdE5UwEJv+MX85DTe//xxwupOgvTodPOnSRL0tblk/Vhd1i53oiT02dlI9+AOK8wo8qW8CcKMFuR9YFlhJntADCGp0YSFBENcrEgHWqdWoeWDajHeYF+0tZKkgU5WL9GGq93hPjvSPRZ9s47ma69OZiv13stHdMQVbkqhr9TsLHrc0WWwKa12EnITKxmdHd1bM6izlWRn5dOM0GY53EaMRC5EJafuK59WBmwXXgbdGkTPxiWgIeFJORlp9OvsTfrrkJS4753fZj9Zf7nI9KkVguHpxHrpc3vO9c/RG0CPCY9QyHL1FBxhIsk7GorIAzmsyRHdJJH7PGWQizJE8J50mDWuF21Zs9cuhYwxfAdFjl7CEPfWQy55wYfB7PW1Y/mIruSnyp7sK5F3XFoe2qX7VCGhHwcOj5Up7WhcShYLzWNJnGS12JQTBIWuEFidkSbZYCstMWPTBsO1vIlinWFeo5BWawiVnHQIIKlYozNcDR1JvojA7Ei0RFIwkCEnRtImA53miuVgUJaDulvpIX1rfW4tfCmdLJoIUTDIs4N4NDM6UfGiNZPP7YPLJhmaHM1sThzcLDdYGuhqHdLXVtmbXdBohm6VuZZvF1+s80vZLm9mmIUuYti2gqfUFGBxkcaRzNBB4SKN0jf0tVPQ8jM94duynRU9NT84O7zhbh/kRf1sTfkTrrTopwLlbdVpWJeZZEdvKlubtaf2ljq3Xh8yX3p5rXWsx+ySbubpTPnwrSt4iFiHtNDFvhVXaVjID2pcYCsdqn1RYLJlbmeoynRfkys6VF/sUg4wvKqv1uoMUWKQG33z2iQhp19NlxoP5NDpntEhz6TpQcQ7ms55Fu3WFFIUpHMxDwp7l6unE0TrvDwg2ZLP68CgN/Gp+X3pCW56D6cEUMDJB/egTzl3IvKqfINfJmv1TfEZT2kkSUYfL7aIwJLSXqtAHlF9D5wzpWUZ6XsOATBFkuqVPhKwvqfRWXeDSQwr6vCPkZ9rTelh/3mWQkJm8sdaE4bLUkkdvkw9k7+PDOl+xlI4KQmK+TrXOKNdaFgDLsqFps/oRuS8XKxwxxeV7TRJVhyVe8k9XAktThy9x3IU8n+WOUPBK/vyPwAAAABJRU5ErkJggg=="}, {"id": "path-lattice-red-brick", "name": "井格红砖路", "rgb": [174, 123, 100], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-maizeglow-brick", "name": "暖黄石砖路", "rgb": [186, 192, 168], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFb0lEQVR42jWWSY4luRFEn5mTkZlVPQgQIN1/p3NI55EAqaqr8v8g3bTg710gIugD3QbXP//1D1B8rf0j/UgWvT1+U31N6HSyheyZ/rGe34BO0mvM9zkm+w9y07f8Vtdf4Urf5GZvxqXxdUgSirDHzhZFgcd9/1j7SZLeIWN8DMsixNBWspOySlJU8myNHYLCaJcZgwyBBKj0nhpJhCN1f0/fiUFkd694IAmJgEHyMJUsSaorjN0r2Un37gSb0ZJwcNPJJp0oKiRhSJIgkHTFgZvewvJAY0M3dBvLCIGRq7YAMna+iSlV0qSVDoDAQYSQxGjuOG0yoALDV4den91r9129r2tYjhyEjGR7dP6AKga8SQYAeQTdawHgSObKWs/nI1EgYV79PkV2skUk2SW/JTl9g8oZ9sUZs5SAXPZOPZ73z0dLr187e1ZL4hQRCVsGN0JVGlI1rxl1lqRezwFJkFouMQSyaRJsJ8mBmGQXGQm7W6Lsmm+l0XtDPC55KEIKCYik7xEGCOaOE4EUgFHert1boewqzzkZ1Xt1InnOOWr4HOiWEIF+BZERkLHukswY/bo41Lbrumay9kaSVGPUKJTgU0CXt7jTD2V3b7GoIQ0ScLlQcI378SN4XlfNd9XrdGh7vV0kSja5y0kr/YSQ1fuOJb6Uh1wALonuO1kgYbtUbyN9EylbOjRKAr17PdJ30t1391P95vkhOPcLJJ1ECCGXVPf68fPnf9IPsFDNjzl/HfIEuYrOve7QtksNO1mHBqSbBX3Yd2CFJV94nPdopJ/sh1gEks22xnj/8neBNL9/fv58PEhqjI+3IQIRwgcy03UdgLoSD9uuj8gnmrBcroujLkS27DHmrxJr970/n/eS2GGUP655GN2M6jnGdRIoHRoiDdCOO0lsY885v3Q/D1ckj/E+9qEmMlVVkmxDlw9ltmlMlZMkSzyTW33jq+XOGy/Bknx5/kb20c+qUXUNUGiOcMiQw/vkdn4mS9lhR8GGFhGnqNMKQuVC7M7nc99rSUj1ftlVQyhB5H2EXsm2x9ss6cRSDuZEpESkkwZJIsYiyAivfe/eIeAku7ubYSkY7qn/lf4dljQqv8CbcGgJNOQpj2Qf5guiQdj3H3vfIlVXNKUqO0QSJGSEIJGmv6v/q9xqZDR+QRM2QpT9vkN34JIljKp7PZ/fen2S1Hyr+RfbnehovCIYHV6uGQKkAXShj2AAG4xrP3/u/bSHMk4N3Zt01SDRMbmanT6+U1VVHjoOGMvv6GtqIqu+huJ4MJaMfAgsIDsnZJJuqZNWKsm99t7Lll2WnmsPIggqz9+jUhoPxleJpBHJCq5YPk6wgzoLplw137OfFq633Xw+n91bltjr6lINxGtoWWRBk6YnrpB0IEjRKL+lGjZgxR5gacUhqK5kJM+jZNDcpDRC7KKT/kH/QXYk+ZJ/czgkBKErnWgqE+to+FqPtR69n9CR2hOJCLrTe6ek0R29NCHpldyypQt9PeqKbAHu/r73toZSQpE7O2m50unecmqUt4K69yljCP3p7COaQmhGV87mg4giH1CTyJiQ8wGSg5Kj4LS6k8NuV+9+JZCqrr8xfpcalfxliwNbzrD1ej7QCSjYtgu2Xfa4d3583t375JvVvfcwCwoOe0ZAsnQkgdeqQSSXxwExSMd3a4759eyWqitPrf0ggXTa0t49Kt/UM5rpJ9kAKlRi8DI5JMt2ZlXn9KGTWztKDBSWGTV2N8ce5DE8iqfYTS8gfUgB+Gjwyx+lrt7PvT5FSEPieUThzxFkVn281950h1CjrlkD1UsqQH8aBdD7kX0nm7M+jvcgusNKb6dTOz66VEkknJ66Z604QVWuyv8BZHkjv7ta1GUAAAAASUVORK5CYII="}, {"id": "path-patterned-tile", "name": "锦花砖路", "rgb": [124, 125, 132], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFfklEQVR42jWWwa7kyg1DSUrl7pnk/XKA7PK9QZC57SqRWbizNawSJJFH4j/++a+1lkhkzr73Hhv7/khVUhJ7BFGkSBIAkiREHI6HCFX7WL1+/f5lT3VXC/bs6f3ZCHp1SbUqSEagEAgZnwBOFMIJAySBwJBjO7jWS0UWpC4KiiQmM7Nn2onHw4Puru7GzjA5Zzyxz7H1zUcCfioQEI4dUL2IgAbhTLXExLPPuT+nk9jGBEAMURKuIjHjVNUACBCTJdIJSVJObBs0IKJKLFIUCSZxQpBtz05WygMglCReS9dan3NESXXGmQ0aKIEgJTkGJYpAdyXek9gIgdhEWKom4JnbxpMXua7VfRGSRKTEqmvfcQbEM20nqvX3v10UAZCx5+w5B6uLjG1PKHYBgUU931glyk53Xb9LmMzsSb8u7x3SISYB12K1KAaRNIOiUNj3DxICFJDqtdRmSU7uDbOqChCfZlHq8meTYjBBUZOIBBGiewEhgw2WloAh9cgZBPr3X39l7LPPmQYnRABgHGckQdWLMwGfabPsAJLUBfKRlZ0YINfV3UpAlkr9/GuWM7Yd/NxZ6XIhkdirVFWLqJIDIDGCKlFKZiYZO+WYcZGkqqvWK0if+w4paRLbj0X3PQeiCswavd5vdpOCQhIoJiA8c8YzmZk5g0DEZBj3q5js++71fj9WkHStZfucmfHxrl5k3ZnuoST+38cASJ+z93ECIPv2OQTQq0pOJlnS6/Xqz88HiKqu95v2vm+CndjZc1IQ22OMUSKRJI7j2WPDds6Gz3sVJVIBeq2+LiTJ9P3nj0oA+1rX61VPvKeKJ3SM4N6HJOarjSRJZmYMwcl0N0EEQXRdva45Z59TQj9BfEr/4jIkQVytEwYJMjEGcR6NBfH4zLxfS1VFJYnN7uv18sz9+SkyVINi9XUtVc3e575tk6yHAuYkkrolcpxz5imRVHWThASCA4iAz+ejtV6vt33G7tfv34+jzudnzj4TIAICkAoRg2Speq1GVuIzc/Y5Ibj3IfwQSiCM/fmUc73fXZftfsQpMT6xAVA9yYwBgepWt1hFiYAQU1Uaf859kggEpHocOpjMvre4rgtIz5xShfU1N2UoRDJw1qV1Va9F6etkUELY1ysz4/naziREBjn3Q7azDzy9uhPMjJ2nMQikUkkSxe6uqjnziOCZMICu+vXrdd83nPicQ1UV5KQpIiS4uvd94wFQnHE4tVpEraV+trDvnz8eEEQ95DFDiqp6v16Jlbn3nSiTABARnLMT9Lk34qLAOA4rCYvVYimZzHh8TvbZZHUxdlNqka0qQKvKmX0nQAInguOcmfbTFodi1KEeOST2HnuY0PScJKT38TlT1C+9MfMsA4Bf1D4J7JCTeNylTvBMGLEdzFQRfthH2HOOZ0gKAAtCAk9UiuPMkE7OJFGtVV0kMWGzCSYOAPvMGWipPJOWqGQcn+MZz0y6SM2EQDQZSYvMV4BIiAQAQVWFUJNMvraCGoBIig9iMwdjAfEAtuFzPucQXPodJzb4jJXkc1BgHMII7LTBiUBUqQoYj70CT+57Mg++HUQlAlRW6Tifc+pqzNAwPM44E3cviAnmTMK2A8IxgyeeAAQ758ycmXNEVknAQ/+uqsJ4/v2f/3bV79dLUqDQRRQhcOIQDlqSCjbXaop2YsfwuKTIfg4qkAgBAmAkkbjH955VpbNYejwrUUUOn742SYrXWt1lYt87gY8fbJDo7+ELB/r2GUYkNLjjSY6DkBQFda8u18yPwdNAiO8tdfacPRmf+zbyvFvVXzrwuzFCCEBQsqvODDYf6fRq0umqKrU4aNV3z/mc2YfBzBkfPSxQgYiTR2pCSPG55VIgijOTeU5R9VpMbH87NvM/UwkIrAmefxEAAAAASUVORK5CYII="}, {"id": "path-radiant-star-stone", "name": "灿烂星石路", "rgb": [102, 150, 133], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-retro-block", "name": "复古街区路", "rgb": [200, 139, 113], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAE90lEQVR42jWWSYLkuBVDH0Aqs/q6PoYv5hPZ3RXiB7xg1k5ihKQ/YNJ//v0vjJpSoaIWWYhmmpEEjmQEAWhJK9taa7G/2+b9rbYpVEteTmCy2yHKHBksWKBSCpJk2jlvkfaWAZCwrCW7hn6olk0LCYCS5kyTrefXWns+fyefFqnYApoKtOg0KWIOqfbDWnh77b5v5iCMWtraWjJywLsd7fU89pMePoe2Qq29sGaGpvd2yZKIoAjdGk4bLRc609R73b6XPVTKJpNM5sMdSyVZzy8v8/lfz1tJz9LS/RWV8+b9FCCyYSHLiFKalEiiAu/mbdqkRSmgZ/v5tqjdtRGokJlRi35G3Qz2zzyRbBkyOYNG2djAJlGLlzCdW0bnrTCKFE1LQ+fORl5mb5+XJveDM7gYbD0LwYVc2U0kuCBdJk0m7z9ISPVu0oQmZHlpLSRrdSsZcCe0ILD2WvsXfjif+f1fmm1ogYDa0irvnBMvP39pbSWaz91vL9KbCJa0NukFAhXTOpqop5nLmN1SLuQFwneVSNLaXl/sISeD5bsKSSiKsER7n01LNKK/6323KmmzFxUNBEor8PqSlrQqidtY19qTtKksGZX2AhubjpHS5MX5wSPa8gZx3qZKSKSqS2XmI4Z5Ca3R7Q9I0iXJshQAbKulk0k5rMV+QLszaZVQ6NAB/xTW0fvmvJmRl6nFyLS06Rjbu21z7mE7ncys9W03QpuMWsPcl0qy2Q9eNHk/+ef3SbS/li1JUgn3CxnbIPjRKGnLYyTVCvWWpLa6jNm4SD+gOmfeN8k9iy7gKqG1OxKAZVRRs6xkwbJ+9LjsmblA4FLyKsActZK8VtMl+VnaKxOTXsx5ScbmAihtRa8wL/w0yZw9c6jWsqokkixdSdHa2La1LNFUNlpCbeUjKlpUbbktQq0S+e4pZ3P9Za1byNXpSrS4SrEtN52+6+svff1yyfnNDDS3ZdC9kPR8oTY0bdj76xdry805qPePhSKduYzrHV3Fepa/yVgncopsBDPlSCq6uluCWM+z/fWrk87bRHtJ63KLmcy5W7wIUOG80W9Qm2lpF8t2UaeZSEiqULcsaW8yzSER0v72812hzyczaZJ0WHt5b9nMCX9fpmUOlfqKLS/0wIH2yuTz4Ic5u3NoWKKqVLtXGrXQriZzNO2DbAo5UKVG2GrzviwVInSOjLzB2J3udPyjXu2cfP5W6YWibUqsq7araa/2SrIvnE5b5iCROe9L669IUofz7ivlnZGQlc5NDYAMsvRcR7+QCYj7difn9ksr1XBgpn7PEspZZduLyfl8KvRsA7bcn5Bksbeun4W2smyzduZmDTKBqgLW2lYxuhkBb8lh5kzanclaa2/d8CNkay9VBAYRWbKvFLXJ5U2C0fLa21ARLu28SWi9l1spJZODNiyvBeqZNLTSknyfLSFDErsS60fxBHWRrdVW7c5Mkv21gZLLsrQ3xDUnMxdXMlyfdpFlC4UbkdD1cNKUhfGNIrudchUU1ejHqJhJQnNbvr4t6Q/Li8yDz+QeCkmBCqflQNXZUkgaSU4uRmjTZsKNt/Jqq2V7MwOouo7oJSlJRC2HK0764xHa2t/m/JRog4zRNLykqTbSnx4boJNK+KZAe22UZoouliqhaxRraz321rzhT7ZBkmovja7zSAjS4eX6SMp16S6tR17JNDFFFbItmfJ/cQZ5NR7ui2gAAAAASUVORK5CYII="}, {"id": "path-seaside-wave", "name": "度假海浪路", "rgb": [77, 178, 192], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "path-simple-brick", "name": "朴素砖路", "rgb": [203, 173, 159], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEuElEQVR42lVWXXIkvQ0DQPY4W7l/VY6Qw+Q6ST53S0AeqPZuVH4YzVgiRfyQ/Nc//yEVCRBx1t59dX8aSByHz7MC9tWxCa61A3x+fVECheT+677vpxswApC8n1V9ff39F4AOC6yUABj2cgCAQAgSSBDKYUIEaxnE3AQCoIFnLW+SgGPkXv5bN8DE/fX1S58PSwHikP8hNxiEQEBdnw+vL1XNi6CyN0QAOIF4VVUXRNp2wCUyMZOGCJJUEhIUEQBIgilTRMz/FAiV54GwQ83n6u5PkwCSbRIhkRjpU44ECDKPZgwAIeDARozUpHzK5pA8tZw/ZBaABO9XEOCcYAQZKFNsvOenEO86DySjgSLzvPl8IlBSUSLZSf5ADEFiW5pbzwG8aQUBHDuiQSJgMl+fuiATyQlAdvKDgQE4fu7H+4Do7bD0OXEm5vMsr6USSZDPvQBUiQgDJ957P2vS7lM9nIACS7MqCGmHb6UOQqUTPgHJALGRhCBAysCzHt0k0ZifVQcwsrr602IlifYOKJLMK5DuZh0sJNnZaxFJGJKUpK6qEjQYEKRGUkkAzXaSGiABgC/8CSAJAUKClHToNcwgJVFFsc/rOShNlQ3vQQ/5YdKhskdcCcgXfuY3gxHEDkCQSBokoLM/pTWi99qfk7+ReME4LzybKvxsz8+23etewYP1AIz9fH+L6aH7qHHbz1PDRWOvFbtaR1OTUby3YU91gAN3qPZ6JJCj2Xg9uo6EGARez5Nn+bMCwHmeBaRaqjEZOL7v28uDD1TPvepqdsvp66q+KkmFqexH3vu5n/GPbQPoS1UFBAUQz32v+1EVSVB7WVJ/6jCeWIvb3s8C0N1FaUwZSJfW3oFFhYQhsa+PSsPSBtd6kmTtsUHvzREaOURg8f7rhjepPlwbnZuSLlV1S0ogTmEB8odMV11sHT5STvZer1+CVFElVpXIHqsKSTB0ApVKBSA0Z0mkfELNzcLvEJJ1nGzcX6pSlUD1sJPg67NJ9IcvkmJ+i+3QhggmwmuDh8pkwIxKSAB9ni6SIhKAcXKE90r4Ze2fKvgjIDF5cBJNjtBs9N4WDCfIXmutdTWBOsJPtsMxkePm5/hsxqcyjcQGcZyLk4X7+7//VhVDkM9aaz3dX2+3VbCe+1lrq3ok9TwbZH3qVBV08v3c2+bUsuq5n1EcgS6yCgqCsCmUKJIInBAsJLF4OFJixrXGmvmzXlOJk3BQl7qIOhhHREkUj9ZHHaRa0vFDlPya5vRxEZ+ru3vsEeMvK9kG00gQ55hdwMB+G5gTH7qc2ifeIYPMbeGhHuCXTgIImEjiThKJVAisDSdyxpUTONMmwBB8h4+fUeAdDBLEb099IwEzshkj2cNogqII6s3l7QYnkgARAkWK+D8n59tCyEPy9hzbe1LZAJdBk0jyPGuvXV0EjWMaSfbenF6t2DswUG8bwCkUlaRJIczYABl7x6ebGc+z9s7n9EOADLyerVjj8tT3fRO4riLrnTizt6fbt8TAMz4h6Cp9vvrSFPR6Pvf3TTIgVYNHX7r+9oviYPHE9gb1tmtQqkJ1IWq8szIERMw422nwElR15tczBUSURIjTD672Wni9GphhtqqvIvk/5+/M/jBDgmIAAAAASUVORK5CYII="}, {"id": "path-simple-flowerbed", "name": "简易花坛路", "rgb": [123, 70, 56], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAADyUlEQVR42lWWWY7jSAwF41EC+khzgrnUHL1hMeaDmSm7gCobKoHrW5j//v3HFgJCVICQUFelywggQvZHEgIQaUlI0InivIJIV5GkmKiQSkIlVxIn6/pnoMjkznqKIQHpnjIgqSQ1r+W+kiSPIgngJFqv+0Zf1QcUVp3z4PwEIlUQTIA7ocDs4ewyPLn2w50LoW0grnYSaqcvJiCUNGXtUnOKKL4mcJKablr7p+Td6nmaIrOiYO1YdVL42/CEFp0ObWh9d/Y1o9nN6mhHuPGCrjjrd7qxfgcjs3PTtJpkTdENOYCqiji4wmDdn36IcTCW2c6KrispFISIkZ4t7XLZIE+AdIA+47v/docGrqpKOKCXXqEk6/NrNhszZ0/DhXwhj8yINuDc21W0/VmF2BhihBkopjauAlUBjCTlYEhKN97loi+syheVVmGYvDA2pELSDUi5VpzN1MGDcuOiYKBUkkAqZatm5tBrSSy0J6lcSS8EkOCwPWlRg+qdvaUA1BRel93QdZAeot04ox2wQ+ogNYfx+O7cey1F+l2GZ0kFVYfYNSzLkOmAbeomrw58geAe8Kmt7Q/VlipMfaGSeC3wm9QK6WaW+sgmYmkg9/ATaBnkHA1dOq2GuIiqi6ueme4hdPdL1i2Md2vySsp3nx75XCX8SEjvlK8JzG8vYIuB23cYhznbVpYQ9aHQC91tS29Fg7I+QB4I1l0V3X1voC9FSi18bherldLZcw3R0tKENBTp1X8qqbqv6+rubpNyE7xy5DtJ6GHo4Ha5CjEIl432EdAqNZ2rrtx13asKvFKbN98+lS2nB8BWqlLyoGPF9njP4N/AlUqSqruHsCOZNTr07rK3MszQoiYmeDCG3YxEk4zXDPGku+/P8zmarzUI+1HNEB0ZnlU//biNy37O69ipwiJF6G7bu+aWgEqO2fqFloIUjv1KHUySR8c9RghzZEXUtsX7T91iGHUbTYuREFMU9BgaiQPz2fwyUJsEr9DLllrRpJLObbTNPhCuaJbFJKnqYfjYlGv8yWHJLGhdZRrQR6cI4/3pT0ySGauV8bGQq7ZfZY6uBLWzRV2XPNcCXTtmbkSebr1ZduDTFirdc0pWRVIZThZV1bYflItOqveZs/uYlAtyz/O01nuYzWGivb49+JBpb0+kt0x9A2Ezb07L927FhHsdpkvc7aWGS0O3m1xI97Nt7b1aRw1bQ7mFMUlbVZd6X1SvO9kfDg8AdXS5d+Y1/DmNPMd0sfmTdJNzBtyeSrYWLC8sTAZAvk61he+cRZ6u+PqzYAP+Dx+4CMOmmXosAAAAAElFTkSuQmCC"}, {"id": "path-square-brick", "name": "四方砖路", "rgb": [130, 130, 145], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAD/klEQVR42nWWa3LkNhCDgSbt2uTSqVwg5914RHz50aRGGyfj8liWKPYDaID+84+/0P7Y3hdSVblsl6sEQEASJOFKPuYQ9EtJZAuQXtd6retzzn57qvdEfWHrjtcb7j8g0MkACe5XjZyVXgC414Fgqv8xssuuKiTfP73Otn12LzmEOLbKIl0egk5SCIzQxXR5p267qnfS949tyTaAVB1SIkIIWQr03fdKmKNbLJ0E/2v3B0J+59ONtSXCfhPUPSbd2zlsVOzOd1IRuOru+PdQu3M7TgONXZLhairYtj057e4ynlv8Xx3nGd1SwGVkIZdLFUC7L8Vhxf4khxs0De6Hjwx2Tj4NdddStt1bc25X1nrs/iiimYHIJuz9QIowCEhozjY5XIL8/Pvv10qkSDOJ7RoDN1bwBoQ0Me2bggg4EdJ8UcllbVCqagyXZSFNn1myrDIJ5B4FSLNONGUwujsDkqluj4RYoezff/vx4+NTsML0aZ7uzI8suNxD9gDFsgQWh/E9yep5kKSciu1yqg4TOGA3s4EDCVmLLiwxAq1r9XCd8EaiSy1rAx1JM3Rf8yaLrBoF9kaS0ERBBlbyei1JYw5hS9khhEwyxhhzrLWQ5kW0spXLdy+27q2QrNpCZBNLa6XKa63GRT3KNMkj+XN+9JQ5TLm2+rhliTQAm0gBe4xWlpKNZNfHVELLpDVqqsro6/WVLb4NJPNjjrcN9EVtaQK4rjKjatgnLLU289mS5zFcoySNqq/rEtpDJM16TOmtRz6qxT2+PvqYA+cYtzvJyspeVeZmC5o6zvCLCu1wvCeXd+nyrsUNbLSuyCpX3v60xWKqZbc70BPVmKA9mp1vD8oN1/7i2CiWUmuhJK6q7LGqxvSMJ/ouqg/9L7taBN6+gawtDEH8W33nFl6ZN0/N7bvGrqoadjaqavtFbBG1JeXKPi3YtdsidoBj5u+v7fGsbG1f23TXW7qRxsM3/BD928Fh8vCX0x3u31It1uta01sdD7f60vuwcmhCgpyEWSVFrk452ZzhXg6SRhlprdVK/DizENJucLOBdgXpYt1ozKeRbODRrxaGpBCh9Pj45jZZ3DB0m7wx7LuZW3fk5Nmtrti3OrVaIauoPQgu7/Pchtz3bEJg2FXzzv5wf9fQvNcOWnNOu3YTSBJya6jadp+50cwpz1/B/3aMRJJrjFGjqWEk17pewQfZc+BsnPBG35Y08bE+9sHwXROStZK11mi7tauqY3Bcqrcue4yStCBJVVmA5yHcZrbXLjvsM2eyvl6XYIzh8hjDcrKOx+65HlXbO/tsOfoMw5yu3fi6J6ZkAVfy83rNjznn9D4w2CbJWvn8KB4HWcstp6pyYlGyrH8A+UWKpLgjv5AAAAAASUVORK5CYII="}, {"id": "path-urban-asphalt", "name": "城市柏油路", "rgb": [106, 105, 111], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEy0lEQVR42j2WS5bsOA5DL0BFVq+1Rr38rrQJ9EDxypPwiSNLFPEh9Pff/0WUZjOizfu+1sfzQaQcg6BsNg2yjVtZLci0dAnMCUhWu/v6jKTzGScslWm7W3nQPPsKxtME0SIQRjKMeeNKtE2p1FoiVWuKLPzxnCYgAZU9858P8Ps8m5VQIfW4tBXI2NbuJkW0m3ZmxrZ0jlv2ebYdu43TZLOb+41QC3A/SIqke7u2SRNJadtKCAyWIMlbiloBtx/PoWwI+QKx2VvtqAvw7oZvtXdNFiRJqsZTAaV9N+SxxyPZLdALSwXIEkkljdS2VtL3fc18zqkQgqZIvrzAsa1xU4mUJAhaIHC2HXXkVBu2OZbFtru1GNt0DBhpU6rbE1QJqbZzQaZpn32PZSvV4Q2W/EW0KVAbqXkXLBBJJHXzPo8/JxVIF3Up71rysJUqcVBbhM7Pz19N3t1Q+xzfOrDmc5TGMzQgKsAeQrqe0UzRvtl9Zyzh87EAbbD0cz7H83nzvHkq3AzyzO4mGypV7buxh6atfITC2/Ye3DYtqWi1siSJiKY922wrG9oSQXtZaF3u0CiQrOgZf4krvhJXzzlIdMkWC7HFxjn7/lOQv4UI9XnfvLZtGcqcaYLtq9y7qWVB2mbP+YydbVGTUgpVNqcbSZUky6IpsZD4btaAPEL/FpGRj5VN0ws45T5FqDbqZjn98/ct8qppxq3SJJEvxbh9Gw9fSQK9sG/avDbRQbJFXyjIV4c2bXbfJLfyttm2SnmT2z3LYxulbECD9b3nnx/g+OBZK3Cu5m1/Pp/kLuO6MKrmpLrX1heEhErOt9lUCPuI5p7w7iZJYumM53rVmJkphQFoFM05rbP9WrVRZYAvTGJylS11a8tzxFf2tEe6bynYspzGVjt0RuzK10zRNZzvyNHdgb6vxViXaHOG7dsYveUgLKXXYLNB6PIClC+Q3GXX42ghAHY3bsm2OmONsg+VCGDZTZPX1ufzY0xKS0mapVXuWknC8+cU5+KqdsaG72joLUu5zkYPahpVthtG5M+GqJv03TljOcn2tY9F9tGM59i9/APevMDn80O7q4ZuDxbMtvvP/yzfuVDRJglAlzSaTWbOzKjqPknla7QbgdgAkGfQOZMW59wJed0Yuvc2tZo2d1AXuhth0r4AMw27W/Lm/Xx+joY+SxMkzY0B6Nzh81XDNXdqPDP0fXepkct71UQ3KPgcg95N0u9Y6L/iVQlJy9morceANHaSFZJnnO7eyME9XNYl6GXIjBoN3fyqhW4w2PSW4/M9txdZChbp5g2tvwRRMQ0l7aVU6fcYZXPDzzcKcPe31J7zMe0G0mef3fdzBrFJg9qjaib5k2lS2XObmbTXm6tyxvEUlf7eeT46WSBCI4GRLVmDEt2csl1MayjbuBABzSVoRngGuVmNWjdvRZizicDmyr8+tBcL3TADNBHXHlqDbwh7N8mOGW4US4vxWB3fwXibrNxcKKDb/r7PsxvWxmPPOfMz9nfwt2mTiFpq9D53hLdtNyPbpxXi3HDY8jzvcUC7+68FrRJ5LNn7vrvLNwxd0kbM3VZI3wlebq1W2tPCzdVZiKXsM/6gT5rNznWD/X32aSKPQM1cqghzI99VAaHP8777qxHo/y8hxTezlTmiAAAAAElFTkSuQmCC"}, {"id": "path-wavy-terracotta", "name": "波纹红砖路", "rgb": [139, 99, 81], "kind": "road", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFS0lEQVR42k2WUZLjSA5DAZCS3VN7tj3CnmkuO11lZRLYD9kd86dIyxSZBB/Iv//335Xwr+f5fNq5fn/vZVapj5z/sZfmxWDvZPbBYdVUQUBRwr5cXefXAwmCzFw/ruQvromW2SKLui7seWGcdTFbCXdPCoqyRKgSRI68NHtT1/kr1VbKyfcAsePwlSeBV46wmNWmhj0Orp/CFoYIncDY3+gTDAEqQIgw5riBUU9Vi7DXZSAJTZIDYDNNN6e/0Z4lvwobSAIAAcDAO2ncB3EcIkjIEGT2wVUFI1AIgkEsDhgEJOP03lPzuxQgSQAC75hKkkAMw5AEYiRIBjTYIgUJxQpCIAECkARIzp6OF9/HIIm84xNRbPh+2QhUCIUF0Cy2SOCOi0/dn+RAxAHRUI0lDwgCEBAgCCpqUoBJsjvq3XWVaY8aMhCEFBk4SHwXEQdOAuPo6nO8EN/JxzDKaNXJ5xfAff1TSp9dYmdW84WHIc5rv4YixYRBYAPIxA4SgdTux8HvVQ4Jjmm2uqvP6gKx1sLrNQwNnSTmwRy4BjLoJNtLx4q4XszcDRTBRBmNu0Uc57oCVcTjqMehKgLZP7/x/Vu5xMKV8ahYzWKaBgGC5D/gtabmu2MSAG45iALYW6fO0+wAZ+V5UvooM4Y3CSrCZsJ0UiSRAKBURY4x14GtPxLJWyck+jUR9vmk1yZBVhwCyCdFUNT7ifdPwd1N04Bj2gHM97/+JSY0sLpTIidIEvEtZdwhId7T5wBJe0B9xDZW3/ngT04kASeegOmCqYJIib4H8iPlfycTxBlkQHaRBRHU9HltOt8ZA6CI0MCEgchqvStnPrV/rvh+ugfcACLFXFRGYIft4zHq8Uad4yEwFKAEmCEpqhMDdSfpRG9W3IXqU30S0GYurZXqSK6Op8CDQVf0NerKJMHa7YvZWOm9AC8Wva0bCyBEBAES5n1nSEKAAfaSVLPL63j0LUdLL5U8nrnW4lyMQ3aJTLKxfRTHYxBJZs9rY+l5zD8H//SREZJbAijvRosAPEnNi4mTRkA6hI4+GFUZ8sbsvZf5kYD1qOfJn/H+QUKBpEgSJPnuXIIEHCjjIAIfz8I8Jtk6m3zTShgcXc+iRLKBek3teXw9vbWuvW1+LuwzU3xbR3CLHEkJ3QWpCZn9rjaGd//61c9HEsS035ZUZD8ez2Nfe+3JzE3OW/O5rTjITN+wDAHeQLbRCQPESYK7tbcsA8xmBlAQImJE+IMRIIBIGjDegzQZxTeag1x69lsfgUEGs0Y3t2eyN/R2iJm8JvtyIUIYJ/eTKDqUSBCzE9tvakzS9AzkmLd4JqJvFRUDcsZAxlmp63x0oTOYHSMi1apKbnTvGetjLQY1Pz0z41TlaNsr1JZiz7jEIOPkTbZyP+deL2oyE4DdEe+K92tlLVU8fH+A0Aogd7kLD07ntcNvd2YA3PfrwACKx7NZNTNjO0B1VBFJZOy1mIEd2zZiQF2NqrtvNF3AOT9zuTFEwA9KAXafXyfC/ZvXz7WTswm9UbiWx7779zb9iECXUHCC3AtOqzA9V9Wb/DcEM+CzRKJ0fD0t7Z8X9aHIGA5JGzDEhIq6qEYm9870wbJtIhQ/+wtuUNT9zfvQ+5TrbX7AzBnrccY1M46hE/0opvXxlnyizXiC/qxgJAmNwKqb3zOzr1VF3gMdcNxMVRN1Y+Y6fhGseXUQva36T8ga9YZ1Gy9Alo8W37vJXDM7mAVL1bA5I1EESLHuOU6GQO81xCcXJUH00Ndz9nIGge+FsB/ZgUaxr5/i0Pb3cm2RbUQJIurdYlsIgf8DzSOh3DASzt8AAAAASUVORK5CYII="}, {"id": "path-flower-meadow", "name": "花野栖居花径路", "rgb": [70, 145, 135], "kind": "road", "tex": "data:image/png;base64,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"}, {"id": "print-leaves-spring", "name": "留春之叶印花", "rgb": [112, 160, 68], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAH6UlEQVR42jXMR7IkyXEAUFcRkVlZ4teXxHSTMzYwGHkD7ngTnpNHIQ1YcNFq+ovSKUK4OxYw7J89/O//+c8NyN67BDKavutSuGmGRw2/9hSDvp/xh1m5M3NX945p73HjSQEObblgVbc4y+8x7DudC3y5+nVjllzViFAGi//q/Z7JnVaz3C6eXxoB3Rf5PDg2DM0ONx97x86D83PrPlEUwKrUPvDaG2ytz+GXCFvDxew2+gldoxHj0CJtraMil6vNiyaFcGNoCLPgOQh4YhqY0kI+o6OvLKxat0xwGRs1SwvjzGAIh8AVI+OKaWVII7qBOG00USKqDa8FCUnVanN3gEa3KY41UuBp5uuB4RawcSBkoHMGdQaAWs0MwLCUcBoTMJvz5SjtFDALISZiASNhkcR5seNHnVARAAp/zOlvP+gx5dcf7pXvbjCfZtghOq1iIrD3Q/uY1faKmXIN///BCtiu7XTlYU1+qMYZCWW+wQYZ3V/f9I93139rHL2CW7MvP+DLTbqBdy8orO0iC3hjHFCuY/361W9944165QZ6uuLplcS6zTNtB59nOx957lw+flRklghLIYwMyZ2dXxYQzUe2nEi6ElALNMV8rK+5bntdGjoJ9cXZMTb+7dxO0l5F8pCiMGouVGZ/PzTJ3Kabr/cMKYizLpMbYFL4k/IzevDT11QaRdH81Gxo48k6Yk9Mg6BWK4hrw/sCD4XvwvJ/of7kdWc1Nd/UWkDwpY43hZNkxbEyrZkBAAAQIBjtyuqPkY9UthW2me61nMrlHHihcaa2YgGEf3ocWree+Zu2We23jPvmAoJrrZ+n85tDKbip9JCBAABQUaawp/jyZ++1NrHvhK8N9JdlJMQx+mD0tGBn/+hpptUU/uWF7/YNyU4Jv2RcBhUhb08Ftg0aMpsb4SUk5K106xa2wqlr7GUfICGOgNe1wm+T54XQDNBnYcVNjJuWNh7WK8OhrLDtgxXHL2KCCIAOyUCjnAebU75Qb/ry5xQTqOrkwgDRKseW2C8IKAaKeOvD2OU5+El3n+XxXjzp4uAQ0ZHBuwCEIKoAAWDm8Dp0pa8efdQ2Ff8EjfSWMxPsByTiH2987hEfHCrSsesvG7SEhZZjtg3AnY+11GabHvuObjf+OZK+GLWGAO4XTjdZia1iuxtKqXr5qAggTGaaq1aD642vF0Jwz8DHODik2HZ9SbGePmrNJkyEVltd1JbGhwO3hoIIYOhgkLIMREQ3tSz6OhOqdCvvGdV9JrcNIDo4gqNLxQRdj7lA6/W0+M/Z1j32PSLgjF57xLU7ukBwBtzsebWxFtsN6rJyXhuiUCSOfsswIWj0270FMHBYJVp9cuI2cpmaezLOiEMLyarDtUDtofSGL40CSAL+5N1jHwnoPNt1Mr2bQ6Tngn9JTq4/R3hd9PZsmIABHyx+ktQHWRR+XPwcZ3zS9SX+3vkObSp+/bD3nfnWcIWdMW2129bEs/ts20X6Q4RKOHF/CmuHweiJYLsQLoQInYa7uuqz2GR9xs058VWwYfiI64KD0x7hwVBGAkN22taOBgyl4tvoao5gXgAMrPJyDQoUO3LnciWbyR165ODyMdotO6JDc1c0xzqGJbMkZJE2s17JFQVxhUEY0J2JwB0vN53N3AEbH3P37YjPm/Lz1ccjdQPosFCP6OgozDDPflnUVkYNi4avp9gNuVzb25tQR3yueF+ZSFqhHQUMcjzUnz9t2VcS0Eznif/6JX6pUBtu9hzMTketgIS8i2Fe2o/v5aDNB4VCS+bvmS8nxYUsyfMaljOO7NqBHF+bsDL5+QxjRdsYB/e7DNP1fMXDgbcPcbcDaA4z37Qdva0Dj9nPVyr3Jr27Gzxc8zlcPzBhvH9gTAqF2gUPZ+V//69faWJnbCjOpKuM60a94i7DtrpRXToQtmwj50pVPwIjFGTnoLH5JmNntK5+VzBZm1LDSABzaWXI9QwCj3X+1odC1cOSxSZhy8AAnWNfYV7ym7QD8abgf2Tat3Jpyxyg57lKs0CVoFcQx06RXN+m2zfL0uDzwk/F2QXu23Rb2qnXWpoYrxQYAMANsNImwf6XkhbMXTtFm6K3l+X4jfmIpZk/VUwOAI6ABYPh05Nu46Jg152eyXXfRKK1X6d6V6ES9xVXBhUZKVpYXeOjh/1ni1CSwB9Gfy22PFbrbjYtxOpDA3SqJCDdHHZzet5j91A7gkL4v5k+ehNCwGTwmKEyzeKnXifqET8/9qtE7DBDWwzvod6vdIOwkMOuwqCYGeZOTwFneNzH+z7GHgz04qhed8EeBU4E4g5AAI3ouEq3odU4HUBL6baCSUethDBEMpTLtebksAIwxDGE44ZyN2cpf5TwO6SeZstq3kUMImPR2wK+BqoVAR2u0h26lXHHuEvaii2X5u6l6VKKgzrj67scP4gQoAK/9+slJMJtsEg6ntWaqflcSm0V2ceFv3+TWkHcARVtQVbrhhJQc23nqm8He3ng1DGhFbfF2ZiaYwD3SrBYTBU70+ZjaB8H2EzQbWgIhGijugo3QHcQFACAuDbiooMXsCmgqV4Td0BD7wyQEWa26aEJmDtyAHlsFgFSmzLWP5lnOGLdBUjBq2EWXQjoSU1AmGEL4W6TwoYna2Or+amFO7hr8ZcOI7X3C35Xr3dqaxDwzug+puE5NPBDtTEU2lic5SXAPra5+NcrntfqncO9C+LfAU6YiOCf5JeQAAAAAElFTkSuQmCC"}, {"id": "print-leaves-summer", "name": "观夏之叶印花", "rgb": [77, 153, 91], "kind": "print", "tex": "data:image/png;base64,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"}, {"id": "print-leaves-autumn", "name": "随秋之叶印花", "rgb": [149, 127, 57], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAIoUlEQVR42iXVWZIcx5EAUHePiFwqa+uu3tFoECRBQRIlmkyUZnQJXWEuOWcYszGboVZIBhAkGk30UmtWVWblEhHurg9d4j38r//+j/MSnq/NKNAhk9sjLkfaMx6V7pfb9Ahxx/Gd86uj4K14gjTC1QZf9ElBtC744zHXOcSOnq/SnzUuJXjkcDvtm3MNiIHUXj/wH96ZZzWR4N7Y5piWv41CerxJvjrkGctMk5L0ofB9DknQV7fy2zt3iWgR741dvaDNryPt8dk2/aJzBJqzXQqvTgNkOqzEfrmki5VS1SPSMEtHStQjAQyWpshtapQYis5STTrhcYsvlzQpWbm3qRvbpFgDMrg9DkpbDB2qjqIMakttlEzPKqJhmiKijwGMBJUDAANkAaZNr7E3uT0glJWkW0g7sESDNGHWwBFIOpUWQRVHvRZNq8iY2zJqvdNiiy5C5qxVBUpMOsn7wB9jfBo7SSDdw7DpIvtViPe1Dg79N2t9GuD+CBXA5S4jqIJ8MFxODSgUjWZV3VpfJcNV6a80fPWA71IUg3Zfs+SJcVKuw1uDmyvRVHvEu9T0ntf3dYHwbdGlzG829n+Vaq84TkD4YeO/H2tzyUCwt/Qh0XkV1l197eK3I582uF8lD07NL/5wM2k1l8ZgrIc0fw5hqpLDdkL3ha2jufHhc9MjxweFt1kCO5gELqg3Ttczs74GKTQMcTk2T5mTFn4m/nniNcq7xN4aa371xxcnO35J3YQYSO8KWx8jphpHGs8UDCRPArU8gv3+2JUv0DT0WRtvUj9GbQzcTUyYgCbKU4mnYjpNntj3cGvd2ytTn6Ltr/njCs+3aeHjA1CIiAqqAABq1B/xYmLafdFmUD5j+xy80H3tjj1wJyu1IIQgAAAIkkh7Qnd58rRNqglsTwVmbONQ7l6b+s7lXVIWsL8SsAIAyDBY6NnC3CTZ9MJKgp/a7u3ON+fyD0/zeaoMm2PoZwoAimBbHS7g2dpcT9JBbrtC3u+6u1GwFrG74PkUMSCQkEC2gbSBlzu4Kt15bYdRom8VknGTVo2+H/v6JbeXCAKA6iLAEqY1vNziZelOW5PGGDioTd0h2/dqEUENaKp5B1ePerLlrsLtPvlG4MoRKnMXQs++Zzsc5IYQQC1ootMNPFvKeMfLyma1+5Z0ZBFjiF2kICFqeppmRDYyoAPX4Ge38Ls5z7qw6O13FfHQgOFu17GXNHU5meXeP+5ETwEBig3+4r3+ahsHnv95MA/ewBS19+2+B8E8TzKFf5Z+1TBFUQVIt3C10MsYR0ZmA80ofOpFEIlQBaJXiqqdrCpWBWAYLuG6lFONQ6dnA/YhPHkggwioEdiLY21rLg9iiQAEGGE7woW1A4VNryuvj8wTy9MZmpMElQ4WDwm6InoEZPAO1lNaptawrA76FBSsNynnl8aAAUDrKObiUrVqIQ0wJexO8S8DV+dUKcx7zBr8eEgaCx3COmM/lgOppIigAw+jDNeXtC6SfcbbgNsOTW3ugh1a3KHshhIL3oBSAXZayTcf6OXOOsGN1f8/oftXIqgXP9lXMih63bPcx/bDhZchEOuzJ/3NrTvvDAB+SujDNa0/E6r0ssm+iM5EhRh/tM3yisGB69V+9VG//kEnh6gKY+eedvbxKvQE44fkAlwiMgScd/ywj20howN8/aO+/sjOKyI6524Zy2tvNjRbuDPjUMSw+QRh04iM9bRUOtc0iXBoushRVWMEEXABBhUDoRum7EzbIVYIAgMwZ5pq4EPbiYqIcgQQzFtIG8bU2GHqyfQHpAZRYaLWUmLAsE0NGiyZ16mJFsYVzJpWkXszXtTcbMPNHLYTpAGSJSBKMogoS5Fdhqow7WVcV5yzz4unfU99/OIRFzmSNda3bIskc26+7f4m/HROkKqs8OBlHQ+bPR8ifu3600bfPdKbEwxR8+mAfbjd9G9GvL8gAIg9Vl2E5X4uATn+Zx6GJf7Pk6kTtXe1XgDOjGfHfYLhhDXR9gj+8aW529q40q8kvEq6gnWxT2pnP3Z6hJKSj6l0U41Hgk7LS/wuuGSHuObfW/+l66GHfD+4TcjeJ7TYhTNszgt5ncBDwE6Bj3U9kHVHxQ/k38qh1S6hpxyaAn4y+Dl3z2372QhXCc296Qi6Z/I4I1Pj7A10n6TuoDJmjVoPwfbXsiw1RuNY7YFt5ZARSDFRGLDv5cefaPuQtgXMX2CchbKkxUavrcEormLTWFQFBBqIFlKV+PdP9nZN1Rk9XSAes+1P+Pvnhu+yYdTHHPcTACOCoACm1szjZJIMWhspOPXqeXsi/1fSbp8Twd2IwlABVQGUwTY6BBofZ7mzOuAcep+oJQu7V/JmRsajzzWMFCMkHUxqOH2k67W78I4KbcAt9+ZPZTuf8eLncugNEfaFSAHUQerheKdn9+Zm747R0pDUuh829OdRZw1iyLS/YNvhsJLhg+oBYG9/d9BrcTkTdl3dBE84TfMZugUxF9odSRrgeK+DpXYHOt7Rtz3M1KURuG1azzzMz46TCVqrCohgAl48wNcPelGFdU3v6nQ6wHEivu0lSqo4VKgO4eD13zsmDXzxAD9f8KSO31dJ7ZOTIeQQQxuAtTAmermrQxuUfIR/c/35nf5yG258vLFQKK+FxBj23NcsATKl/hA/bYMCoMJ4Dq8/6esqXIs8t6pRtmgAwbfcN4KCA4FyEx4rtoCCitQBMcAAWBGi9FV839NFrllBkJBniqjgSJVVFQWpA0LVAlnBEJf7+L6D4UBgbICxAxAL4FCVLVhEAcxgcUV/TROyvO3g7oQw6HcsZ86AoY6gVVmh0BgZAQXiCD+mts5AUB4POD+nPiggjJ0Tg8EBJDg34qZgnejFGq/XpmCsBD8UtLlSLzDbUF4OLOqO+V3Sz49isBoRBp0+K+mmp9zQE8LtkdTXIL1kyyxrHKEuJP545A+nHEkR9F+BzM+UHZO2XwAAAABJRU5ErkJggg=="}, {"id": "print-leaves-winter", "name": "安冬之叶印花", "rgb": [125, 122, 62], "kind": "print", "tex": "data:image/png;base64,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"}, {"id": "print-field-line", "name": "绿茵直线印花", "rgb": [166, 209, 114], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAABjklEQVR42rVWMU7EQAyccY7qoEDXItEjJMQbEF/gYzwH8QAqhCiokSg5CQmuAnkosjnCXZK1D+EmKey1dzweL6/vrtAzwo73T88WF/PZ4cvq6X558/75inE72FucLy6P5ierr7eH5e3zx6PgfQfbjODPVxAgTBoBlaBhZ6vGZ0zbAbbt8+tf1SMr/iMQKVpz9Yo2HSf81QYTdDSgyADuUCmFYLUHLBEK9lhdDoIAFYVIUhgerQnNCE3Vnu4ulzySRnJX6x9IIII0wlgwYo1FJBuSxVmhOWhjjKQC+BhINKQpQdMkRwlAbWnRBAI4xLpJrBIsyl9iTAJsuqig3KlkYKAHm3KN/5brpBrF5VphuWZv5BJyzXDF2kWus0OQTKAiEYQYpFCRGUTkuo9l7HxfD2boBineqE8FIibXkOQOhxRJJ8jhkkMe60GXY+MJNdrkboWEmiyCbAwzoxFW7XK7D4xNcVZw0MiyPxgatLa9YkKu0y87jgydTVeWkWsitDJ3Kl+JSWb/W98HPViGnb8BfH6s9OB/OtQAAAAASUVORK5CYII="}, {"id": "print-field-junction", "name": "绿茵连接印花", "rgb": [123, 185, 92], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAD1ElEQVR42qVWXYsbZRR+nnfeGTerq9btNlrWtpaFQkEKCyqiIIg3BUW9sDf+Pb2xoKi0F61CVSztVq2F+oF23cVYN2ma3SSb7GRmMud4MZnJZDP5KL5XyXA+nvP1nMO3PzqL3FPo094z769deOP5t7pR5/PNT65Vvo4kxIRn6LxcfvWDMx+uLJY3dq5f/OPjaneHzAkUqik0+SGKOZ4m8gpVABxFUKzB1I3O8qADYShUlTgsb6boEjwEZ/pjkhod0bGAYrIZphng+OeJuZXcX9jy4vG9oBHEwThaQ7PkPXXs8WdjiZnG1Ik67bBViGTBKa2UyqQxMIACiDW2761d+HLz08r+ljVuVlsqFOo5C+vll048eUpUSQJqaX+o3fym8pWhGQgTAyVidenE+dPvBv0eYUgQbIcte25l/VrlqkCHogNA6hp7cumFk0uns/Bd41a7Vc1Mpj4IJXhkYXm5dDQzQrLRq9tGrxFJSCBffw56VA6ibiCBqoJUqGtst98pqhMUCPq+H/uxSNYhzaBhv9i8WPfrhk4efdLPQRzcrt/6ffeXWCQxY2DudyskNQdHFQJA5Z9OZaP6fTtoJeahCCSwP9ZuqoqhyUJI42dfo+321q3qjSgOgcF4CuRQO3AAl3tB486Dn2oHVQ6jghWVyQOqorGoCGTGBEABiMQCEQinDxqHeU0pYNYka+JCFdBD8qZIJXNlmCRgDjoCQDoYkzeT5cFs+qfziWZVKEBjJrLQoJfnY6GR+ZmHTbOOmouuhzbHxacVWQGdi641pXZFwggzi6wTAc3wxnkiyFeCBo+0EMZRWc94kURaBJagA+s6br7UscSxxoV5NTDWuJ51mdK1qtrXV9+8Xdto9B4aOhila9e4a0fO0FBEkn41dLZa937bvTtki5zvlcXyK8+9th+2CYdUgn7ft+dPvfN3e+uBX3NyfJck1LOPnVtZP7v8YubUNe6V7Uu/Nu4aUrN0JNNOHn9i9ejiMdU4yTzB3eChLdlFM5bpJCcEXeO5xsvvA8/xDqWZaTgOnZJTyq9oPy7Z6zvftoKmyVU7WzxhHG6371W7O6IDsrF0/mr9SeTgD7tN6we17f1NP/Kze6ETdeylzc+6/Y4xZqTOCsKE4t+p/3zj3+/6EiVBEejFvWR95vdBwqc73ftXti/XD2pp86mo2mbYJEbuk0xVVPx+txnu9dPLTlFwyTAxTwQStMLmXrhn8lcFp5CLqqoy1yucSNeAQkVSthvKF1OFPhLVDataYK2YKpheC7P3QVrxtK7z7YMs0cZwPopg0pcE56Lr0Q75X+8/XaPpRJAdWo0AAAAASUVORK5CYII="}, {"id": "print-field-cross", "name": "绿茵交叉印花", "rgb": [139, 192, 110], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAD0UlEQVR42rVWS28bVRT+zn3NjO24eTkPCGmhqK3UiggQAjaoSKjd8ANY8adYsGdRobJALFigSmVRIRRUJEBUQmqbB25SpYnz8CO2x55zWIwzHif12BFwN9bM3HPP+b7zne+abn15FQAA5ch4WiSa9KZuX/z04+Xbgc093Fn97sndv2sbBMLQRTdmVj679vml4huPKn98/ddX69UnyTd1djcIQhI/iLCIYPQSQAAIRDAQoDLqijPgXOvMdvWSQ1N7iQhZ5JyJ6gX035jBlBwDlIFgEUhmEh7EIAJO9pv53GL8XjtlfcPgCVss2AKRhsDT/kxQCjlUlEEmpvwZQ1YgTrvpoNTsNol6Kejugy/iBJ7v/MAXgiUzl5+fDxa10vutyvPG1nGnQQMJqAfthMmiKy4VlvOucNQ+2qpt1jt1AoEUBLS5/jAOcs56nncS128uZfeAAInbFf+AiNIUm7Y5jh9bDDRFIIp0YHKB9olUO2o1u80udwgkfZXQKdFY7fK2YMiEHB53Gl3uxJUJxHzz+E4SSQAz52z+rdm3r8+ueNo9q5d/3VmttHYJKoGVYBL0RP/axMUPFz+azc3tNV/8vP1gt7mToDOrz39Kq4yZL/gXSkHp2swNAQ5alT/3fivXNhPe01qP6STguNNYKb1DmK+1q48qv68fPU1QGpYoPcQMFnBSmkAi4UiibKtg4R4BEGaOH0dOcs8rzj3MmZP83y81xE0oNfs0xjmUahKNMjtJbRnz/OGOpl76vW89Inz+FmQjGJCijNvk5D5gGbTsEfcB4bz1n/Z3NQIoqTHug2H8A4Bx2qUHLRI2yinSoBiBMspY5VRmr42y8SQqkNbGKptow9xcupUefgYHOlieuGTIACjl5t5b+ODN9hUFlXHxLeRfydsCQyb9qXfn3n+9eBlCsa3SxvYvJ1wTiASiQFZZqxwRdbkTRmEk0aBaTyfQpJ32NOmuRGHUijiimF6BUV3dw2KMNSalfgKglQlIyzi9JQKgSQU6J6kIc//pvdjUPM863wrEGX+psLxUWDLK7h6/2Kyu1Tu1E7uWE7umnnuLgDDtz1y+cGXCFQ/a+2uHj2thtW/X3699G6fSnjJOM7joFW+++sl8bkErs914dr/8w1ajTMP0JgLg6vT1UjBX9CYrzb0fy/fK9Y2+XR+Gh70EIAPFzCBpc0uEAXSisBpWD1v7w+w6bl0jrEUSEdDlTj08Omjt9/9V0BkqabiXDZE9nZqddDVqtAf8v/eBEM5jpzSG2cUV96giNebxaQ4pEwGBJVIgRYpAWulIIvwLkv4BZ2+ZZYh87OQAAAAASUVORK5CYII="}, {"id": "print-field-corner", "name": "绿茵倒角印花", "rgb": [104, 176, 72], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEvklEQVR42rVWSW8cRRR+W3V198w4thPbWSEEUIIPICIhLiA2IS4RQkLi93HIhQOLFCmXgDggAUoQiggJKJGT2IkdO/Z4bM/Sa9XjMONh7MySS0rqVkv9vVdvqe+rh5cuL8Izy1BQMRVBKXzeKtpOSxi9CCmSOOLQgSZFO3OZgvb/ylCbwueNNAMAQEBAGLu8+lbRbOXNoXgZZYY4we8B8OgwCF7wIlXVcQAFUABQ0O7XGLTuvxRUQbuPHK+cSlyylzWeNYg4jk2la8BIhASACn4nbWQ+O1QURq4FU0LiVQmQiBAQEPHa7a//bdy5tnzVqx+s6Vy88NbcxROV084XChCbOGBLwLlPryx997i1Iij90xJyfOHo4oWZxYBt7nPLYSwRIYOCXFx4t/DFjwfDqZraeyc/fP/Ux4iYugSBYomI2JApffnzyjVVBeoVhZFfnzn/+StfzsXzmUsLdZZCywEhGTbypP14L9/VfuigADAbHZuL55Oynbgkcxmo1hUc+FhiJi590S85gFoJT1fPEHEja3TKtvMOAbwqIdeCqnx/75t6WtdefbS7iaAUvtzorO9k20u79/byXQBERSFBhK3kKSHpvgEjEfJOtp2WyaPm8mr7cbfaBGxY5MbG7wowyD0FEJKqqYQmyjrZg92ltfbqQAVR1RNSPwUEiiSsmGrmss1k4079Vi9FAACUwd4OssywjTgGAKdO1Y89ykgooUSGgtKX3rtBnzTqSDNIKCECwXieACAoAloKDZleHydKBRJasVPB9JSdZpKJdBWWqqmlNg05gufQIiQQy3bKHpmx04YMgMJoyUNgQyYO4lk4Gpn4EG7oBrreXr364IepYHo72Wyk22O9Y+I619d/XWutFj6/v3P3UFNx6H2gql6dAiAgIY1XVgX16ruSRj1FmdgDREHTpd3gCR6VhKD0iX0IL2PimuT5ucAv/D4QQ4EH73w5bHMi4r5I9Vtd+mJowIyC2BM0BOzi5aMznz5pr/29dfOQTcD2TPXlhcoJVVXwAVtDgkilL28+/WM7rQ82k5Bnw6Nnp85ZDktfCrFl270/5IvXvrqx/tvt+l+qbmCqMBfn3vng9Cc1eyRzKQBWTTXggFEyl67sPdxKNhm5H9Px+ORnZy+dO/KqV5/7PJI4lpiQEVCEjeUAD8r1sWj+zbm3T9Ve6nonQFRIyzSSKGDLyIO5hhxdmH3j/OxiyDYpEyHDyLnPCagSVOSXRz8tNx/ux9KLKJK41HKl+bBdtLaSzdxl3Z9WLCHu5o0+MxRUWEKJNjvrzpf1rN7M91RVQRklklCuLH2b+eIQ/QTZsvXqdrLtP59e3+isd5uMgAjQLlqE1K8PKQYUEFLTJfd37t2u33JaAiB2+dTIG8/ONEQcSVwxNVXtFK1mvov/J4gIB8cgxIBtNaglZZq6pJXvlVr0wTJ8YlIgFMu2Kxt9DA5nMiCgISsk3vveKd0H0wipgIBMbKqWI8TJZCSiWCqxxNK9EibLNUklqM5HC/PxguFgvFwDUMjRTDiDiNWgNnk2RYCkaC/v3s/KbL2zVrp8rFyDU7fRfnJ3+5/EJa2ieYjiOGJ8NyFHjFxqkZZpOWl8Dzk0ZBU0c0nmchgQhf8AcU5FmEaFokwAAAAASUVORK5CYII="}, {"id": "print-field-arc", "name": "绿茵弧线印花", "rgb": [118, 193, 84], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEkklEQVR42sVWWXMTRxDuntnZU6vTlmzJwsYnOMEmEAwESEFSleRH5HemUnlwJSSQuJzY2AGTgAFJliwjoVt7SHtMHoQTEJJsHqj0PG1tT/f0N9Pf1/jt91fh2BAQkSAAAHDgPvdhpOHxQkAOnAPnnPf5CG9+cOCce3Bq4/+u4UbgA9sHTyC8Bxo90N8LwNMkIEgYkWQiO37X9IxTRmeEMSIRIKMSUKQa02Pi2IScisuTGWP/QW1zdBEUqSJoYRaZkJMJOQnIhWHViSil1PRK5PKCfi4kRjWq+SVvp/b78CcLIpVTypkLkYuzgaUIiypUrXargxNIKJ4PrVyP355Wz6pUI4QgIOKosweE4IXIpbXYzaSSEqlCkQAAcQZBJKBwLrRyO/FVWjsrEMHxnaZdr3Rf5Y3ssHZTWWAtdvPa2K0xKU6Q+tyrO41ap5KzMkKfKwc/qaY/G7+d1mYoUtNtvzCePaxvH5oHlU55YHRGxNXQpauxm2NSHBA7np01nj+q7xyYmVofRBy4Jugfhy7O6YsCMssz/6xt/1b5OW9mO56NiO/eMEEypU1fjl4fVyaAg+Wajxo790s/Fqyc7VsI2AcRTyiTy6EViYiO7z1p7f1SXs+bWQ6cIh1ICSKKy8GVKW2aALF9e6+xu3703ZFV4AAUKO/rZEbEpJIelxOApNw52q5uFu3DXtyB0RFIRIql1RlF0Dzu5c3sRvluL/rxFv5WAlUITMgpRiSf+y/a+xlj3/OdUTRAyKSSikrjCGC71n7rccHK8RFcpFI1KsVEwjqeXbKKbac1gik5cAJCVBrXWRCBmJ5xaOUtzxrKRRzAcNu7ta2SdWi45tP23z6cQN0+eAdG5u7LHwQi1buvCmbu3QPhm4Lz+jfn/2nJiYzG+WseRMBB3NzfBwAASI5LOtkQkQA59uanpGv+Xoz/Pyva6QQHkfRknZ++OOyxozByaAAEKlM5LEWjbKzuVPJm7sS4BIlIxCALR8Uo4hDB6Y0hOgvP6Ytz+lJCngyz6GblXsHM8ZFTTJCFZvWls4H5uJgIiuG22xKGlTetza/FbiwGl2PSGCMiAbLX2AXAYU9AIvKcvnQpenVWX4iIMYYiASzaBWHQvdPZwOIXE9/M6+dlKnu+2+jWGt3qkVUYdnaFKhcja9fGb6WVGUYlj7ttt9ns1rPG874+AB8gqabvJL5e0M8LyNrdZtZ49rCxnTdz1c6rgS9SovJq5NPP418mlCQBajitvJV93NjNGZm6U+vTAwgJwU8iVxb0cwKyltN4UNvcqm4Urbzt2ziY79iMNncleiOhJBGw4dQf1re2qhtH9qHpGj70iz5OKlMfhVclQe649l5z5375p5f2IQd/GGmoVF0OrU5pMwRpy2k+qG3eK62XOyUOfg+StxpNpnJKm45JcQTMm7mtyka5c9RzHTakxKT4GW1Gparruy9aT/+o/Fp6ewt5E5+AoKfUMyIRXc993n5yYGQ87o5gCEbEpDoVEWMEqeG299t/Fa380E5GAIrU9/1at9JymkXzoMs7J47vFKjhthDwwMwWrYLD+wXqHykcClguhkrYAAAAAElFTkSuQmCC"}, {"id": "print-flight-blue-airport", "name": "深蓝停机坪印花", "rgb": [85, 173, 72], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAADoklEQVR42u1WyXLbRhDtngUrSVGSTVGJI1JSHDtJJadU8jP50PyIb7m4FGchSIBYBssMZtoHJdpISLq4KqnKHICqAabf9PL6Nf78y0/wKReDT7wGABAAn23j0Z/F7hY5Tl0A3DKvfdI4EYD2nZXMb5DZZ3hAYNUkv/peJeeul09f30r110X+23emHgM9wwMyXrVZJJtvZLXmQRoerRBp0LpDXRynydd1d0BSTf2aS/2oB44ZdVykl5WOC3VSZQur/eHooNOh2lwU9azSozy90NWUHBsEQADXheX6vGhmrYPWhnm+bLaz3TP/ALBuO9/mi9r62rGqPSk2y14HgwBkeVOebLeLuvccMEugmhdlfm7aaK/9vhnl2bJojnqHDrA1QVmct+WLBxdit8FvoiL5otMTBiQRBAIRr7anKpuRfViG1HO1mVfFHIAJBhKBIbXNQbF+ZdoA7qT7Nsm9EUaDkOuR9K2dIHaMK0baap8cR97fK05C3UkCFQXGsxNygomcgyUjnJF3eXEDgF6sjs7eORDORHX6GQ9UOF2hJRlUyN0DaiF349mVP10D4+12bnQQH33gQnMwMqz3lyn3u7G/AgBnRThaMWm8sAEHAEg7TEXmwuk2pIwAwzh1lnuxYsySA0AEwn08oGtDiMz5owoQyDEghAEeECEQAyQZNtcMJccB6AHddlsF3Xs/wrKbr7Rz9l/QTf8HeBoAgZ5tg+ARxdknONoz6hClkXH2RBUBgGO9mtg+kOOUCf0cwWFdMUve/5h9eGua6Mnbuy7c/v5t8v6HJnu5t++Kh3JWj/LVm7Rc8HrqxZuJ/yvjdigy5IRKz9LsdaMjlKUX5yKsEIc9IOPV6WKbL5XltTnMN1925ZRoKL5oyuN8/VWpJ40VRXlRpa+ckcMhItTVyyx5Xeq4JzSEefV5kV7azhsITlQkl9vytHPMAqpunG3etOqIaADA1FH+53lVzwiYYMgAehsW6VJlc3I7emC52pzm6dI4nwNwhg6wVvM8WfZtuDcH1GuvM1x4yRi8vp8itkJUnEzfRmQ5snt64CxrG5+YikPj9RMiyUUusHedb7XnhfVNA77VAxmr47N3jrg1YZ2dikCFBwk48vx6J8/IuJ2cXIWHawLWFCdWB9HhH3/rQVTTPsEB7unIS64Hr2i8QtELr7tWl13SIXf+uPAhB8BolDrHhN8ic4AA94tC3J0qrh/InIzrW37S41MjcL/jw/xnw+z/jzS7j3PLBoFmPnwYAAAAAElFTkSuQmCC"}, {"id": "print-flight-aqua-airport", "name": "浅蓝停机坪印花", "rgb": [97, 184, 81], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAADlElEQVR42tVWTXMbRRB9r2dmd6XdtSNwFbEdUnHAcQLlxFESTDhx4QgXrvxQfkKOEOBAFYcEJ3wEiGPLkna1mm4Odly2IslOFSlgTls71f2mu9+8N/zq6228ySV4w2sWgL1mHpsV4l/5Q6c5LKjrGRqAZ6WmWCrWjhwah2dXIJbkuLMon7m4dK7sKpltdPh5quswf1YFJom9WySfBH9xNNjt657JcF56Q9DlMtxvt7pWZU2zG92TiV6drIDeily2nL8UpSiSbrBlmJs3QMtz302SjQauldzIZYvantkiMZ/xvXayGSWrzXy43HK3xIrZc5UWr+bJlrmy0qiuaCe3gl6BcTqAR6flbtO9E00VGpnm6WbA5VlFBFvK3Tbd8tjUyFrNh5UybDN2pgAQPti1zF0jggCJiMC8LLd4U3ThVQrSQgs3M78hCAIGMhCCJA83Mm4iuuMIf8RicxZb1ahHHaS+I0wGoz+pCg2wxCb4ZAY4HS9Wdc98L7iilSxWzW417jOK6AUTIeJJABrHFR7W8bGYZKN1YqHiD4qhWa2yxwm+kmajAR4Mxt/TLKsvhWqtwk8NfmH0yn1KPI44pmmM/lfgKSGNPYGlkBfGGiQpUy4ENYafASPZx2PqQ3M9cAAxAwk35R6QDocb7gDoAUIEcKZskC9jpTapAB5m42ml8TP0h+eQIztNluly9E+pqf3n5Pr/DWA8h1CfItSE/swDICTRi2l8n9Y65xGDvp3phtPp/jEBQK+LC/7TTvgi6JX5Wn1sfznvvpV82cYdanGG4dBChg/aSZfSKfSvPX0W8RycRUGjJS1cz8O9kF7N6ZrR88q+AZsZFZikWC2Tj1U6NdDONlP7EJbNaU6K5TJsS1gdxsaH1TLcc7o8q0Xmrczlrg9rDdCYqiyU2XbAyqwBBisLuR/CegPXAA0kDRul+wixmO4HKa63wxaZE/AihMv8WptdWjHVDzLbavvbIqUAQYSkk7JIupltQifFzmDedKEe9RkfBX9BXDJs/hhHE8upucr+pB+YN12qm31o37uy5ct6vDeMB1QEWxqqJ48U+4Qf8NtRfESTdLRGKSv8SB0aapUXtNOOQBpGQ3tQjb+jIhmteFkd2c4Yv8Go7NGNp/iBumeK3wGOsWMaIAdwhw+vaTNgjP7podONsQPNTIZAZQIaQM562RGAuf7L77lCwqM0xgoYHh6FmDyPn371X3vxXxO7vwEtSHgVtJc5qwAAAABJRU5ErkJggg=="}, {"id": "print-flight-pink-airport", "name": "粉色停机坪印花", "rgb": [118, 175, 72], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEI0lEQVR42tVWTXMbRRDt7pn9li3JdmRHimxHimxMyk5iJzZwyIEjVRw45MYv5Bdw404OXKCgClyhAqnEBFnSar93ZpqDE2NZsuIccsgcprZ233b32+1+b/Db74/gQy6CD7xmJ2Dk9wuDVz6RU0i0tfRLJ5NFKovrBBdGVArXCDO20nczIIZOePOrVw+3wqbU4joJlvOFL1/v7p92XWXhfAbI2EhqX4y2D6NuVTlDGT9feM04L7qr7Lth+/H40xM5eOn0/6ieMJorGXjKuTfq3I1bnsadrHkv3PBLZ94PZLqZLh2E3Xrp3s5WdscbQelcqoeMMkYxMwDjenRjP+4saY+1WlD2/WizE67i1RQqhbs72ugUDTLa02J33O6Gq8JMFE0qNTozbLieV46GvfW8ToYRkAzfKmqPwl49rcwu39BG0ngQbwZaMjCwbpX1vWizmgWTLBkY2DK0O2jvpLcclgYAiJjQBrmTNfcGt6S+3AsMUMv9veH6alk1zIDERBLFdrx2Z9y4iJdnaNJUT4NIx4lIKuTVwB9CFGFGCmtZQBqBJpqdkV1l2SW9wr60xIqpppiNIFGgvdImQywMnidABkXm6crxb4t/G8mtdHkzafzpn7zwToXGUGZamEujRIynbvxD4xcbRKC97bAVyui4cgIAAyvWQp/D8cl3B4hg+cJIZgAE8EunUjixncdWzsDIKGYNPAMbYEawjaymfinKkZsyADHShXL+nwPJb75CLsvMKpBR8tmgMc9WB5SAwGjQnAYRApzhGXj2oPH5BkCMPAWdReLNhm+u+Npi99HL9UefABFwnolMv8B4lUXJaYGs5n4jq/bdcd8ZX8favNK+mSzlsnjpD8wUni61tqfs/WH3m5OjR6fdxcJ7Jws02E5ufP3Pw8f9nWoWTEuvvBjeUqIXNj8Le1vZmmtE34p+Wn5WkprjxPWicji6s5e1B3n9uXP6o/17KSbwhBJRECCAgUZaOwq3NosVMEW7qB+Ous2oNqd8W9k74/aDuGNpvlEGh6NOK6rTJAmyXCFdBIKg9B4OeztJ09YIzJaBT9K1w2FvIfeumuNWsvz5cGu59IA1st5O1/bDblC4kwwIkNAycnewfhB1atpDBiQBSBX29qPbe/32LD/gahEcDDrdfJUMAApA4YFzf7zRG62Swct+IDU1koWEk2M7WzTeovFHFI8pZQPLeUUqoYSZPDhBUNh+Yb0UfVvQkqlmkA8pUUZVc19qkZO64AcAhdBPV45/1X8B4Vpab6VLL7x/X3lDMBiLrLT0VDef+cHPNohAu72oGcroWeU1GB5ayYQfnJ9N32oheqXlKiuTRWqVZw6BVwzd2SvSiErpKlKRVQCYt3M61abndzOrTK0CAREQ33FgRADQZIZO/BZM19IifB+dmI//4GL3H3OJ6TpEdCASAAAAAElFTkSuQmCC"}, {"id": "print-flight-orange-airport", "name": "橙色停机坪印花", "rgb": [117, 181, 66], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAADwklEQVR42u2WyW4bRxCGq6p7ejgcLkORFBctlCAZdAxLlmzBToL4kNyTJ8iD5hbkmAdIECA2IMVWothWSEoaaqa3ysGQbXHRAtjIJX1rTKG/qq76+x/8/ocn8CkXwSdecwB4u1MYbwOQTIkOy1bdhIOARSvreSiZ+CYABqi56Ot8YzfvFBxdS5Cetk33m3yzaYozg+XEPnLynl18qnqv7OjInDyjISPPTZ+xa8pf4uqqKp/Z8UhkY2GvqoAY26685zsLAOtY2vatkpU493Kg6IMHvr0BcQ14FzodUxJT3bgEiJ3asq0NqqBJI7D3ubFhEuFnI4hxTScPoFVmjzZdweKOWSxbNRdAjD2b7GCrCB68Y6eXqLgNncSGADzVKq7aaJc7yxix1+xdzLwlWz1bnUiI3vU2MeGWbrapxAAgCyxCIYI+1zd1TXqa7u1mXu1zXaLwKEFGnmQLS9umWbXhjCYzcOiFMnzkB1JSXZUzq0fZwDFHIImRP5h1BpBMsROpS/fteaLikOSxPnUM0mPoiYHxYsTlRSE4DLKfCn8EgDGG/bx56sfP1AAZB5Q7utQ7BLDkfw2PD+0pEq752oIOf5OvU3Ka3TDQ+IGA3o/pWLjn8YgBFIsDMzLgR8owMyHSlOIc8l+F8SGnBPjCnUWSBkpr9MhIiDhTBwgggQDAI/8TagSQjIAI0y0GAAABKBABYCxtGgAyBECAk8FyQsYXCoJ5504HXx3/X72m/wOuAyAA3th08ErfmAGIvFzPal1dIsYbJIiLJt7IakUvbwQgwGVX/dbffap7iQmvJZSc+sr2vrOfrWeJmJWQnCg2sYXHZmkraKya6NCMfhaHWvh5NyOZ7urGY1xqqnCku69s+kaeT1AuVaCc6JvmLraVTRsk9qDd1SWaa2fQ0qUnvLLIQrr0vmjcy+sFL+ZfEeOSrXwBy3VEMDm4/A5VH3EnnvKQt6ItOvXIdftUFT5jmyeAn9PKkqlMOOx7P6ia4KHubNICMYMMmYJYqB3u9LMaTZma9Hgnqz2ETgklI4EsEMo1kezpdsUonukHsZexwT95EBA0VCWzepgPLWMFVOAxowk/wMSqMWTPRZ7IYoGCN/rEIUYsYy+HkMO0HwwC/WN0EMDLIgSbeuGMs/1gxIBDyszlEhDAEv8SvX7hTxBx1VeTPPw9OB6T04EbiHy2H5wLexCdAoDwtO9GDjgN7Ftvmp4+h/x3mB3BOQK8dKdK0llgLXqYUujEmCIAeOITMnidnt99PRduLNy8YPoYv6a3fCo+7voXCbKmMj+bj3gAAAAASUVORK5CYII="}, {"id": "print-flight-blue-route", "name": "深蓝航线印花", "rgb": [83, 173, 72], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAD3UlEQVR42u1WyW4cNxCtIpts9oxm3xQrsOF4y+prfsYfmv9wDCU2JAu2lmikac3WTbK5VA4jW9LMOEEOTgAjvBAFPPKhWK/qEV/88jN8zsXgM69/kwAJkD4Zbl13MbgNn6w2iuitioHLrEROQOhsGj2XmUEeYRtRDNwbhSwIZQDBVzI4IVLLEn8bxp+/+BoAvJPT84ezi6cUKZGaiE3P7s/Gj2NIEqEZ94jrBNbUp388KWa7PDFc2MVkNz97GqNMEs2S8BF/TeAqNZ08ucp/NEU7euLoFxcPJvkzXQ7JM5EWXPi1F7C6Mbn8YXb1yNlU8NLMhvnF92U5AiIpCy7ciiP5+IAReBWkKe65ql7NDnyQNia6HDq3QyHt338ps+Va/QIlpWu4/NtoU8GKini1HIUgGULv3j5PLRBeE6wSIoBI6InFyCCuKogRGAECbakDAgBBBAwBOSABRAAipFvJJrf0FASramne7e23WqeTk2dCB5ledvu/d0evE6U3bo8MnRLLRuOot/vK5KNkGWR93B/81u4fcOGA8IaAsUqll932frN3tNM5YyzUFuM+Y43eWaN7nCi9WWTObT07y9RFq39Ya+bgece+rffGrd6xUOVH+eJqVFBEZxUFLrPiWqYmjT6RmUYRtsvUc2czZEEqDQjOylilQmkm/JY+QEZprQQAIlx1kKhpXIWf6DaWBCUWBLB6CqEqVPb6+CbBzdU38d/28d0jBAT4hQ+7/wn+I4K7MiVERgB0E37adlYA+DB4Vh2DCGv4a4LguZn3vM1U61KqkojpecdXmdqZymyB2/IMTuhZHzFkrQkT3iyatmyqxjTNlsho3XCcVfn5s3z83NmMY4UYr04f5+PvKtNCVnFhGI9rCZiyOTn9aZ5/A0RCFsvLvYuT55VpM16J1CCLdy2TuIvZ0o6W551y0W81j6qiNS8Hc/1VUQwHu6/ag7c8NbeHaSRhQnO+eFCati1a5FihezO9p8vO7t7LRv8dEw7obvIhgg3pshwtp4MQeESwQZblsFwMvJdbzADAE9O2vbja9TaNGKsgtR7qohsDXy8yACXMp2Le7rxpNU9m54+4jqm66nQPOqPXQpUbBMQoSm7qO+8Hw1+reY8XUFd5t/+mOTjk8q4fcOZq6QTa+43uu0bnlHHvbQ2SuNM+b/SPE1WyDS2xxNZrp7Vs3Boe1BqTOcaOP9xpnzd772W24QcxordZDIlQJU88EFZGxZCI1HDhtso0BO5thhiF0ojkTBpcKpThotoiU8ZIZuXtH5XMNADBtgn8wdECr918A4SyQplN/F93Mv7Dtv0i/eBPxPAfrbgo3a8AAAAASUVORK5CYII="}, {"id": "print-flight-aqua-route", "name": "浅蓝航线印花", "rgb": [141, 198, 106], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAADtElEQVR42u1W224cRRCtW89ldwOy4zjrBHhIRFBwRJAQkfgFPoA/4Iv4KhBSyEWAnRuO4zhKQiLj3Zmd7q4qHrzebOy1eQpIQD2MVDNn+lTX6apq/O77b+BdGsE7tr+VwAH9ZHeBITiAn46X6UeDrAMHDjJCNADMuWcmImOiDIDH/zQT1RpRhVtAV63UKuGGKM7jpwSqVdN9knGt0M06PCHUtrsU7cNCt6qwJdzgseiy9pu47siVbJbhxSRdaNPHZdit5OE8nr/+dv0A3eqnMVxPtpqzM8Rol1q8luCCKjHuM6UjHCkvtX490tWca7SR+loLn0W46OqMI6J4gJfDBKI7ZWejoVk/tStEHJkAVxy+gq5G+KEIfxzRT1067GVez10tuJ+FFFcBbmD0Ad4KoXVHmtfr4KkO5tOXAGAOauAn6O0OBq4+BTiAzX6f1wDACUwsk/0e7NagehxtXcDQXpZ2Z1D+XITRcZkJcmFj1HuD4ibAxeSX0Z6XeKtXbDBHd3xDgNiR73KCPt+r6ydMmptnIYdSHvfLrRAWiIzYkm4XtNMLm1X5op0Ip42ePO0VvxUynuGnBMKTQb1p9qAI+0QGQHX1sMjbZRgTLz6mQcZnqjuIOUiL6FWxy/Q6SCOcFtQBEpQ8AgB3BEAAL0MDYeYuKlHKVbkHDg54EGKQyUFaFhAcLg0nuScoPI/BhQfh39Xs/if4pwncyZ18duod3U+ld3Ann60wxZ9QB6ahS6sK/YKfBRkBYBfPZTtTyguRPVw0qrJVXRoSahmeEaaYlqMuF/IyhD0Em8Gm8yDlfhOvTfCLbH23CGBtvtrY58mXwSJDi6j4dnApLY31y86vqDrBqNOPxnoj2VnwCVODOC1COWzWotRPfD7a2ajDMt03WEq8EmEt+zDHm/1iU2T8doaC4pmOLyVbTt1ZAky01MFF1WX3H3vFA6QO4HAeOIC7K1jGkHDYpDVzUfeMkmHY5WG24nh+zT07ZHq/1Q9Srg1UMSQ8H9OKGs/vwAGdwMXN9FWwX3rV4+RXGIDtdbCNfrhbyGjuAjGNigGCd5Qf9eQnxHPZL4O/KvxuXfzKHKdNcCoFduTPpbtd8v26eiKURl2/yF7QTq/cKmQfjx4oR2zItyrd7slGFV5OkkrcqHGnXz4qw2i220MCngzqDbMHgUfM2Z164WEl28INc1x4JxIZvYe3AVW4IfQKnjK9Eh7L2/jZPPCCDpKAAIBoIYxn7kJjUqY31wDmlrn9y0rGU93/Zi/6E1o+DW1SthYlAAAAAElFTkSuQmCC"}, {"id": "print-flight-pink-route", "name": "粉色航线印花", "rgb": [162, 190, 97], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAADwUlEQVR42u1WyXIbNxBtbLNxFkoUF0mJZbkcH+LkR/IB+YN8Ub4qp1xcsWRXIjMSRZEarjPDwWAAdA6yRUpF6qakKglOQFUDr7r79XsgP//yIzznovDM6+8FQIJAvhwIIMGnrhLcDHhwd2PxNZShrnSRGukpoCAkd5SoPFULs+Uigls5vObSq7SwzFBv5VhmpacewawB/NJ5NTziwPrt4TzOW8vkZNRJk+X1QVp6Ch5mQw3tpvu9RWvcnA4ObrnhrwfHjJBPnfEiyi2zWwCEEr1i/7BsxtJ737tsrqLTrPt13gqUc9G9KQKJFO+rRzWNy+ibxdHxak9otvTlYdlqF1Esg7Ojq0lzqbl+DECQUEvDSrxRPUeKhVcxIK0yckYniHD+1aXy9WYa1BLH0ETGTL361JhQS8NavJn1GLJfye+z1nIni3Dd5s/lRHyq2wSQbEYDwkY836SBJTZ3VD8cnR9eJqu9urA3/vK8Peh3RtoxjzhlqVXMzJ38Xe9T5ld7gzAT6jK6PTu8ypJiC0Dt1KNwkgazfns0bxaI9KIxnCTLQWta+RXSBzlabjOv+JgMxvFs0Jlww268dOyn/c7tMioMXzeZ3EsF09StHEvtF5qyO5pqYWE7TQU3rHSV4ZZZ6q+EYShd9ajq6wwMt4WQAEAQAEF5Rnlm56gRkL4CIHfjZanNI0mAAO4etM9Pb9vvGGTyxPHfKnb/A/wjABtiBwTshs8goQhIAQF30hTvbAcAgSDZ6lEbcl3x1iJBZtNkqbmO8qCZN2ZhXjTKtVDfv25Jsgwj6U3jvAhKUfODWWKYnSaZ5nrTc9gPP7292zXy4NvByem8hxYLUXUX+99fv2wWoaJ16Sp46KasZiej3nej00j6hSiZEW8HL0+mHTCwEpUR5j54nQEzNNDei+wgKfw4CwyjzTo4zpNmFbxTf161x7W7Vg5iiaNFS0a9IgoLdxAvQuO9yJr7shFVwYfeZRavtjWZAEGb1G533nQlR0Bh2UEZN7MG1dvoQKxjaCdPkqWPCAQh1l47ix0ptmsRAkqurxrpWecqVBGu6NRdfdgf9LtD7erH/SOoCY6D/LeD/qwhk5uw5Pq6MX3fvdzuB8pV48ZkEswuOqN5nHVT+0c4vI3mw3a6Ch7+FRBQ2GWQfYyvbvZmg3YqNLtZpCM/7bdH86Sw2/3AEK9yLVjp10jQrbhQvHLreqNjm1rrKME1q5xaO4Zp6pWOpShdhQx3+AHDIpD3x8rVlat3jQ8SqNy68mpAAATDbBHKZ5hk/C9o0V/FohHtVdK7zgAAAABJRU5ErkJggg=="}, {"id": "print-flight-orange-route", "name": "橙色航线印花", "rgb": [102, 164, 55], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAECklEQVR42u1WSW8cVRD+qt6b6ZnpxOO2E2e3cWyCE7FJgIQICKQgLkE58Bu5c4yCQGIRQiJYUVgOiRPbIXFwmPF43OPu6e1VcRjHmS2xcghCiDp1S1X6vlfbV/Tp5xfwIo3xgu0AADoonp4XQKAK7X0r4Ej16cEKOOjY2H2zAz9KdakqsMNJQVpVWy+8Xc4izsdy96XkaymkrMuFBU87D8A2J0JPYMy5z47u0zks5fd09k1zIpNih5LTUr9Ei9NUCyVNqNDBdBilV2T6Qz5bh9eSiMHv6/zrfDxVt4usIBkGADAp3kVv/mJ17ihqnTydokMf+QsXSkfKjlqSxpTvU1PAKp+nmY/9xXN2WnLJVd4pz77rn5mRSuSyHaQFuaEUKYEMaILprcoRH6XVJLSQM7bqV+c5MVfd7YaJGXsgBLBSmTBTqlyuvXwyalRhJxhvV496bNPE/UaPlEa76DFFVQcIiAAFQWW0fo9Z9cLU6X6R+4rd/wJSqANC6K1u41p6+xD7r8qJB5r8EK9/L/fbJiU8KZ8CAs2g63n3q+jWCrU/wVJH9Ha8+XW2dpdbQiNdlJBby5thGC/LxorZmhX3S7SxSeEN3WyaruvrDQKEtCnRz/H9e7K9TA8Lwt20sZ2H13Vj3ewk7PY8+1eFBU+IB9UdTgvSqti6lDuUxZyDaEybarnmbEhp1zgDDpynkDanQk+ZgwKyxTFABBDQ5SLmnEA0bmAV6FAW2pRBBAikYWIChpztCC/q58h9SR87a/0OPI7HAbtID1o1+m/fpv8D/AMAw21qQI+lAwyQspIqxssO760qCJQAUupNuD4NwBO7oJMl8Cq1Q84Cqc5L0KRogzsFyRAGKR0T/zQO/4nOBkclmEUXWPAqb0eU7YvHgOBMOu+SXfjAO+uJbUl8CsGV8vkFO5UVRRtpTm5Q/vg1HLvsLc1yEBaJQC+ZxYveSxVndzSJqVDSEckET5jqUmXqlKkcT/yWy454tTfM1CmuXcvWfpT7ISe9Ue8lsEqlE+WJCxTMUOVG9te08ZeqwaytHE/9L4u793hbBvVAezoAKQJbWjLTgfMcnIU7WfbnMFl1ZviMUKi6MslcuT7n6qxQzSdt6awNplyl5zvQRaqqoIT416T1Rfr7HW6RcqNw3+ze+65YHdIDKBQQ4k1XXItWvqW1nCRVczPeutq9dYdboymixLj1vNnpxD+5jRVuzklwM37wSHeX9WHDdB0P6EHB2pToevTHmmwv42Fh9HT2aMuF192DVW6P1wMDnhSPFG1Oc5Ka2rp4EWW7lOu4C+uQln2xHWSxKRgcOI+gbU6LvncOFNlBmtztESSgS0VsimfcbruUdUxGe1eXNE139Nazzz4Fn+t0pP/mLvob9i8l7aLV/+sAAAAASUVORK5CYII="}, {"id": "print-flight-blue-goal", "name": "深蓝终点格印花", "rgb": [122, 178, 101], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAElUlEQVR42tWW2W5jRRCGq3o5fRYf+zi2EzsbCQIhhAYJHoMH4A14Ip6KCyTEJgZlmUzGCRPHjhP77N1VXGQmzuIkcwFC9GV3q7+q7vr/avz+h2/hwahKV+UWPnhoI02gli4tn0UBQiLzhwIQ8bGlJQAGkEKSkkIS4vMQZgRGZ1FIfghaAiArRqPoYhr1uvP2SirlUwwGTGfe8KTpeTToX/qBfRLA6GocjYNf/tw8m7Q3VkdffvYmSQpcFhoAsMM01XuH3T9ebRqvcu54e+tCa4disUd+890X7wInvLryTobN/de94WQtLYO8NFwBOVCatKbbDGYoSzV6Gx29Xjk4XbvMk7Q0dSW5ZkDwNN3kvQBkqffrH+s/722P5ysVaQdIrKez+GzcIgftVuYZWlwjiTfHyY+/77w+W8tsZAkARV6EZ+NkNvfjKIvj6v4VWYd5YfIqsiAIAQAsgQXtKsxLQ4CADIwAAAhMUFQqK4Lc+iCAAJChYFG5ICyK2i6OXdxWFNWbg/NOc6YEIgAgAIIS3G1ebW+Ow8Ay4c3LKkWrvatBbxJ67n2pgkCM/HJrMO510yUApWh9bd5N5sAEzBIQGbRwneSqk8ylpLuVD+1WsdWfetoygUBABgSOg7zfvfD9ankVIRIzOWKBoKF2IBwBMCHyQ9GhAGCqHQGzBgJgS9Ixw13pqFsxgda0klwO5sYPqGGyeR5UVnbaqdb0sEYFchwX/fZ5EQdJlDHzdB51klkU1bfrTd0WsDb08UeT1e7ceOT7dV7oqpbNRqm1W6ICAZ1O9vWLYyLZiEoiTFPPGNeIi0eFhshRo4oaFQAgQhDUDAjwqJK157qdDBhQMDM2GuWHmt21lN4n9qzVAfOjZifgXx7/IQD/GYBaasF1LetaeMYpRc8eQQ7LQqJgY+746KOAqpJHx+3ReXO9P91Yn2rvKQYRjsfhwVHX993u9ihulveMXd3z97KQw7/i3/Y3J5fJZBZq6brduTYkBD8sM1eJ6dS8PFjbO9nUomKmT3bOg6AWatE/FnZtrXh71tg77B4OVyfzdkW6rE2R6jzTQpDv29sMZphdmcOjlf2j1eG4l1u/cl5ZmHyurROBsTd5LzLIUv1yf7A/HBAqQnQApfNejfunFyuzfPhVeBw3qxtHck4MT1s/vdydlSEI6ZgRcJy2Lubx2+lUqYPtaPrAiwRr5aQES+AYAMAxMyBI8AwJxfc0r+R12xLEcO1wzKBQKI/UrWe70w92tkZr7SuFAgEQARG05H57urN1Hgb2tqFKyYO1y931UWTctdgRQSI2w3x346zXyZYAhOCVVhFHhWMCetcPBLpGmDXC4uH/JQzrTpKicEQgEQQDM/u6bMWpUvaRMkVmrhGsUWBkXTkFDIiECEs+YQIBiLlWUgbSAnDpPAYH4o4x3QF4xm0OJgQQBi4OsqssKCu10Z96nlvaD9rt9NOtk8qadjMjxxezKGlmrbgEfASgNG1tXK725lqx9mxVKWeFZ+xyPSMkSfHi81Nm9E1NLKpSSUmesU8pWXtOv4/X9+tnjExyGL7bI8Et7Uv/f7v+G+wyYpG8G8REAAAAAElFTkSuQmCC"}, {"id": "print-flight-aqua-goal", "name": "浅蓝终点格印花", "rgb": [139, 195, 116], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEZElEQVR42t1W225VVRQdc67L3qcXSqEGAgGJEojoA4lgovEf/Cy/yR9AXjAmqI1GsAi1oQVK29Nz1t5rrTl86L09TeuDDzpf9sNae441L2PMKd9+9w2OGaFB2qmgKjif1WxpVEiePPJy0gshcl7Xu6ZQhfHgL9oumG8G7uhdAQA6EADP515UfWgUYgABAdiPqxkBeB+OASDnC12+oTU1Ydn5dKb3Wgapv07G6FdC3BCpJCB1B8sfyY1pye0w3U18oNyu9fF0u6SaoRNCIQFoyYNxujWyLyhtLL/M8GmM7wHDXrb8ft5rbbtuIXXXkt1js2CcH+X7tLaJr0N8p5qPP7wO+m4hdVc6u8141eA7u4extOVVCG9Q3wLlAIDUlG5sdl9WWdAYyQqR4j4a2vU0Xpqpj6emVw67txJG49tb3UPqrIbWREijXkp8mOtnmhYDvw9h/VAEkIoB/TwxW1EEArLCic6gzBnjsecbtXKK/hK1raQQAhhIaYjG4UL0jY8OgO71QY1xOcozLx328qciahtRf2vi2rH8+5Da+EfEM4f+8IETk7IyiIuzs8N2yrdTXvfPonvf6AswEQKQEECUm01Y9mF8ssiNX2v0Oa3jTjsLKKKoXpbb+Jf3+WiRAQWEZmYUEhkAtTEActASR7lFQTWCAtQCqZBgAhWDHHTdoTbV6sO6r0vCqSBvIZrLZS8r0Q1lIuMcQ1iP9Xmt007eO3SFl1gl+hXvek4AEMS4NodHZi6ELdDlOq2aQtg8hWFomtU5fWTVe7ftXCllppoLYdP7blIEgGpumzcAIAQkYOsMBdJ+9/6OvPgJpfIn33X4809MTpHBf9n++wB+kkxqrY0IVTuR84wEsRqNqtqr1jMASO26D8b9XSejQfNriMMzxg4157lRd8fYtOF5E1+ry6cAEFZD318Ydp92+rnWUSVn8Kt3SVyZFKiY+dxdGHV3kjygNLm7SPuhiavqiqgdnwc5z43HH6Z8vcgt+MYkdnafo4tNeNk0L/2xHqf2/XxKN7typeAGwiyhhR8Pe5/rSvCvmvja+f4AwOhSd3Orfm1+3jns7AdFrxZe6dK1WaaZmT+PrBEljtPtrfwVXeucUkCSOt3jk4I7sr14EY8GYe0AQIRwWc0oWs1EBKDtkEeySDlZV3G9o5k6IwWyMw8AGBm0M8ult0PzQGoTXjWy6JEgslNYJ+psvXWLbbN2XOh8P4i/R/lZmWRfPEWcmJYXU/En4ds0KmlU9nkgQUdR3xh7QnaWIwLA2Id1nVTkoMMoq8ZS95SCBGDerfuwIVJpBHnQRSIAKi1DMmwbAuoMUUQqJrFBBJBCK6KFNQFFdEAxIIscLHmH54HFuNbWp5VtCGsC15cFr6vRbUyWMcc2rmb7sdqUd++89tkuV9NBXAo+9XlX/I4QLYT1OXliJj4kUEttRIt33WkkC/HdnHti5px2qlZrNDrnktMCTmKyiPkw2m/F6PIZEiF2mB9ex/s7Gf8/avo3iyZoJIDt1vkAAAAASUVORK5CYII="}, {"id": "print-flight-pink-goal", "name": "粉色终点格印花", "rgb": [170, 180, 102], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAEoklEQVR42t1WWXIbRwwFepmN5Aw3iZYtW2XHiVNxVcrnyAFyg5wop8oBUnHixJYtSyLFdcjZON0N5EOyRItUrJ/8GL/9gNdoAA+Nv/72M2wZExeZYWK4n0mFfqSFwO0jdZcP7kL/F/gO+G4CZBEozZIY+F7xAZUVLJnFFwkYdK06k5ZX60UnK+KKBH0hPGFr3minjWWcLzs5Sb6DgAEZZaV6o/YPHw+btT7ujd8djbJWyZLvegFhRTQPnr9/9GTRPY1nfz4/WcUVS7rGq5uLV7qVNtqTxuG0e1gknhWKJLIYd9NlpygaFUm6dfGg8JNpYzBKni56vXXgub59T8P+PO1mVVQTEgDIn355CQBo5YOzzqs3R9/M9gZ1I3AgmCPS/byxv+zKUq6isg7NJoGu9LN3Bz++f3KUtVtWSWafVS9v9NMWWVw0c+tZBFQAgACCMbB+u27ERikGgcAISCxIKtBR4Qt7u3zSycgE7XUYORDIgCiJpZPAQVh5khAQgEEAAAM4z170ZsfdaeExIzJcnoJVMA6zDw/HeVzeqsI6XJ/2x6N45SQCA/IV/qKVnw6mVWiQEABu7rVMyvO9+VoYAiYAAiAGK/iitZx0l9Z3txqWJM+62TTJHTIBMCIBGKRJc5UmGX8q2E0XsQAnyTE7gLUkh+yBdAgOiJGuMrrV0gKIyBHUAmpptRMETEAkeOcccB6UJ53Jog7zoKy0TYpIAk6SlfHcdnQEIGkncXrc8ZymNChaVeg5NUlWVrsdBAJh1clf61PlRBUYp1xQetKJMqxtYHcOAWkaHszSOHOa1qHxKq2NLBprt5Pg0iFrFwDACABgAguX5b7DGKGOTB0aQGAA4+/Aqx2Zb2Luo3ibLlt4Af+zfZUEyCBr6ZVauPvSCyu8Qkkr7rFwCP3Ce3jWC9feqD+f97PNntsd3ci9YXt/nkw66Xgwtx7dQUAgnPQzfXDWezl83DAqzsM3cL7orJxHLHhXrigrmYybL04ePV62z9KmlW7ezZznrvHqOnq0Cvcv2t1Z88Eq7teBsvh00dckJ7PVuL+cd5bWc7eeJZ43B6P2YNY6LOKmlY+yNh3DKF1c7C/Sdu6kuyEQVg1GnVdvnyTG9xAFMQLHRr2Y9o+W/X/S8e/fmnQv+2wfrPXTj4Pvzw8ihxoQmZpWfjftPkzj16X/h//BtiwyqutsnSaWKC1KBwIv1ZwZQTBY6ZyirTFmqwiQFQsBjIjADICIYNXNE4lPIuGGe7O/B6Pcc4TAAAxAAFbBaSs9fjwq4vIWQR3WJ4OLs87SSWQGZmAAo+AsWX08mKxDg/z5PqgiM09yC+4yNAEyg0NehsWqUTrF20KUt9ZZWBEzA5BAAnRAK78owwqQt7oI2aFbo62kWktrBIVWk2SDji+X0y65M2wrdGuPC1mFVoMAIxwJvt4fNwSIsIzzvw7Oo9rLG2WlbZJHiuR5d34lq1sS57Qd7s0EsfXcMiqbZeAbPdxb2I39oTYdylb19tlQEBrfsaBhrZDQauu83X8vUjzdT9MkI8XWc8ooadH4ljY64rNJZskmMhtlNF8UCafJ6atwxjfG//rU9F9HZKtg1+vPKAAAAABJRU5ErkJggg=="}, {"id": "print-flight-orange-goal", "name": "橙色终点格印花", "rgb": [171, 191, 91], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAELElEQVR42t1W224cRRA9Vd09PTO768iOEicEQrgIBSERiR/hs/gmPoKXIBCREDgJCXZiZ+317sz0rYoHR/F6PSbmgZfU61TXqT5z6lTTDz9+j0tBTHVrjWMorhMiGrpcslz+ZIlpBICIQPgvQYzRUtY3ZiRbyShDVK+HYpS9tcWN3cA6c7n6dldtD27u43Ebhd9TvY52d1UXyKvJkCrZINVuZHOhaeceLmb3U/Ws739RWbRZzRW0KLnI9xbNo26WkB8XfXFjyFbX2T0HIEET3U7n7i6rB8XuULLZxePJforzNnaVKK81p3CZb/TVrZX7bKh3qQgQutYVfjNJizplq5sALpsv55OHQzMlqSiqpBnbb7P//LR+EvonO8u+VnoHoXRr6R8ttm4X9pxJegt8iupOP30R8+Ot09c34iaAEWrVbCm8BiBDlDW2LCy+ySDZIAdOzZaaKUVIgAoUHkPF9TSTzeccnf/BoSrPm37fSmEHUUAATbD7XJ5Nw1CttQ+I0aMm7LmhYwsQVAERmBPlvTrMp2kEQFgPm3jksiopE4wDmUL8muLcRzUX1EHAssp/NyGAAIIxYAs2pygHbghrer2oIoZCoVzgg3IFUiUV1bOSGwIkKJ9x4wYFQB5GJAkuTI9db6pwObThT4PEckxxptYrH9Y5Ox3xDNKVSc9t/0Z5zkmVb6o7dKmv9co5yEb/2uqPfMhGg1Of2RVaVSVbxWXnIJw06TEvTUHvBUpt4sjS1WV8Ds7ODF6GSkBQIFaCt5XHHaNYXdgMhRIIGHzBpVw7NqBradfxIvq3ZMb/HB8qgCnkgzHlWtuAFFUyVRpff3asOt89bXb76qAe9mfDO1+8yrFng3uwmGSUp7Oua7JeqSIFQC7z9qn7ejn5pNi/okmQo0nMTkcUomDhtucHi/ZRbJMWVdmjLlQiZgyAhbY7/9HK7/buHqil4WO1ZTE9iHF/EuZNKubCPmiDvbOqd7vqXrJTDiB9ODTTYl+18WAyDJVsAlSJv1hMvgnec2IELbnm8hXc/X7ya+KfbV7Zc0MlpVsr/91idlOVOZEEUrrD9nbyL0/cTygvq7AJoIxsREhZEmmCKhUhAwFFkkJ6kR7NRjMrS+ESoAKARZVNYk1ryecqCq7std0LVwpX70Y0kXthytOtIVzcB8o4bMLvvl+xBZ1Rrsp2TvxH088nY/tACUtflraQAmTUeFAloIXGjvOGngkITk58zgCB1DiwJzK95BOO68LbMDstKkndgKoTqolJqRD0inFU0iQ6wK1EFTyFyRrkKpkSkI28rHuUkoycmDIr1iu/rOP4PmA9qeKTelULzV2C0k6pjk1ctXKlXYvR/a1wVEcxmixcJiMUrRQ7foNlnX8zKxbESknxPAchTRffd5tHi9HSvO02Vu95+iojellbD+VDdNN/AG3mcnDX/cm3AAAAAElFTkSuQmCC"}, {"id": "print-flight-jump-1", "name": "飞跃格印花1号", "rgb": [83, 154, 181], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAFTUlEQVR42nVW25bbxhGs6hkMABIX4kqCAFayc5LPyvfkL/JhSZxYjlY+OdbFlm0t98LOwwAgyCPP0y7Z091TXV1F/vXvf/v+bfHbQwQAUAAAAbw8nfT5EQCAsxLUMLCHNnrdf/z44f0/3xQPjxFUpwukhLGIWadIs+hPd7Tf39cffn7R8wkkphsEoC9P5+dnXwCqobO7Iimq4nQu3vwYfPp8Ip4u6Ug5n2AsCKgCTDZRVebxNrUPjw56ohA3x1gRAyiJ2LljV+67Io7d09PLs/ws9lf/7ZQPBKm+NTLdxv1Q7/c7G1g7Q+JbATlDRQFhyM027A5VdyhcHBhC8SzG0liK+FvTDQUAKpIkGoZ6v9+50OKsFl85E7KGTJOoO9btPg+dJZdWdDUw/5evxGQT9n3dtjvnDAElLFShcxtYxgaSaboZ+rppd84ZEJwR8IEkVX0v0yA2seuHut2XLjQ+ioT19QlAqf4zhQiydDsOTd1m1hqPA0kS0PP0wvkl/tMocuPQ7o+Fc0bmFlVhASoAJQgoVGGFu912HPdVnZqpFZ9lOTwrZOpGVRHHbhiavq8CJ7iOtwoQQgJUVViRskzGu7YsUxHwajJKHweQ4hskGYXBODTHvrZz9gk1VWCCaBqeMdLU2TA0+W67ZPe9+NnoWVc0IHCOY9d1VdeVzgkvyMzDUbULz6xlXWXDuE+zyPgnrWEhZ3IpAQGgGkdB15XHY+VCu4ZlquHTEiA0dEHdZP2xStOIQvIG9PXxVNIoDruuPHZFFFpZE/G6hiURRbbd7459k2ycXK/0JB2eKBOZACCM7KErumMZR25mJNfxSy82ilyWxd2ximK32oZlqjMwhB8pFFEYFLvk2JVhGOjEv/VCQFUX5bDf3EmSFWEUK1QAiqzWjasXQ0nhcxT88mpEvC3COPJKJZS5G1nvqSoED7Ytf/jpk33/8cRrlNd88xMmGG+eu+K7Q/X53fvgw6dHXtSCV/FeaYyU+Uf7r+/0zbsfv5w+3PiB37tp+wBA0208jlkW5/f3v//jP+9OT+9X2S6FPFRGWJZpaJ29/6n+/eHRP3YNpRd2T2YhkyQehrptd6dzdf8//fLwm4hOyznT+KxTV4bM8+0w1Ns0sS9n4ayTF9Ges1MhIlmyGcemrFPnzOOTvihnPk0sWLigCmNY7tJxbIoiodDeYMerQrBG8nzb93VVpTYw5ALfzZVpDyxR7JJxbMoyMVagaieM+RU/CIwpi6QfmqJMrPHb5/Mpru/47g252yXD0BRlYqz4OHszqAVTY6Qq02Fo8jKxctX5NCRCz9DLv5Jnm/GuKarM2kWDV36gOnuEwgZSl/l412T5xuMySdPkB9A1IUkSWbp59fpQ1cla4VVhFdQ1LxUuME27G4c2zaNl+mtpUkyivexHnsZ3r/ZNk4ng1g+8lwqghKqGzu73RT/USRLTO921Oq4qiqqKME3i168OdZtTLsG6lmud/SEKbdfV3bHcbEJSv+JluqaBkpqmm3Fsyzq7cafl+BcowSgOun156Ms4djKb8B/7gRJM07gf6qbJrLmKv/UDIbZJeDhU3X4XxoGn4o38XuTam7EgzTb9ULdNFliZKbzY6soPRJAk4bGv230ROXuFh+rX/OZMIk2ivq+aOg/s/AtlsdW5xuQHWRrviqRpCxuYRdz/+JDKNImSdNu2O2MFvN3Smxr2L98+mLChMdPjL0FngLPOLBr1uI3u//zNr7Q1rVmrwBK//JoB1JrP1pn//vDWfDklypVc60qzfQ1AwDzXV93byP7y7/vgy2O60ozLjJZflqEzh/rz/wESQ/r7Kc/+4AAAAABJRU5ErkJggg=="}, {"id": "print-flight-jump-2", "name": "飞跃格印花2号", "rgb": [139, 198, 197], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAYklEQVR42u3PuRHAMAhEUViBjq5dlVrzFdgFiECasbP9IYP0Bt16l6jcqpci0137cZ/nODcF4heqspJCw68stxpsi2hKS4C5A3jGubnLFymQogsgP0eAAAECBAgQIECAwGQvOwcJjpcbjWAAAAAASUVORK5CYII="}, {"id": "print-flight-jump-3", "name": "飞跃格印花3号", "rgb": [139, 198, 197], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42u3NQQEAQAQAMK6+XOS6Evy2AsuajksvjgkEAoFAIBAIBIItH9gAAlbslAtPAAAAAElFTkSuQmCC"}, {"id": "print-flight-jump-4", "name": "飞跃格印花4号", "rgb": [139, 198, 197], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42u3NQQEAQAQAMK6+XOS6Evy2AsuajksvjgkEAoFAIBAIBIItH9gAAlbslAtPAAAAAElFTkSuQmCC"}, {"id": "print-flight-jump-5", "name": "飞跃格印花5号", "rgb": [139, 198, 197], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42u3NQQEAQAQAMK6+XOS6Evy2AsuajksvjgkEAoFAIBAIBIItH9gAAlbslAtPAAAAAElFTkSuQmCC"}, {"id": "print-flight-jump-6", "name": "飞跃格印花6号", "rgb": [139, 198, 197], "kind": "print", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR42u3NQQEAQAQAMK6+XOS6Evy2AsuajksvjgkEAoFAIBAIBIItH9gAAlbslAtPAAAAAElFTkSuQmCC"}, {"id": "grass", "name": "草地（不铺）", "rgb": [147, 201, 86], "kind": "grass", "tex": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAWUlEQVR42u3RwQmAQAxE0WQ24MH+bMyqrGhZ2exYhAQE5zfwDt/P67DKYMUJ+AMw78yZhcDoOXquZBVAkjRSkwUIECDgRQG4w93LgG0PMwOqhGgNmizg48ADb1sX3D7iYkcAAAAASUVORK5CYII="}]</script>
+<script type="text/plain" id="sampleImg">data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAQDAwMDAgQDAwMEBAQFBgoGBgUFBgwICQcKDgwPDg4MDQ0PERYTDxAVEQ0NExoTFRcYGRkZDxIbHRsYHRYYGRj/2wBDAQQEBAYFBgsGBgsYEA0QGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBj/wAARCADwAPADASIAAhEBAxEB/8QAHQABAAICAwEBAAAAAAAAAAAAAAcIBQYDBAkCAf/EAEcQAAECBQEEBQkFAwsFAQAAAAECAwAEBQYRBxIhMWEIE0FRcRQiIzJicoGhwRVSgpGxM0KSFiQ0U2OisrPC0eEXQ3OD0nT/xAAcAQEAAgMBAQEAAAAAAAAAAAAABQYDBAcCAQj/xAA3EQABAwIDBAgFAwQDAAAAAAABAAIDBBEFITEGEkFRE2FxkaGxwfAUFSLR4TKB8RYjJXIkYrL/2gAMAwEAAhEDEQA/AL/QhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkQNU+lhp7StRZm25iSqq5OWeVLO1ZptK2gtJ2VEIztqSCCNoDs3AiJ3WoIbUtXBIyfhHlOtD9UuBbcuguvzc0oNpB9ZS1nA+JMR9fVOgDd1SOH0rJy7f4L1HoNw0O6KI1WLeqsrUpF0eY/LOBaTyOOB7wd4jJx5hW9dN8aYXW4/RZ+eolQbOH5dacJcA7HG1eascyPAxa7TPpZW3X+ppV/sN0ConCRPIJMm6eZO9o+9lPtR8p8RjlADsj4L7U4bJFmzMeKsfCOOXmGJuVbmZV5t5lxIWhxtQUlYPAgjcRHJEio1IQhBEhCEESEIQRIQhBEhCEESEI+HnmZeXW++6hpptJUta1BKUgcSSeAgi+4x1br1GtuivVevVOVp0iyMuTEy4EIHLJ4nkN5iBtTOlfbFt9dSrFZbuKppykzZURJtH3hvdPJOB7UVNuW8L41Puht6uVCdrM6tWJeUaSdhrPY20nckc+PeYj6jEY4sm5nwUjTYbJLm7IeKuFI9LHTuoaiS1uS8nVRIzDyZduruNpQ1tqOyklBO2EEkDaI7eGInqPKVCH6XcCG5hBaflJlIcQeKVIWMj4ER6sIUFtpWngoZHxhQVLpw7eTEKVkBbucV9QhCJBRyQhCCJCEIIkIQgixtwTAlLTqc0TgNSjrme7CCfpHmTYbXlOpFuNkZ2p5gn4KB+kekOpEyJPR265onHV0ibVn/wBKo87NLWet1ct5GPVmNv8AhQo/SK/jrrM7AVP4IMz2hWYuK1qDdUh5LXKe3MAD0bo811rmlY3jw4cogu79Fq5ResnbfWusSIyS2lOJhsc0jcvxTv5RYzsjhYmWn/VOFfdPGOe0VTUwtL4hdo15Z+SuElO2UXIVadPNYr70wnA1Q6ip2nhfpaTO5WwT24TxbVzTjmDFxNMukbYuoXU06afFAri8J8gnVgIdV/ZO7gvwOFcoiq7dObavBCnZ2WMrPkebPSwCXPxDgseO/mIgS79MLltLbmHGBUKaN/lsskkJHtp4o8d45xbMN2ga6zb2PI+h99iga3CGv+q37j1XplCKAaZdJS+bCDNOqbqrjoicJEtOOHrmU/2TxyfwqyO7EXE081esfUyS2rdqqRPJTtO02aw3MteKM+cPaSSOcWyCsjmyGR5Ks1FFJBmRcc1vcI/MiOvNVCQkU7U7Oy8uOOXnUo/UxtLUXZhGvuX3ZDKtl68aA2e5dRZH+qDd92Q8rDN40Bw9yKiyf9Ued9vNetx3JbBCOtK1GQnk7UlOy0wOOWXUr/Qx2ciPS8pCNI1A1ZsjTWn9bctWSmaUnaZp0v6SZe8EDgPaVgc4p5qZ0mb3vkPU2iuLtqiLyksyrn84eT/aPDBA9lGB3kxqz1kcORNzyW3T0Uk+YFhzVndTOkRYmnfXU9uY+3K4jd9nSKwQ2r+1c9VHhvVyinWoutF+anTCmKzUDLUsq9HSZHKGOW0OLquas8gIxlo6aXLdxRMS8uJKnE5M9NAhKu/YTxWfDdzie7R01tq0EoflZczlQA3z0yApYPsDggeG/nFTxLH2tu29zyHqffYrLRYQ1n1AfufRRBaGjFervVzlcK6PIHBCVpzMODkg+qOavyidbctOgWnJeT0OnoYKhhx9XnOu+8s7z4cOUZV+ZaYHnnKvujjHLxGYqdbU1MzQ+QWYdORt5qfjp2xC4CqDfjXk2pFxtgY2Z58j4qJ+sem1vzAm7Tpk0DkOyjTme/KAfrHmvqkz1Wrlwox60xt/xISfrHonpvMic0dtSaBz1lIlFZ/9KY6FgTrx9oCp+NtzHaVs8IQiwKASEIQRIQhBEhCEEUf65TJlOjpeTwOCaU8j+IbP1iiujrPWayUw4/Zofc/JpQ+sXV6SMwJfowXUc4LjTLQ/E+2Ipvoc11mrAcx+zkn1fnsj6xWNonWjd/qfVWTAhl+/2VklHDajyMYIEggjjGbeOJdw+yf0jCEgAkkAAZJPZEJsu3+3IeseqvEOhXdYn1Jwl7Kh97t/5juLmJduUXMuvtIYSMrccUEpSOZO4fGIgurVuk0hS5OhIRU5wbi7nDDZ8RvWfDdziIqtcNyXdUUNT01Mzri1eilGUnYz3JbT/wAnnHvEcHppXb0R3Txtp+FpVNVEw2ZmVu+pjmlcy469bz7oq2cq+zWwZVZ9rOADzR+RiMpWamZGdanJKZelpllW20+ysoW2rvSobwfCJHt7RG6qsEP1dbNGlzv2XvSPEe4Du+JHhGS1A0mpdq6e/a9KmZyamJd9HlLj6hgtq83ISBgYUU9/GMcFVTwlsAkLj3+KjXxPeC8tsFqFV1R1Kr6AxU75uCaQQE9UmbWhJ/CjGTGJatq6qwvrW6DWJ4q/fVLOLz8VCNi0dk/K9YaYojIl0OzB5bKCB81CLRFSjxUT4mPGI4s+nkDLXNr5lKaja9txkqYzdvVKnzy5Kfp6ZOZQAVMzCm21pyMjIJHYRCVt6pVCeRJSEgicmXM7DMuptxasDJwAT2AmJD14pwltQ5SoJThM5JJye9SFFJ+RTHzoTThNakTE8pOUycktQPcpZCB8tqM/xZ+F+I6r/v8AyvPRDpejWkO2zddIV1rlArEkU79tMs4jHxSIy1J1R1Kt8Fml3xcEqkbuqVNrcSPwuZA/KLXBShwUR4GKwayyfkur9QXjAmWmZgc8oCT80mMGHYs+okLLWNr5FeqmjaxtzmtInJycqNQenqhNvzc08rbdmH3C444rvUo7yYkfTRWljDrT1yvuqqmcpFRaxKIPZs4yCea/yjv6e6T0u67AVV6tMTks+++oSzjChgNp83JSRg5Vtd3CMfcOiN1UpK36O4zWWBv2WfRvAe4Tg/Anwj3PVwTF0DpC093ikcT2APDbhWKbmJZyTRMsvtLl1J8xxtQUgjswRuPwjpvz6lZSzlI+8eP/ABFT6VX7ktGpLakpmakHUK9LKPJIST3KbVu+WecS5aurlKqqm5OvIRTJs7g9nLDh8TvQfHdzjJh2D00Tt+U7x4X0/KkqaqiebPyPgpHJJyScmM6g5aSe9IjAghSQQQQRkEHIIjOMnMs2fZH6R42ob/bjPWfRbs2gVYtYmer1kqZx+0Qw5+bSR9IvVobMmb6OlmvE5IpTKP4Rs/SKRa4tdXqwXMftJJhX5bQ+kXI6N0wJjowWqc5LbTzR/C+4Im9nXXjb/qPRUfHRlfr+6lWEIRZ1W0hCEESEIQRIQhBFCXStmeo6NlQbzjr52Ua8fShX+mKu6BNbV/VF7H7Onkfm4j/aLG9MKYDWg0kxne9WWB8A24r6RW3Rus0220XLX6s91UuxKstjG9TilLUQhI7VHZ4fHhFS2ju5jg3WwHeVacDFmgnmVPFfrFOoNvTNSqs0iWl0JwVK4qJ4JSOJUewCK13pqPVLnW5JypXI0rOOoSrznR3uEcfdG7xjoXfeFZvu4kvzKVhoK2JOQayoNgnAAA9ZZ3ZPE8Bu3RLWnWkEvSkM1u62ETE/uW1IrwpuX7ivsUvlwHMxCU7xhdMRKc3Z2Hkpx00k56OPJq0OyNIq1c6G6hU1LpVKVgpWtHpXh7CDwHtHd3AxPlt2jb1pynU0SnIYWRhcwrz3nPeWd/wGByjNwiBq8QlqTZxsOXvVbMUDY9NUjpVimMVq352jzIHVTbC2FctoYB+BwfhHdhGkCWm4WYi+RUBaF0p+W1DrZmmyl6QlTLrBHBZdAP8AgMT7Gv0W226RelxVhoJCKqth0AdikpIX+ajn4xsEbdfUCol3xyHl91hgj6Nm6og1/p/W2zR6olO+XmlsKPJacj5oj46P9P6u361VVJ3vTCJdJ5ITtH5rEbbqzT/tDSGrAJyuXCJpP4Fgn5FUfOkVP+z9IaWSnC5ouTSue0s4+QEbnxH+O3P+1vVYuj/5G91fhbvECa70t9++qG5LNlT07LeTIA/eWHMAf3xE9xr9cttus3dblVdCSilPPPkHtJQAj8lAH4Rp0FQIJhIeR8vuss8fSM3VkaJSmaHbcjRpcDq5NhLII7SBvPxOT8Y78IRqOcXEk6rKBYWCwtx2lb91yfUVynNvqAwh9Pmut+6sbx4bxyiBL20hrVsocqFKUuq0tOVKUhPpmR7aRxHtJ+IEWVhwORG7SYhLTH6TccveixSwMk11VV7L1GqlrrRKTBXPUrO+XUrzmh3tk8Pd4HlxiylvVmm1+3ZepUqaRMS6042hxSocUqHYodxiOtRdIZaroerVqsNy1R3rdkk4S3M95T2JX8jyO+IitK7q1YlyKflkr2Nrq5yReykOgHBSoH1VDfg8R4bonqh4xSmAiObc7HyWs2aSA7kmbVuOvrWzf1Oex+0p4H5OL/3i0XRSmev6NlPbznqJ2ba8PSlX+qKraxVumXM3bVfpL3WMPyzzZB3KbUlaSUKHYobX1G4xZToezAd0GnWM72ay+PgW21fWJvZy7Wta7WxHcVBY5YtJHMeSsFCEItqq6QhCCJCEIIkIQgirN0z5nY06tqTz+1qi3Me6wr/6imYKtnYBVgnOyO0+Hfviz3TIu2nVC56DZ8osuTVMS5NzZB81BdSkIR72ykq8FJ74jvRaxk1WpG7KowFSco5syjaxudeHFXMI/wAXhFUxiqZC90jtB58lasKhc6Jrea2/SrTRFvyjVxVyXBq7qdpllY/oiSP8wjj3cOOYlKEI55UVD53mR+qs8cYY3dCQhCMK9pCEIIkIQgi6dWkU1O35+mqxiZlnGd/tIIH6x80WQFKtqnUxOP5rKtMbu9KAD8wY70I9b53d3gvlhe6QhCPK+pCEIIkIQgiRGGqumqLjk3K/RGAKyynLrSBjytAHD/yAcD28D2RJ8IzU874HiRhzXiRge3dcqSEqA2DtAA+qew8OHfui5nQwmdvTq5ZPP7KqIcx7zCf/AJiENarGTTah/K6lshMrNL2ZxtA3NungvkFdvteMb/0Obwp1NuuuWbOK6uZqqW5qUUTuWppKgtHvbJChySqOh4PVMme2Ruh8+SrGKwubE5vJXJhCEWtVVIQhBEhCEESMPddxyNo2TVLmqSsStPllzCxnBVsjckcycAczGYitfTEu1VO07pNoS7uy5VpovvhJ/wCyzg4PIrUj+Exhnl6KMv5LNTxdLI1nNVNcdreompa35lwu1WtTpccWd4QVnJ/ClPySIthSaXJ0ShSlIp6NiWlWg02O0gdp5k5J5mIT0DoCX6tUrleRkSyBKsEj99YysjwTgfiMTxHLMbqTJL0V8h5ldBoog1m9zSEIRCLdXUqlUp9Fo8xVarNtysnLo23XnDuSP1JJwABvJIA3xGd+VvX9i2HbitXS2fplBbQXDOzzSHpwtgZ6wywVtNpxv3pJA44jgVfNKrPTZsqy6o8gUKlVAKeSs+Y9UC0os7XYQhZbA9onlF58DZjomAbOwshbU1bd4uzAOgHDLiT1qo4tjMnSGGA2A1PEleVkh0htUJSbS89V5OfbzkszMk3skeKAkj4GJ80x1oomoKxS5lgUqupTteSKXtNvgcS0o8ccSk7xzG+K76qWfNS+r92TNu0dRoRq0yqTMtsrSGusJGyEnITxxu4YjQJSbm6fUWJ6SmHJaal3A6082cKbWk5BHMGLFimylLUR2EfRv4EC3eOIUZQY7K11xJvt4i9/4XorCNV05u9u+dN6dcOEomHElqabTwQ+jcsDkThQ5KEbVHHp4XwSOikFi02P7K/RyNkYHt0KQhCMS9pCEaxqFdzVj6c1K41JSt5lAblm1cHHlnZQDyzvPIGMsML5pGxRi5cbD914kkbG0vdoFyVev1x2qu27Ydqzd13E22lx2VYWlpiTSr1VTDyiEozgkIztEDOAN8V5v/U3X2zbrNKuqWFsTJT1jcqmRaKFozjaQ4dsOJzuyFHniLbdD6bp1R6NzVSamBM1eZqc29WH1HLjk0XDvX/6+qxyxiMH02KHL1vRmiolpRt+stVZKpTzkpWGy2vrsEn1fUzz2Y6zhWzdJT2idGJHnUkXz6hy8VQq7HJpHF+/uNHXbvKrZaHSarsrOty96U+XqEmo4VNyTYafb57Gdlfh5piytJq1NrtElqvR5xqckZlG20+0chQ+hHAg7wdxjz8qFKqVKfDVSknpZZ9XrE4CvA8D8Il/o6X2/Rb4/kfOPk02rqPUpUdzUyBkEd22AUnmExG7SbLQthdUUrN1zcyOBHHLgQpDCMae57Y5XbzXaH88VbGEIRzNXBdSqUyTrNFmqVPt9ZLTTZacTyPaOY3EcwIqcr7a091JS5LOlqqUadS4y4NwUUHKT7qhj4KMW8iCtfaAlqoU25mUYD6TJzBH3kjaQT+HaH4RE1glSY5ejvkfMLSrYg5m9yV5LQuWRvGxKVdFOP8ANqhLImEpzkoJHnJPNJyk8xGbis3Q5u1U/YlZs6Zdy5S5kTUuCd/UvZyByDiVH8cWZjqlPL0sYeufVEXRSFnJIQhGZYUhCEESKE9K6uqq3SHfpwWC1SpJiVSAdwUoF1X+NI+EX2PCPM/WSeVUdfLzmtoqzVX20nkg9WPkgRG4o60YbzKlMKbeUnkFOOk1LFL0kpWU7Lk2FTi+ZWd390JjdY6VHlUyVuU6SSMJYlWmwPBAEd2ORTydJI5/MlX5jd1oCQBCSFK4DefCEfoAUQlXA7j4RiXpUBQ3OXdqO+51qkvz067MLeB3oBWVlXiBw54i0KtVNRHLURbrt21B2SS0GSpZSX1oxjCnsbasjic5MQHZFOVS9Ua1TZlOy/Jh9jB7Cl0JPyESZH6owSkgdTiTdB5dQGllwDaCsmFR0QcQAM+u6Ddw3YiP9RLYYcp67gkmgh9ojykJGA4k7trxG7J7R4RIEdCuJbVbFSS7jYMq7nPuGJerhbNE5rlC0NQ+Cdr2c+8LMdFeouLoNy0lSiW2ZhmZQO7bSpKv8CYsHFe+itT3UUG5astJCHn2JZJ7yhClK/xpiwkfl/ajd+aTbvV/5F1+hsHv8Gy/X5lIQhEApNIgDpT1Fxu2LcpKFEIfm3ZhY7+rQEp/zDE/xX/pUU91y2LcqqEkoYmnpdZ7ttAUn/LMT2zG78zh3uZ8jbxUbjF/g5LdXmFquh1ZuuxJSYuKg1uakFz42fJ0kKZcQkkBS21ApUrOcHGQPGN1uK6K/dlVFRuKqPz8wE7KS5gJQnjhKQAEjwEavb6W02nTEtY2PJW8Y90RkY/TtHSRQsaWtF7a8e9fnyurJZ5Xbzja+nDuXWqFPk6pTnJGeYS8wsb0nsPeD2HnEKzEvNWff7Ow4eskZpqYZd4bSQoKSfyH6xOcRlfsgqpajUanyydqYm0tMYHaVOlI/WNDHoY3QGR3DyUls7USNqOibofNXZ2gsBxPBXnDwO+EAkIAbTwT5o+G6EflNfoNI03VWliq6S1dATtOSyEzbfItnJ/u7UblHVqcsmdoc9JrGUvy7jRHvII+sZYJOjka/kQvL27zSFDPRVrqqR0i5ORLmy1VZR+TVk7ioJ61PzbI+MX6jzK0jnVUzXazZvaI2KtLoUeSlhB+SjHpqOEdcwt14y3kVQcVbaUO5hIQhEmotIQhBEMeXt/5/wCsF09ZnP2zN5z/AOdceoR4R5naxyKqdr5ecrslOKq+4kclnrB8lCIrFR9DT1qXwg/W4dStKjHVIxw2Rj8o+o6dImkztu0+cScpelWnAfFAMdyOQuFjZX0G6QhCPiKsutFuzFk6uS2oUnLrXSaorq5zYH7N4pwoH3gAod5SoR2ZeYYm5RuZlnkPMuJ2kOIOQod8WEq1IpteokzSKxJtTkjMo2HWHBuUPoRxBG8HeIr9WNC74taedf06rTNQpy1FQp8+sIcRyyfNV45Se+OwbF7cQU0Ao642toeFv4yz81zfavZKSrk+JpdeIX1GoXzVlmRRbNMQuZqlSUllMu0Mr2VHhjvUdw+JjNs2LrxVHPJVUem0hJ3KmXHmxjmMKWfyESnplovTrKn/ALZqE0uuXI9keVqQdlnPENJOTk8Co78bhgRZce29oKenc2mdvvOgGfle3uygcF2Lq3ziSpG60Z+7++a2LTez0WLptTreJQqZQkvTbiOC317145DckckiNrjYpCzKvNpC3wiTQf605V/CPriM9L2HTkAGZm5l49oRhA+pjifyyurZHTPbm43JOWviuqGvpaZojDtMss1H8Ik5Fn2+gf0NauanVf7wXaFvrH9DWnml1X+8Z/6bqrat7z9lh+d0/I+H3UYxq+olot3xpxUrdKkofdQHJVxXBD6DtIJ5Z3HkoxNExYlNWCZabmWT2BWFj6GMFPWXV5VJXLhucQP6o4V/CfpGD5ZXUb2zMbm03BGenj4LMK+lqWmMu1yzyVILGqjrcq7a1VbXK1SmrUyqXd3K2UnePFJyDywY3CJC1N0Ypt7Tv2vJTK6HcjIAE4lBw7jgHUjByOAUN4G7eN0RS9Ymu9KcMqmkU2sIG5My282c8zlSD+YjteAbe0FRTtZVO3HjIg5efvmuWY3sXVsndJTDeac/dvfJZB+YYlZVyZmXUNMtp2luLOAkd5jp6N28/fOsL9/TUutNIpCtiU2x+0eAwgD3QSs9xKRHdpGht93VOtPah1pmm01CgoyEgsLcXyyPMT4kqI7BFgaPRqZb9DlqPRpNuTkZZGw0y2NwHeTxJJ3kneTFc2024gqIDR0JvfU8PfYpzZTZKWkl+Jq9RoF3oQhHHl0lIHGyc8Mb4R1anMpkqHOzizhLMu46T7qCfpH0C5smiqdZm1/1Xt3qs7X2zK7Oz/8AoTHqKOEeZWkkkqp662bKbJO3VpZahySsLPySY9NRwjr2FD6XFULFz9TR1JCEIlVEJCEIIkUI6VtCVSekRM1AN7LVVkmJtJA3FSQWlf5Y/OL7xWrpi2kqoae0i8JZrLlJmTLzBA39S9gAnkHEo/ijSxCPfhPVmt7DpNycX45LVdJ6oKppJSiVbTkqlUmvkUKwP7pTG5rWltBWs4SOJiCtA6+GapUraeXgTCRNsAn99O5YHinB/CYm6eaW7K4bGSk5wO2OWVNK0VvRvNmk69R92XQaVwext1wLqe/DTW7vUY+U1NefPaSRyOI6MIswwikDd3c8SpPomclnGX2329ps+IPERyRj6a04kqdIISRgZ7YztKpr1VqrUkzu2jlS8eokcTFTq6VrKkww58vstKYtjuScguei0KbrUyUsjq2UH0jyhuTyHeeUSNS6LT6QyEyjI6zGFPL3rV8ezwEdmTk5eQkW5SVbCGmxgDtPeT3kxzxc8NwmOkaHOF38+XYqbXYi+oJaMm8vukfiiQglKdogbk5xk92Y/YRLqOUaTutVFptRekJ+3q1LzLCyhxpYbBSR+KPyT1rolQqDMjI29Wn5l5YQ202GypSj2Dzo7+pOnrN2001CnoQ3WpdGEK4CYSP+2o9/3T2cOB3fGmunjVp08VOpIQ5WphGFHiJZB/7aT3/ePwG7iVm/xHwfTbp6TTdudft/Gq39JUUJKk7CiASnOcHuyOMfsIQVZWPqlGp9XZ2ZtkbYHmvI3LT8e3wMR1W6DN0WZCXfSMLPo3kjcrke48olWOGblJeeknJSabC2nBgj6juMRGJYTHVtLmiz+f3UjQ4i+mIBzby+yhuON59thG04fADiYyVWpr1Jqzsk6drZ3oX99J4GMFUmlq2HUglKRg8oplJStfUiCfLPP7K5QlsliDkV8qqa8+Y0kD2jmP1FT34caGO9JjHwi2HCKQt3dzxK3eiZyWeQtLjYWg5SeBjT9VaoKVpLV1hWy5MoEo3zLhwf7u1G0yLS2pXzxgqOQD2RCmvtfS5PUy2WV5DKTOTAB4KV5qAfhtH4iKzT0rTWiNhu0HXqHuyjapwjY6y++itQlVjpGSU71e0zSpR+dXngCU9Uj5ufKL9xWXocWkqRsetXlMNYXU5gSsuojf1TOdojkVqUPwRZqOp4fHuQgnjmufYlJvzkDhkkIQjdWgkIQgiRhrttuRu+x6rbFSTmVqEsuXWcZKcjcocwcEcxGZhHwgEWK+gkG4XlyUVrTzUpbUy2WqpRp0tut8ApSDhQ91SfkoRbClVOTrVElKtT3NuWmmg62e3B7DzByDzEYPpcaXLV1OqFHl87KUS1WSgcBwafPhuQo92x3GIo0WvlNMqJtKqPbMpNL2pNxZ3NPHijkFdnteMc+2gw05uaM2+I/H3V3wusEjQefmp7Wwy4cuNJUe/EfiZaXQcpZQD4ZjlhFSE8obuhxt2lTu8dLpG+2JJJbpsxUFDz3V9Wk9yU8fmflGhRJ9o7P8j5XZ7158doxMbPRh9Xc8AT5D1UTjLy2nsOJA9fRZuEIRe1UlFeteq9V0pp1GnpG35aqsT7rrLqn3lt9UpKUqSBsg5yCr+GJLp0/LVSjylTknUuy00yiYacSchSVJCgR8DGA1CsWlai2HNWzVVKaDhDsvMoGVy7yfVcA7eJBHaCRFdabQuk9pbLKtq2pX7YpKVESy2W2ptpAJzlAWQtvPHZO4GMTnFrs8ws7WNe2wNiOfFStrDrNNabXBQqHR6LKVioVMKUph59TZbBWlDeNkHO0oqG/wC7H5pDrNOajXRXberVDlKNUKYkKSyy+pwuYWptzO0BjZUE8PvRqWmOid3TuoydS9Xp3ymqtrD0tIrdS6vrB6i3CnzUhH7radwIGcYwfvVHRO7GNRTqZpJO+S1hay9MySHUtLLpGFLaKvNUF/vNq3EknfnEebv/AFcOSybsX6L58+tT/PTstTqXM1CcdSzLSzS33XFHAShKSok/ARGOiurVU1Xla1Nzlvy1LlpBbTbS2XludapYUog7QGMAJO770RHU6L0oNUJRNsXHKfZFKWoCZcebalGnADxXsEqcHbsp3GLEad2HStOLDlrapa1PbKi9MzS04VMvKxtLI7OAAHYABHoOLjlkFjcxrGEEgk8uC2qEIRlWBapfckl2lMT6R57K+rUe9Kv+R840CJQu3Z/kfN7XsY8doRF8UTaKMMq7jiAfT0VswZ5dT2PAkevquJUtLrOVMoJ5DEfqGGWzltpKT34jkhEOZ5S3dLjbtKl946XXVqdSlKPRpqqz7nVysq2XXFch2DmeA5kRU11Va1B1JCZZku1OsTiWmWhvCSohKU+CRj4JJiQNa75TUJ7+SFLe2paWWFTriDucdHBvmE8T7XhEn9EfS5Sn3dUKxLkIAXLUlKxx/ddfHzQk+/yi27P4a79TtXeA/P2UHilYI2k8vNWbs62ZKzbCpNr04fzenyyGEqxjbIHnLPNSiVHxjOQhHQQABYKjkkm5SEIR9XxIQhBEhCEEXWqEhJ1WlTNNqMs3Myky2pl5lwZS4hQwUkdxBjzt1p0mqGlN+KlUJedoc4pTlMnD2pG8tKP9Yjd4jCu/Ho3Gu3vZVB1Asubtq4ZXrpV8ZStO5xhweq4g9ih/uDkEiNSrpRO3LUaLco6owPz0OqqPpVqUi45Nu362+BWGU4adWceWIA4/+QDiO3j3xKEVd1J00ufSa9RT6ntlkrLtPqjAKUTCUnIUkj1VjdlPEHvGDEk6davS1YQzRbpfblqluQ1OKwluZ7grsSv5Hkd0c2xXCXROMkY7Ry/HvRXikrGyNAJ7CpZjfrEnUuUt+QUfPaX1iR3pVx+Y+caDwODHdpNSepNVanWRtbO5SPvpPERHYZV/C1DZDpoew+7rLXU/xEJYNeCl2EcMpNy89JNzcq4FtODIP0PcRHNHSGuDgHNORVJILTY6pDAhCPq+JCEIImBCEIIkIRwzU1LyUm5NTTgbabGVE/oOcfHODQXOOS+gFxsFrV9TqWqSxIJPnvL21D2U/wDJH5RoEd6r1N2rVZycdGyDuQj7iRwEdHicCOcYnViqqHSDTQdg93V1oaf4eEMOvHtSIy1U1KbtqScoNFfCqy8nC3EnPkiCOPvkcB2cT2R1tRdXZWioeotrvNzNT3odm04U3LHtA7FL+Q7cndEY6c6cXTqze5p1LDhTt9bUKm+CpEulR3qWf3lnfhPEnuGSN/CsJdK4PkGXAc/x70WOrrGxtIB7Ssho1pTUtVr+TJEPNUaVUl2pzo/dQTnq0n+sXvx3DKuzf6KU2nSNIpEtS6ZKtysnKtJZYYbGEtoSMBI5ACMLYtj0HT2ypW2relurlmRtOOL3uPuH1nFntUcfAYAwAI2SOlUlKIG56nVUesqjO/LQaJCEI21ppCEIIkIQgiQhCCJCEIIsHdtoW/fFrTFvXLTm52SeGdlW5TahwWhQ3pUOwiKKav8AR/ufTKYeqcol2sW0TlNQbRlcuPuvpHq++PNPsndHoPHy42260pp1CVoWClSVDIIPEEdojVqaRk4zyPNbdNVvgOWY5LzjsjV+s20hqnVdK6rS04SkKV6Zkewo+sPZV8CInq3bsoF1SXlFDqLcwQMrYPmut+8g7x48OcZjU/oo25ci3qvYbzVv1JRK1SSkkybx5Ab2j7uU+zFUbqsW+tNK4hNwUmepDyFehnmlHqlnvbeTuPhkHvEU3EtnwSXWseY0VposWa8WBv1HVXFolem6LMlTXpGFn0jKjuVzHcecSNS6zT6uztybwKwMqZVuWnxH1EUXt7XC6KWEMVllmssDdtueieA98DB+I+MSdQ9arLqC0KenpmjzA4eVIIAPJxGR+kR1LLW4d9Bbvs6vTiO5Z6mmp6v6gd13vVWphEXULUlcyykytRkKwz3tvJUr80n9RG0sX1TVACalJqXPbgBY+h+UTUON0kmTnbp5HL8KHlwqoZoLjqW0QjCIu631j+nFPJTah9ILu630D+nFXutqP0jc+YUtr9I3vC1/g59Nw9xWbhGrv31TEgiVlZqYPZkBA+p+UavXNSHJVhSpmoSFHZ7VOOpSr81H9BGpNjdJHk128eQz/C2IsKqH6iw61INTrEhSGduceAWR5rSd61eA+piOq3X5utTALnopdB9Gyk7hzPeecRXXNarLkFuKbqEzWJk8RKIKgo83FYH6xGNw64XPVAtiisM0Zg7ttHpXiPeIwPgPjELVS1uI/QG7jOv14+CmKamp6T6id53vRTncN1UC1ZLymuVFuWyMoZHnOue6gbz48OcQNe+sFYuRDtOoyXKVTFZSrZV6d4e0oeqPZT8SYwFr2RfWpddWm36VP1iYWr0064o9Wjm48rcPDOe4RazTDon29by2avfz7VfqKSFpkUAiTaPMHe6fewn2TEhhuz4BDiLnmdFhrcVawWJt1DVQJpDoFdGp0y1UZhLlItoHK6i4jznx2pYSfWPtHzRzO6L2WhZtu2Lasvb1s05uTkmd5xvW6s8VrVxUo9pP6bozbTTbLKGWW0ttoSEpQkYCQOAA7BH3FypqRkAyzPNVWprHznPIckhCEbS1EhCEESEIQRIQhBEhCEESEIQRIQhBEjrzsjJVKRckqhKMTcs6Nlxh9sOIWO4pO4x2IQRQVePRS00uNTkzRETVszat+ZBW2xnmyvIH4SmINuToi6lUla3KBN0qvsj1Q275K8R7rnm/34vPCNOShhkztbsW7FXzR5Xv2rzFq+mWo1sulyq2VXpLZP7dEotaf428j5xjWLtuylK6tm5KvKFP7ippacfBRj1LwI6k5SaXUBifp0pNA9j7KXP1EaUmDsfx7xdbrMYcNW9xXmg3qjfqBhF3TqveUhX6pg5qjfqxhd3TqfdUhP6Jj0Xd09sF85esi3HDxyqmsn/TBrTywWDlmyLcbPHKaayP9Ma/yGPk3uWb52eR715rv3ddlVV1b1yVabKt2wmaWc/BJjJUjTTUa5nQ5SrKr87tH9sqUWlP8bmB849LpOkUqnACQpsnKgcOoZS3+gjt4EbEeDsZx7hZYX4w46N7yqMW30R9S6utLlemaVQGTjaDrvlL2OSG/N/NUTjZ/RQ01t1TczXBN3NNp3/z5Wwxnk0jcfBRVE7wjdjoYWZ2v2rSlr5pMr27F15GQkaZINyNNk5eTlWhstsS7YbQgdwSBgR2IQjcWkkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgiQhCCJCEIIkIQgi//9k=</script>
 <script>
 {
-const $ = id => document.getElementById(id);
-const PAL = JSON.parse($('palette').textContent);
-const MAX_DIM = 240;
-const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
-const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
-
-// ---- 主题切换（浅色/深色/自动）----
-const THEMES = ['auto', 'light', 'dark'];
-const THEME_TXT = { auto: '主题：自动', light: '主题：浅色', dark: '主题：深色' };
-let theme = THEMES.includes(lsGet('pt_theme')) ? lsGet('pt_theme') : 'auto';
-function applyTheme(t) {
-  theme = t;
-  if (t === 'auto') delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = t;
-  $('themeBtn').textContent = THEME_TXT[t];
-  lsSet('pt_theme', t === 'auto' ? null : t);
-}
-applyTheme(theme);
-$('themeBtn').onclick = () => applyTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]);
-
-// ---- 贴图加载 ----
-const TEX = {};
-let texTimer;
-const onTexLoad = () => {
-  if (!S.img || (S.view !== 'tile' && S.view !== 'plan')) return;
-  clearTimeout(texTimer);
-  texTimer = setTimeout(draw, 30);
-};
-PAL.forEach(p => { const i = new Image(); i.onload = onTexLoad; i.src = p.tex; TEX[p.id] = i; });
-
 // ---- 颜色：sRGB → Lab & CIEDE2000 ----
 const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const LIN = Array.from({ length: 256 }, (_, c) => lin(c));
 const lab = ([r, g, b]) => {
   const R = lin(r), G = lin(g), B = lin(b);
-  let x = (R * .4124 + G * .3576 + B * .1805) / .95047, y = R * .2126 + G * .7152 + B * .0722, z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
+  let x = (R * .4124 + G * .3576 + B * .1805) / .95047;
+  let y = R * .2126 + G * .7152 + B * .0722;
+  let z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
   const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
   x = f(x); y = f(y); z = f(z);
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 };
 const labI = (r, g, b) => {
   const R = LIN[r], G = LIN[g], B = LIN[b];
-  let x = (R * .4124 + G * .3576 + B * .1805) / .95047, y = R * .2126 + G * .7152 + B * .0722, z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
+  let x = (R * .4124 + G * .3576 + B * .1805) / .95047;
+  let y = R * .2126 + G * .7152 + B * .0722;
+  let z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
   const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
   x = f(x); y = f(y); z = f(z);
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 };
-PAL.forEach(p => p.lab = lab(p.rgb));
 const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 const RAD2DEG = 180 / Math.PI, DEG2RAD = Math.PI / 180, POW25_7 = 6103515625;
 function de2000sq(p1, p2) {
@@ -271,8 +297,29 @@ function de2000sq(p1, p2) {
   const tL = dLp / SL, tC = dCp / SC, tH = dHp / SH;
   return tL * tL + tC * tC + tH * tH + RT * tC * tH;
 }
+const $ = id => document.getElementById(id);
+const PAL = JSON.parse($('palette').textContent);
+const SAMPLE_URI = $('sampleImg').textContent.trim();
+const MAX_DIM = 240;
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
 
-// ---- 状态 ----
+// ---- 主题切换（浅色/深色/自动）----
+const THEMES = ['auto', 'light', 'dark'];
+const THEME_TXT = { auto: '主题：自动', light: '主题：浅色', dark: '主题：深色' };
+let theme = THEMES.includes(lsGet('pt_theme')) ? lsGet('pt_theme') : 'auto';
+function applyTheme(t) {
+  theme = t;
+  if (t === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+  $('themeBtn').textContent = THEME_TXT[t];
+  lsSet('pt_theme', t === 'auto' ? null : t);
+}
+applyTheme(theme);
+$('themeBtn').onclick = () => applyTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]);
+
+// ---- 路面色板与贴图 ----
+PAL.forEach(p => p.lab = lab(p.rgb));
 // 要抽卡才有的路面（卡池「花野栖居」主题家具；以后有新的往这里加）
 const GACHA = new Set(['path-flower-meadow']);
 PAL.forEach(p => p.gacha = GACHA.has(p.id));
@@ -289,11 +336,23 @@ function loadSavedPal() {
 }
 const savePal = () => lsSet('pt_pal', JSON.stringify([...S.on]));
 
+// ---- 应用状态 ----
 const S = {
   img: null, imgId: 0, crop: null, view: 'tile', on: loadSavedPal(),
   pix: null, res: null, tool: null, hist: [], redo: [],
-  hl: null, comparing: false, editCache: new Map()
+  hl: null, comparing: false, editCache: new Map(),
+  flipX: false, rot: 0, brushSize: 1,
+  guideRow: -1, doneRows: new Set(), planKey: null, planGeo: null
 };
+
+const TEX = {};
+let texTimer;
+const onTexLoad = () => {
+  if (!S.img || (S.view !== 'tile' && S.view !== 'plan')) return;
+  clearTimeout(texTimer);
+  texTimer = setTimeout(draw, 30);
+};
+PAL.forEach(p => { const i = new Image(); i.onload = onTexLoad; i.src = p.tex; TEX[p.id] = i; });
 
 // ---- 路面选择 ----
 function drawPal() {
@@ -402,14 +461,24 @@ function detectSubjectCrop(im, forceTight) {
   return { x: rx, y: ry, w: Math.min(W - rx, Math.ceil((fx1 - fx0) / sc)), h: Math.min(H - ry, Math.ceil((fy1 - fy0) / sc)) };
 }
 
-// ---- 上传 ----
+// ---- 上传与示例图 ----
+function resetAdjState() {
+  $('bri').value = 0; $('briv').textContent = '0';
+  $('con').value = 0; $('conv').textContent = '0';
+  $('sat').value = 0; $('satv').textContent = '0';
+  S.flipX = false; S.rot = 0;
+  $('flipX').classList.remove('on');
+  $('rot90').textContent = '旋转 90°';
+}
 function loadImageUrl(url, revokeAfter, onDone) {
   const im = new Image();
   im.onload = () => {
     if (revokeAfter) URL.revokeObjectURL(url);
     S.img = im; S.imgId = Date.now(); S.crop = null; S.hl = null; S.editCache.clear();
+    S.guideRow = -1; S.doneRows = new Set(); S.planKey = null;
     if (onDone) onDone(im);
     else {
+      resetAdjState();
       const auto = $('autoCrop').checked ? detectSubjectCrop(im, false) : null;
       S.crop = auto;
       $('cropHint').textContent = auto
@@ -432,12 +501,18 @@ $('file').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
 ['dragleave', 'drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('on'); }));
 $('drop').addEventListener('drop', e => load(e.dataTransfer.files[0]));
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) load(f); });
+const loadSample = () => { if (SAMPLE_URI.startsWith('data:image/')) loadImageUrl(SAMPLE_URI, false); };
+$('trySample').onclick = $('trySampleEmpty').onclick = loadSample;
 
-// ---- 尺寸：锁定比例且不超上限 ----
+// ---- 尺寸与画面微调 ----
 const cropBox = () => S.crop || (S.img ? { x: 0, y: 0, w: S.img.naturalWidth, h: S.img.naturalHeight } : null);
+const effRatio = () => {
+  const c = cropBox(); if (!c) return 1;
+  return S.rot % 180 ? c.w / c.h : c.h / c.w;
+};
 function sizeFromRatio(which) {
   const c = cropBox(); if (!c) return false;
-  const r = c.h / c.w, wEl = $('w'), hEl = $('h');
+  const r = effRatio(), wEl = $('w'), hEl = $('h');
   const raw = (which === 'w' ? wEl.value : hEl.value).trim();
   if (!raw) return false;
   let val = Number(raw);
@@ -464,14 +539,15 @@ $('w').onchange = () => { if (!$('w').value.trim() || +$('w').value < 1) { $('w'
 $('h').onchange = () => { if (!$('h').value.trim() || +$('h').value < 1) { $('h').value = S.pix ? S.pix.H : 48; sizeFromRatio('h'); } };
 $('sizePresets').onclick = e => {
   const b = e.target.closest('button[data-sz]'); if (!b) return;
-  const sz = +b.dataset.sz, c = cropBox();
-  if (!c || c.w >= c.h) { $('w').value = sz; sizeFromRatio('w'); }
+  const sz = +b.dataset.sz, r = effRatio();
+  if (r <= 1) { $('w').value = sz; sizeFromRatio('w'); }
   else { $('h').value = sz; sizeFromRatio('h'); }
   run();
 };
 $('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
 ['bg', 'dither', 'grass', 'gamut', 'clean'].forEach(id => $(id).onchange = run);
 $('grid').onchange = () => S.img && draw();
+$('mini').onchange = () => S.img && drawMinimap();
 $('cropSubject').onclick = () => {
   if (!S.img) return;
   const box = detectSubjectCrop(S.img, true);
@@ -480,19 +556,63 @@ $('cropSubject').onclick = () => {
 };
 $('resetCrop').onclick = () => { S.crop = null; $('cropHint').textContent = '已恢复使用整张图；在「原图」里拖一个框可手动裁剪。'; sizeFromRatio('w'); run(); };
 
+// 画面微调（亮度 / 对比度 / 饱和度 / 翻转 / 旋转）
+['bri', 'con', 'sat'].forEach(id => {
+  $(id).oninput = () => { $(id + 'v').textContent = $(id).value; later(run); };
+});
+$('flipX').onclick = () => {
+  S.flipX = !S.flipX;
+  $('flipX').classList.toggle('on', S.flipX);
+  run();
+};
+$('rot90').onclick = () => {
+  S.rot = (S.rot + 90) % 360;
+  $('rot90').textContent = S.rot ? `旋转 ${S.rot}°` : '旋转 90°';
+  sizeFromRatio('w');
+  run();
+};
+$('resetAdj').onclick = () => { resetAdjState(); sizeFromRatio('w'); run(); };
+
 // ---- 第一步：缩成像素图 ----
-// 每格先求平均色；「细节保留」打开时，把这格里的像素分成两种颜色，
-// 挑和周围反差更大（尤其更深）的那种，这样眼睛、轮廓线这种小细节不会被皮肤色冲淡。
+function drawTransformedSource(g, c, tw, th) {
+  g.save();
+  g.translate(tw / 2, th / 2);
+  if (S.flipX) g.scale(-1, 1);
+  if (S.rot) g.rotate(S.rot * Math.PI / 180);
+  const dw = S.rot % 180 ? th : tw, dh = S.rot % 180 ? tw : th;
+  g.drawImage(S.img, c.x, c.y, c.w, c.h, -dw / 2, -dh / 2, dw, dh);
+  g.restore();
+}
+function applyToneAdjust(d, bri, con, sat) {
+  if (!bri && !con && !sat) return;
+  const bo = bri * 1.6, cf = (100 + con) / 100, sf = (100 + sat) / 100;
+  const clamp255 = v => v < 0 ? 0 : v > 255 ? 255 : v;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] === 0) continue;
+    let r = (d[i] - 128) * cf + 128 + bo;
+    let g = (d[i + 1] - 128) * cf + 128 + bo;
+    let b = (d[i + 2] - 128) * cf + 128 + bo;
+    if (sat) {
+      const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      r = y + (r - y) * sf;
+      g = y + (g - y) * sf;
+      b = y + (b - y) * sf;
+    }
+    d[i] = clamp255(r); d[i + 1] = clamp255(g); d[i + 2] = clamp255(b);
+  }
+}
 function basePix(W, H) {
   const c = cropBox(), det = +$('det').value / 100;
-  const key = [W, H, S.imgId, JSON.stringify(S.crop), det].join('|');
+  const bri = +$('bri').value, con = +$('con').value, sat = +$('sat').value;
+  const key = [W, H, S.imgId, JSON.stringify(S.crop), det, bri, con, sat, S.flipX, S.rot].join('|');
   if (S.baseKey === key) return S.base;
-  const k = Math.max(4, Math.min(10, Math.floor(Math.sqrt(1.6e6 / (W * H))))), SW = W * k;
-  const cv = document.createElement('canvas'); cv.width = SW; cv.height = H * k;
+  const k = Math.max(4, Math.min(10, Math.floor(Math.sqrt(1.6e6 / (W * H))))), SW = W * k, SH = H * k;
+  const cv = document.createElement('canvas'); cv.width = SW; cv.height = SH;
   const g = cv.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
-  g.drawImage(S.img, c.x, c.y, c.w, c.h, 0, 0, SW, H * k);
-  const d = g.getImageData(0, 0, SW, H * k).data, N = W * H, mean = new Array(N), al = new Float32Array(N);
-  const kk = k * k;
+  drawTransformedSource(g, c, SW, SH);
+  const imgData = g.getImageData(0, 0, SW, SH), d = imgData.data;
+  applyToneAdjust(d, bri, con, sat);
+  const N = W * H, mean = new Array(N), al = new Float32Array(N), kk = k * k;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let r = 0, gg = 0, b = 0, a = 0;
     for (let v = 0; v < k; v++) {
@@ -522,7 +642,6 @@ function basePix(W, H) {
     return true;
   };
   const fmin = 0.45 - 0.33 * det;
-  // 预分配复用缓冲区，避免热循环大量 GC
   const subL = new Float32Array(kk), subA = new Float32Array(kk), subB = new Float32Array(kk);
   const subQ = new Int32Array(kk), grp = new Uint8Array(kk), bgBuf = [0, 0, 0];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -586,7 +705,6 @@ function basePix(W, H) {
     }
     px[i] = { rgb, a: al[i] };
   }
-  // 每格和周围的反差，减色时用来加权（反差大的小细节不先被删）
   const pl = px.map(p => lab(p.rgb)), sal = new Float32Array(N);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
@@ -642,12 +760,10 @@ function pixelate() {
           seen[j] = 1; if (d2(pl[j], ref) < T2) st.push(j);
         }
       }
-      // 只有在首轮确实去掉了大片外框（>= 15%）时才检查第二层背景（如黑边 + 白底）
       if (removed < W * H * 0.15) break;
     }
   }
-  // 手动修改：1 = 去掉，2 = 保留
-  const key = [W, H, S.imgId, JSON.stringify(S.crop)].join('|');
+  const key = [W, H, S.imgId, JSON.stringify(S.crop), S.flipX, S.rot].join('|');
   if (S.maskKey !== key) {
     saveEditCache();
     S.maskKey = key;
@@ -664,9 +780,9 @@ function pixelate() {
 const TILE_TOOLS = new Set(['brush', 'pick', 'bucket', 'fill']);
 const TOOL_TIP = {
   wand: '魔棒：点一下去掉颜色相近、连在一起的一片',
-  erase: '橡皮擦：点或拖，一格一格去掉',
-  restore: '恢复笔：把去掉的格子涂回来',
-  brush: '画笔：点或拖，把格子换成选中的路面',
+  erase: '橡皮擦：点或拖，擦掉格子（支持笔刷大小与左右对称）',
+  restore: '恢复笔：把去掉的格子涂回来（支持笔刷大小与左右对称）',
+  brush: '画笔：点或拖，换成选中路面（支持笔刷大小与左右对称）',
   pick: '吸管：点一个格子，拿它的路面当画笔',
   bucket: '区域填充：点一个格子，把连在一起的同种格子换成画笔',
   fill: '同类全换：点一个格子，把全图所有同种路面都换成画笔'
@@ -674,6 +790,7 @@ const TOOL_TIP = {
 function updateStageClasses() {
   $('stage').classList.toggle('paint', !!S.tool && (S.view === 'tile' || (S.view === 'pix' && !TILE_TOOLS.has(S.tool))));
   $('stage').classList.toggle('crop', S.view === 'orig');
+  $('planBar').hidden = !(S.img && S.view === 'plan');
 }
 function setTool(t) {
   S.tool = S.tool === t ? null : t;
@@ -686,6 +803,11 @@ function setTool(t) {
   $('hov').textContent = S.tool ? TOOL_TIP[S.tool] : (S.hl ? hlTip() : '');
 }
 document.querySelectorAll('.tools').forEach(el => el.onclick = e => { const t = e.target.closest('button')?.dataset.t; if (t) setTool(t); });
+$('brushSizes').onclick = e => {
+  const b = e.target.closest('button[data-bs]'); if (!b) return;
+  S.brushSize = +b.dataset.bs;
+  [...$('brushSizes').children].forEach(el => el.classList.toggle('on', +el.dataset.bs === S.brushSize));
+};
 $('tol').oninput = () => { $('tolv').textContent = $('tol').value; later(run); };
 $('det').oninput = () => { $('detv').textContent = $('det').value; later(run); };
 
@@ -716,16 +838,35 @@ $('undo').onclick = $('undo2').onclick = undo;
 $('redo').onclick = $('redo2').onclick = redo;
 $('clearMask').onclick = () => { if (!S.mask || !S.mask.some(Boolean)) return; snap(); S.mask.fill(0); run(); };
 $('clearOver').onclick = () => { if (!S.over || !S.over.some(v => v >= 0)) return; snap(); S.over.fill(-1); run(true); };
+
+// ---- 画布拖拽平移（空格 / 中键）& 键盘快捷键 ----
+let spaceDown = false, panState = null;
 addEventListener('keydown', e => {
   if (e.key === 'Escape' && $('modal').classList.contains('on')) { closeModal(); return; }
-  if (!(e.ctrlKey || e.metaKey)) return;
   const tag = e.target.tagName, tp = e.target.type;
   const isTextInput = tag === 'TEXTAREA' || (tag === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'submit', 'file'].includes(tp));
   if (isTextInput) return;
+  if (e.code === 'Space' && !e.repeat && tag !== 'BUTTON' && !e.target.classList.contains('drop')) {
+    spaceDown = true; $('stage').classList.add('pan-ready'); e.preventDefault(); return;
+  }
+  if (S.view === 'plan' && S.pix && !e.ctrlKey && !e.metaKey) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); stepGuideRow(1); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); stepGuideRow(-1); return; }
+  }
+  if (!(e.ctrlKey || e.metaKey)) return;
   const k = e.key.toLowerCase();
   if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
 });
+addEventListener('keyup', e => {
+  if (e.code === 'Space') { spaceDown = false; $('stage').classList.remove('pan-ready'); }
+});
+$('stage').addEventListener('wheel', e => {
+  if (!S.img || S.view === 'orig' || !e.ctrlKey) return;
+  e.preventDefault();
+  const zm = $('zm'), next = Math.max(1, Math.min(24, +zm.value + (e.deltaY < 0 ? 1 : -1)));
+  if (next !== +zm.value) { zm.value = next; draw(); }
+}, { passive: false });
 
 // ---- 画笔用的路面 ----
 S.brush = PAL.findIndex(p => p.kind === 'road');
@@ -783,9 +924,21 @@ function lineCells(i0, i1, W) {
   }
   return out;
 }
+function applySingleCell(idx) {
+  if (S.tool === 'brush') { S.over[idx] = S.brush; S.mask[idx] = 0; }
+  else { S.mask[idx] = S.tool === 'erase' ? 1 : 2; S.over[idx] = -1; }
+}
 function applyStrokeCell(i) {
-  if (S.tool === 'brush') { S.over[i] = S.brush; S.mask[i] = 0; }
-  else { S.mask[i] = S.tool === 'erase' ? 1 : 2; S.over[i] = -1; }
+  const { W, H } = S.pix, cx = i % W, cy = (i / W) | 0, sym = $('sym').checked;
+  const d0 = S.brushSize === 3 ? -1 : 0, d1 = S.brushSize === 1 ? 0 : 1;
+  for (let dy = d0; dy <= d1; dy++) {
+    const y = cy + dy; if (y < 0 || y >= H) continue;
+    for (let dx = d0; dx <= d1; dx++) {
+      const x = cx + dx; if (x < 0 || x >= W) continue;
+      applySingleCell(y * W + x);
+      if (sym) applySingleCell(y * W + (W - 1 - x));
+    }
+  }
 }
 let painting = false;
 function paint(i, prev) {
@@ -803,14 +956,13 @@ function paint(i, prev) {
   run(true);
 }
 
-// ---- 第二步：换成游戏路面（CIEDE2000 + 增量 O(NM) 贪心删色）----
+// ---- 第二步：换成游戏路面（色域适配 + CIEDE2000 + 增量贪心删色 + 去噪）----
 const GRASS = PAL.find(p => p.kind === 'grass');
 const nearest = (l, set) => {
   let b = 0, bd = 1e18;
   for (let j = 0; j < set.length; j++) { const e = de2000sq(l, set[j].lab); if (e < bd) { bd = e; b = j; } }
   return [b, bd];
 };
-// 色域适配：把前景亮度 p2~p98 柔性映射到选中路面的真实亮度范围，避免亮部/暗部全顶死糊成一片
 function mapLab(P, candPool) {
   if (!$('gamut').checked) return P.pl;
   const fgL = [];
@@ -824,7 +976,6 @@ function mapLab(P, candPool) {
   if (span < 12) return P.pl;
   let tLo = 100, tHi = 0;
   for (const p of roads) { if (p.lab[0] < tLo) tLo = p.lab[0]; if (p.lab[0] > tHi) tHi = p.lab[0]; }
-  // 预留少量余量让极暗描边稳落在最深砖、纯白稳落在最亮砖，中间层次充分拉开
   const mLo = Math.max(0, tLo - 3), mHi = Math.min(100, tHi + 3), mSpan = mHi - mLo;
   const out = new Array(P.pl.length);
   for (let i = 0; i < P.pl.length; i++) {
@@ -847,10 +998,8 @@ function choosePool(P, L, pool) {
   if (!idx.length) return pool.slice(0, K);
   if (idx.length > 6000) { const step = idx.length / 6000; idx = Array.from({ length: 6000 }, (_, j) => idx[Math.floor(j * step)]); }
   const N = idx.length, M = pool.length;
-  // 反差大的格子（眼睛、轮廓）权重更高，它们的颜色不会最先被删掉
   const w = new Float32Array(N);
   for (let n = 0; n < N; n++) w[n] = 1 + 10 * det * Math.min(1, P.sal[idx[n]] / 30);
-  // 预计算每个采样点到每种候选路面的 CIEDE2000 距离平方
   const dist = new Float32Array(N * M);
   for (let n = 0; n < N; n++) {
     const ln = L[idx[n]], base = n * M;
@@ -873,7 +1022,6 @@ function choosePool(P, L, pool) {
   for (let n = 0; n < N; n++) updatePix(n);
   let aliveCount = M;
   const use = new Int32Array(M), delta = new Float64Array(M);
-  // 每次删掉使加权总色差增量最小的路面（与逐一重算全局代价完全等价）
   while (aliveCount > K) {
     use.fill(0); delta.fill(0);
     for (let n = 0; n < N; n++) {
@@ -900,7 +1048,6 @@ function toTiles(P, keepPool) {
   const pool = S.pool, grass = GRASS, N = P.W * P.H;
   const out = new Array(N).fill(null);
   if ($('dither').checked) {
-    // 蛇形 Floyd-Steinberg + 误差限幅，防止超色域区域误差累积冒杂点
     const E = L.map(l => l.slice());
     const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
     for (let y = 0; y < P.H; y++) {
@@ -926,7 +1073,6 @@ function toTiles(P, keepPool) {
     for (let i = 0; i < N; i++) if (!P.empty[i]) out[i] = pool[nearest(L[i], pool)[0]];
   }
   P.empty.forEach((e, i) => { if (e) out[i] = grass; });
-  // 清理孤立 1 格杂点：仅当四邻都不相同且至少 3 个四邻为同一种非草地路面时抚平，保留 1 格细线/眼睛/呆毛
   if ($('clean').checked && !$('dither').checked) {
     const snapOut = out.slice(), W = P.W, H = P.H;
     for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
@@ -940,10 +1086,88 @@ function toTiles(P, keepPool) {
       if (maj && maj !== grass) out[i] = maj;
     }
   }
-  // 手动改过的格子最优先
   S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
   return out;
 }
+
+// ---- 互动施工打卡进度（按成品哈希自动持久化）----
+function planSig() {
+  if (!S.pix || !S.res) return null;
+  let h = (S.pix.W * 73856093) ^ (S.pix.H * 19349663);
+  const step = Math.max(1, (S.res.length / 500) | 0);
+  for (let i = 0; i < S.res.length; i += step) {
+    const id = S.res[i].id;
+    for (let c = 0; c < id.length; c++) h = (Math.imul(h, 31) + id.charCodeAt(c)) | 0;
+  }
+  return `pt_prog_${S.pix.W}x${S.pix.H}_${h >>> 0}`;
+}
+function syncPlanProgress() {
+  const key = planSig();
+  if (!key || key === S.planKey) { updatePlanBar(); return; }
+  S.planKey = key;
+  S.doneRows = new Set();
+  S.guideRow = -1;
+  try {
+    const raw = lsGet(key);
+    if (raw) {
+      const obj = JSON.parse(raw);
+      if (Array.isArray(obj.d)) S.doneRows = new Set(obj.d.filter(y => y >= 0 && y < S.pix.H));
+      if (Number.isInteger(obj.g) && obj.g >= 0 && obj.g < S.pix.H) S.guideRow = obj.g;
+    }
+  } catch {}
+  updatePlanBar();
+}
+function savePlanProgress() {
+  if (!S.planKey) return;
+  if (!S.doneRows.size && S.guideRow < 0) lsSet(S.planKey, null);
+  else lsSet(S.planKey, JSON.stringify({ d: [...S.doneRows], g: S.guideRow }));
+}
+function rowSummary(y) {
+  if (!S.pix || y < 0 || y >= S.pix.H) return '';
+  const { W } = S.pix, C = codes(), codeMap = new Map(C.map(c => [c.p, c.c]));
+  const cnt = new Map();
+  for (let x = 0; x < W; x++) {
+    const p = S.res[y * W + x];
+    if (p.kind !== 'grass') cnt.set(p, (cnt.get(p) || 0) + 1);
+  }
+  const doneTxt = S.doneRows.has(y) ? '已铺完' : '未铺';
+  if (!cnt.size) return `第 ${y + 1} 行（${doneTxt}）：全为草地（不用铺）`;
+  const parts = [...cnt.entries()].sort((a, b) => b[1] - a[1]).map(([p, n]) => `${codeMap.get(p)} ${p.name}×${n}`);
+  return `第 ${y + 1} 行（${doneTxt}）：${parts.join('、')}`;
+}
+function updatePlanBar() {
+  if (!S.pix) return;
+  const H = S.pix.H, done = S.doneRows.size, pct = Math.round(done / H * 100);
+  $('planProg').textContent = S.guideRow >= 0
+    ? `当前第 ${S.guideRow + 1}/${H} 行 · 已铺 ${done}/${H} 行 (${pct}%)`
+    : `已铺 ${done}/${H} 行 (${pct}%)`;
+  $('rowDone').textContent = S.guideRow >= 0 && S.doneRows.has(S.guideRow) ? '取消本行打卡' : '✓ 标记本行已铺';
+  $('rowDone').disabled = S.guideRow < 0;
+  $('rowClear').disabled = S.guideRow < 0;
+  $('planReset').disabled = done === 0 && S.guideRow < 0;
+  if (S.view === 'plan' && S.guideRow >= 0) $('hov').textContent = rowSummary(S.guideRow);
+}
+function stepGuideRow(delta) {
+  if (!S.pix) return;
+  const H = S.pix.H;
+  if (S.guideRow < 0) S.guideRow = delta > 0 ? 0 : H - 1;
+  else S.guideRow = Math.max(0, Math.min(H - 1, S.guideRow + delta));
+  savePlanProgress(); updatePlanBar(); draw();
+}
+$('rowPrev').onclick = () => stepGuideRow(-1);
+$('rowNext').onclick = () => stepGuideRow(1);
+$('rowDone').onclick = () => {
+  if (!S.pix || S.guideRow < 0) return;
+  if (S.doneRows.has(S.guideRow)) S.doneRows.delete(S.guideRow);
+  else {
+    S.doneRows.add(S.guideRow);
+    // 打卡完成后自动跳到下一条未铺行
+    for (let y = S.guideRow + 1; y < S.pix.H; y++) { if (!S.doneRows.has(y)) { S.guideRow = y; break; } }
+  }
+  savePlanProgress(); updatePlanBar(); draw();
+};
+$('rowClear').onclick = () => { S.guideRow = -1; savePlanProgress(); updatePlanBar(); $('hov').textContent = ''; draw(); };
+$('planReset').onclick = () => { S.doneRows.clear(); S.guideRow = -1; savePlanProgress(); updatePlanBar(); $('hov').textContent = ''; draw(); };
 
 // ---- 画与统计 ----
 const cv = $('cv');
@@ -955,6 +1179,7 @@ function run(fast) {
   $('sizeHint').textContent = Math.min(S.pix.W, S.pix.H) < 42
     ? '当前格子偏少，细节多的人物建议点「中 64」或「大 96」，清晰度会大幅提升。'
     : '宽高跟着图片比例自动算，改一个另一个跟着变，画不会被压扁。';
+  syncPlanProgress();
   updateStageClasses();
   draw(); stats();
 }
@@ -1002,28 +1227,49 @@ function drawGridLines(g, W, H, ts) {
   }
 }
 
+function drawMinimap() {
+  const box = $('minimap');
+  if (!S.img || !S.pix || !S.res || !$('mini').checked || (S.view !== 'tile' && S.view !== 'pix')) {
+    box.hidden = true; return;
+  }
+  box.hidden = false;
+  const { W, H } = S.pix, maxS = 104, sc = Math.min(maxS / W, maxS / H);
+  const mw = Math.max(24, Math.round(W * sc)), mh = Math.max(24, Math.round(H * sc));
+  const mcv = $('mcv'); mcv.width = mw; mcv.height = mh;
+  const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H;
+  const tg = tmp.getContext('2d'), id = tg.createImageData(W, H);
+  S.res.forEach((p, i) => { id.data.set([p.rgb[0], p.rgb[1], p.rgb[2], 255], i * 4); });
+  tg.putImageData(id, 0, 0);
+  const mg = mcv.getContext('2d');
+  mg.imageSmoothingEnabled = true; mg.imageSmoothingQuality = 'high';
+  mg.drawImage(tmp, 0, 0, mw, mh);
+}
+
 function draw() {
   const z = +$('zm').value;
-  if (S.view === 'orig') { $('zv').textContent = '原图'; drawOrig(); return; }
+  if (S.view === 'orig') { $('zv').textContent = '原图'; drawMinimap(); drawOrig(); return; }
   const { W, H } = S.pix;
   if (S.comparing) {
     const c = cropBox();
     const dispW = S.view === 'plan' ? Math.max(240, Math.round(Math.min(Math.max(W * Math.max(14, Math.min(30, Math.floor(2400 / W))), 560) + 88, 1200) * z / 8)) : W * z;
-    const sc = Math.min(1, 1100 / Math.max(c.w, c.h));
-    cv.width = Math.max(1, Math.round(c.w * sc)); cv.height = Math.max(1, Math.round(c.h * sc));
-    cv.getContext('2d').drawImage(S.img, c.x, c.y, c.w, c.h, 0, 0, cv.width, cv.height);
+    const ew = S.rot % 180 ? c.h : c.w, eh = S.rot % 180 ? c.w : c.h;
+    const sc = Math.min(1, 1100 / Math.max(ew, eh));
+    cv.width = Math.max(1, Math.round(ew * sc)); cv.height = Math.max(1, Math.round(eh * sc));
+    drawTransformedSource(cv.getContext('2d'), c, cv.width, cv.height);
     cv.style.width = dispW + 'px'; cv.style.height = 'auto';
     $('zv').textContent = '原图对比';
+    drawMinimap();
     return;
   }
   if (S.view === 'plan') {
-    const c = renderPlan(S.hl);
+    const c = renderPlan(S.hl, { guideRow: S.guideRow, doneRows: S.doneRows });
     cv.width = c.width; cv.height = c.height;
     cv.getContext('2d').drawImage(c, 0, 0);
     const baseW = Math.min(c.width, 1200);
     cv.style.width = Math.max(240, Math.round(baseW * z / 8)) + 'px';
     cv.style.height = 'auto';
     $('zv').textContent = Math.round(z / 8 * 100) + '%';
+    drawMinimap();
     return;
   }
   $('zv').textContent = z + ' 倍';
@@ -1046,7 +1292,6 @@ function draw() {
       drawGridLines(g, W, H, ts);
     }
   } else {
-    // 大尺寸降采样贴图避免触发移动端 Canvas 像素上限（iOS 16.7M px）
     const ts = W * H > 12000 ? 16 : 32;
     cv.width = W * ts; cv.height = H * ts;
     const g = cv.getContext('2d');
@@ -1060,6 +1305,7 @@ function draw() {
     if (showGrid) drawGridLines(g, W, H, ts);
   }
   cv.style.width = W * z + 'px'; cv.style.height = 'auto';
+  drawMinimap();
 }
 
 // ---- 按住对比原图 ----
@@ -1070,7 +1316,7 @@ $('cmp').addEventListener('pointerdown', startCmp);
 $('cmp').addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') startCmp(e); });
 $('cmp').addEventListener('keyup', endCmp);
 
-// ---- 原图 + 裁剪框 ----
+// ---- 原图 + 裁剪框 + 画布指针交互 ----
 let drag = null;
 function drawOrig() {
   const im = S.img, sc = Math.min(1, 1100 / im.naturalWidth);
@@ -1082,8 +1328,29 @@ function drawOrig() {
 }
 const pos = e => { const r = cv.getBoundingClientRect(), sc = +cv.dataset.sc; return [(e.clientX - r.left) * cv.width / r.width / sc, (e.clientY - r.top) * cv.height / r.height / sc]; };
 let lastCell = -1;
+function planRowAt(e) {
+  if (!S.planGeo) return -1;
+  const r = cv.getBoundingClientRect(), g = S.planGeo;
+  const cy = (e.clientY - r.top) * g.ch / r.height;
+  const y = Math.floor((cy - g.gy) / g.cs);
+  return y < 0 || y >= g.H ? -1 : y;
+}
 cv.addEventListener('pointerdown', e => {
+  if (e.button === 1 || (spaceDown && e.button === 0)) {
+    e.preventDefault();
+    panState = { x: e.clientX, y: e.clientY, sl: $('stage').scrollLeft, st: $('stage').scrollTop };
+    $('stage').classList.add('panning'); cv.setPointerCapture(e.pointerId); return;
+  }
   if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (S.view === 'plan' && S.pix) {
+    const y = planRowAt(e); if (y < 0) return;
+    if ($('planClickDone').checked) {
+      if (S.doneRows.has(y)) S.doneRows.delete(y); else S.doneRows.add(y);
+    } else {
+      S.guideRow = S.guideRow === y ? -1 : y;
+    }
+    savePlanProgress(); updatePlanBar(); draw(); return;
+  }
   const canPaint = S.tool && S.pix && (S.view === 'tile' || (S.view === 'pix' && !TILE_TOOLS.has(S.tool)));
   if (canPaint) {
     const c = cellAt(e); if (c < 0) return;
@@ -1094,6 +1361,11 @@ cv.addEventListener('pointerdown', e => {
   drag = pos(e); cv.setPointerCapture(e.pointerId);
 });
 cv.addEventListener('pointermove', e => {
+  if (panState) {
+    $('stage').scrollLeft = panState.sl - (e.clientX - panState.x);
+    $('stage').scrollTop = panState.st - (e.clientY - panState.y);
+    return;
+  }
   if (painting) {
     const c = cellAt(e);
     if (['brush', 'erase', 'restore'].includes(S.tool) && c >= 0 && c !== lastCell) {
@@ -1107,14 +1379,20 @@ cv.addEventListener('pointermove', e => {
   drawOrig();
 });
 function showHover(e) {
-  if (!S.pix || (S.view !== 'pix' && S.view !== 'tile')) return;
+  if (!S.pix) return;
+  if (S.view === 'plan') {
+    const y = planRowAt(e);
+    if (y >= 0) $('hov').textContent = rowSummary(y);
+    return;
+  }
+  if (S.view !== 'pix' && S.view !== 'tile') return;
   const i = cellAt(e); if (i < 0) return;
   const p = S.res[i];
   const extra = S.tool ? '　｜　' + TOOL_TIP[S.tool] : (S.hl ? '　｜　' + hlTip() : '');
   $('hov').textContent = `第 ${((i / S.pix.W) | 0) + 1} 行，第 ${i % S.pix.W + 1} 列：${p.name}${S.over[i] >= 0 ? '（手动改过）' : ''}${extra}`;
 }
 function finishPointer() {
-  // 擦除/魔棒/恢复完成后，重新挑一次最合适的几种路面
+  if (panState) { panState = null; $('stage').classList.remove('panning'); return; }
   if (painting && ['erase', 'restore', 'wand'].includes(S.tool)) run();
   painting = false; lastCell = -1;
   if (!drag) return;
@@ -1126,7 +1404,7 @@ cv.addEventListener('pointerup', finishPointer);
 cv.addEventListener('pointercancel', finishPointer);
 
 // ---- 施工图 ----
-function renderPlan(hlId) {
+function renderPlan(hlId, planState) {
   const { W, H } = S.pix, C = codes(), code = new Map(C.map(c => [c.p, c.c]));
   const cs = Math.max(14, Math.min(30, Math.floor(2400 / W))), m = 44;
   const gridW = W * cs, innerW = Math.max(gridW, 560);
@@ -1136,19 +1414,22 @@ function renderPlan(hlId) {
   const c = document.createElement('canvas');
   c.width = innerW + m * 2;
   c.height = H * cs + m * 2 + 40 + legendRows * 44 + 40;
+  if (planState) S.planGeo = { gx, gy: 40 + m, cs, W, H, cw: c.width, ch: c.height };
   const g = c.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
   g.fillStyle = '#1d2a1a'; g.font = 'bold 20px "Microsoft YaHei",sans-serif';
   g.fillText(`地砖画施工图  ${W}×${H} 格（上方是北）`, m, 28);
   g.translate(0, 40);
+  const doneRows = planState?.doneRows, guideRow = planState ? planState.guideRow : -1;
   S.res.forEach((p, i) => {
-    const x = gx + (i % W) * cs, y = m + ((i / W) | 0) * cs;
+    const row = (i / W) | 0, x = gx + (i % W) * cs, y = m + row * cs;
     g.fillStyle = `rgb(${p.rgb})`; g.fillRect(x, y, cs, cs);
-    if (hlId && p.id !== hlId) { g.fillStyle = 'rgba(255,255,255,0.78)'; g.fillRect(x, y, cs, cs); }
+    const dimmed = (hlId && p.id !== hlId) || (doneRows && doneRows.has(row));
+    if (dimmed) { g.fillStyle = 'rgba(255,255,255,0.74)'; g.fillRect(x, y, cs, cs); }
     if (p.kind !== 'grass') {
       const sym = code.get(p);
       const lum = .3 * p.rgb[0] + .59 * p.rgb[1] + .11 * p.rgb[2];
-      g.fillStyle = hlId && p.id !== hlId ? 'rgba(0,0,0,.22)' : (lum > 140 ? '#000a' : '#fffc');
+      g.fillStyle = dimmed ? 'rgba(0,0,0,.22)' : (lum > 140 ? '#000a' : '#fffc');
       const fz = Math.max(8, Math.floor(cs * (sym.length > 1 ? .42 : .55)));
       g.font = `bold ${fz}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(sym, x + cs / 2, y + cs / 2 + 0.5);
@@ -1157,9 +1438,26 @@ function renderPlan(hlId) {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   for (let i = 0; i <= W; i++) { g.strokeStyle = i % 5 ? '#0002' : '#000a'; g.lineWidth = i % 5 ? 1 : 2; g.beginPath(); g.moveTo(gx + i * cs, m); g.lineTo(gx + i * cs, m + H * cs); g.stroke(); }
   for (let j = 0; j <= H; j++) { g.strokeStyle = j % 5 ? '#0002' : '#000a'; g.lineWidth = j % 5 ? 1 : 2; g.beginPath(); g.moveTo(gx, m + j * cs); g.lineTo(gx + gridW, m + j * cs); g.stroke(); }
-  g.fillStyle = '#333'; g.font = `${Math.min(13, Math.max(9, cs * .6))}px sans-serif`;
+  g.font = `${Math.min(13, Math.max(9, cs * .6))}px sans-serif`;
+  g.fillStyle = '#333';
   for (let i = 0; i < W; i++) if (cs >= 20 || (i + 1) % 5 === 0 || i === 0) { g.fillText(i + 1, gx + i * cs + cs / 2, m - 10); g.fillText(i + 1, gx + i * cs + cs / 2, m + H * cs + 12); }
-  for (let j = 0; j < H; j++) if (cs >= 20 || (j + 1) % 5 === 0 || j === 0) { g.fillText(j + 1, gx - 16, m + j * cs + cs / 2); g.fillText(j + 1, gx + gridW + 16, m + j * cs + cs / 2); }
+  for (let j = 0; j < H; j++) {
+    const isDone = doneRows && doneRows.has(j);
+    if (isDone || cs >= 20 || (j + 1) % 5 === 0 || j === 0 || j === guideRow) {
+      g.fillStyle = isDone ? '#2f6b2a' : (j === guideRow ? '#e8665a' : '#333');
+      const lbl = isDone ? '✓' : String(j + 1);
+      g.fillText(lbl, gx - 16, m + j * cs + cs / 2);
+      g.fillText(lbl, gx + gridW + 16, m + j * cs + cs / 2);
+    }
+  }
+  if (guideRow >= 0 && guideRow < H) {
+    const ry = m + guideRow * cs;
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    if (guideRow > 0) g.fillRect(gx, m, gridW, guideRow * cs);
+    if (guideRow < H - 1) g.fillRect(gx, ry + cs, gridW, (H - 1 - guideRow) * cs);
+    g.strokeStyle = '#e8665a'; g.lineWidth = 3;
+    g.strokeRect(gx - 28, ry, gridW + 56, cs);
+  }
   g.textAlign = 'left'; g.textBaseline = 'middle';
   const ly = m * 2 + H * cs + 14, colW = innerW / cols;
   C.forEach((it, i) => {
@@ -1178,7 +1476,7 @@ $('tabs').onclick = e => {
   const v = b.dataset.v; S.view = v;
   [...$('tabs').children].forEach(el => el.classList.toggle('on', el.dataset.v === v));
   updateStageClasses();
-  if (S.img) draw();
+  if (S.img) { updatePlanBar(); draw(); }
 };
 $('zm').oninput = () => S.img && draw();
 
@@ -1202,7 +1500,7 @@ function tileCanvas(size) {
   const g = c.getContext('2d'); S.res.forEach((p, i) => g.drawImage(TEX[p.id], (i % W) * size, ((i / W) | 0) * size, size, size));
   return c;
 }
-$('dlPlan').onclick = () => S.img && save(renderPlan(null), '地砖画施工图.png');
+$('dlPlan').onclick = () => S.img && save(renderPlan(null, null), '地砖画施工图.png');
 $('dlTile').onclick = () => { if (!S.img) return; const ts = S.pix.W * S.pix.H > 16000 ? 16 : 32; save(tileCanvas(ts), '地砖画效果图.png'); };
 $('dlPix').onclick = () => { if (!S.img) return; const { W, H } = S.pix, c = document.createElement('canvas'), s = Math.max(4, Math.floor(1200 / W)); c.width = W * s; c.height = H * s; const g = c.getContext('2d'); S.pix.px.forEach((p, i) => { if (S.pix.empty[i]) return; g.fillStyle = `rgb(${p.rgb.map(Math.round)})`; g.fillRect((i % W) * s, ((i / W) | 0) * s, s, s); }); save(c, '像素图.png'); };
 $('copyList').onclick = async () => {
@@ -1238,8 +1536,10 @@ $('saveProj').onclick = () => {
   const c = document.createElement('canvas'); c.width = S.img.naturalWidth; c.height = S.img.naturalHeight;
   c.getContext('2d').drawImage(S.img, 0, 0);
   const proj = {
-    v: 1, img: c.toDataURL('image/png'), crop: S.crop,
+    v: 2, img: c.toDataURL('image/png'), crop: S.crop,
     w: S.pix.W, h: S.pix.H, k: +$('k').value, det: +$('det').value,
+    bri: +$('bri').value, con: +$('con').value, sat: +$('sat').value,
+    flipX: S.flipX, rot: S.rot,
     gamut: $('gamut').checked, clean: $('clean').checked,
     dither: $('dither').checked, grass: $('grass').checked,
     bg: $('bg').checked, tol: +$('tol').value,
@@ -1262,6 +1562,12 @@ $('projFile').onchange = async e => {
     $('k').value = proj.k ?? 10; $('kv').textContent = $('k').value;
     $('det').value = proj.det ?? 50; $('detv').textContent = $('det').value;
     $('tol').value = proj.tol ?? 13; $('tolv').textContent = $('tol').value;
+    $('bri').value = proj.bri ?? 0; $('briv').textContent = $('bri').value;
+    $('con').value = proj.con ?? 0; $('conv').textContent = $('con').value;
+    $('sat').value = proj.sat ?? 0; $('satv').textContent = $('sat').value;
+    S.flipX = !!proj.flipX; $('flipX').classList.toggle('on', S.flipX);
+    S.rot = [0, 90, 180, 270].includes(proj.rot) ? proj.rot : 0;
+    $('rot90').textContent = S.rot ? `旋转 ${S.rot}°` : '旋转 90°';
     $('gamut').checked = proj.gamut !== false;
     $('clean').checked = proj.clean !== false;
     $('dither').checked = !!proj.dither;
@@ -1271,7 +1577,7 @@ $('projFile').onchange = async e => {
     loadImageUrl(proj.img, false, () => {
       S.crop = proj.crop || null;
       const W = +$('w').value, H = +$('h').value;
-      S.maskKey = [W, H, S.imgId, JSON.stringify(S.crop)].join('|');
+      S.maskKey = [W, H, S.imgId, JSON.stringify(S.crop), S.flipX, S.rot].join('|');
       S.mask = rleDec(proj.mask || [], new Uint8Array(W * H));
       S.over = rleDec(proj.over || [], new Int16Array(W * H).fill(-1));
       S.hist = []; S.redo = []; updateUndoUI();
