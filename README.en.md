@@ -46,8 +46,9 @@ Mirror (GitHub Pages, may need a VPN in mainland China): <https://xshadowmoon.gi
 - **Difficulty control**: limit the number of path types (2–24).
 - **Background removal**: automatic, plus magic wand, eraser and restore brush.
 - **Path selection**: 29 paths and 27 prints. The one path known to be gacha-only is off by default.
-- **Manual editing**: brush, eyedropper, replace-all and undo (`Ctrl+Z`).
-- **Export**: building plan, tile preview, pixel art and a copyable material list.
+- **Manual editing**: brush, eyedropper, area fill, replace-all, undo and redo (`Ctrl+Z` / `Ctrl+Y`). The preview stays in view while you scroll the settings.
+- **Easy checking**: hold to compare with the original, show grid lines, click a path in the material list to highlight it.
+- **Export**: building plan, tile preview, pixel art and a copyable material list. Projects can be saved and reopened.
 
 <p align="center">
   <img src="docs/screenshots/03-plan.png" alt="Cell-by-cell plan with row and column numbers and a material list" width="760"/>
