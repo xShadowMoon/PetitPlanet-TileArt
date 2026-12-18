@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>星布谷地地砖画生成器</title>
+<meta name="description" content="把任意图片变成《星布谷地》里用路面铺出来的地砖画的工具。上传图片后先缩成像素图，再把每一格换成游戏里颜色最接近的路面，预览铺好的样子并导出逐格施工图和材料清单。类似拼豆图纸、像素画生成器。">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f7fbf4,#10170f);--card:light-dark(#ffffff,#18221a);--ink:light-dark(#1d2a1a,#e8f0e2);--mut:light-dark(#5d6b58,#9fb09a);--grass:#7fbf4d;--deep:light-dark(#2f6b2a,#9fd77a);--acc:#e8665a;--line:light-dark(#dfe8d8,#2a3828)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+header{background:linear-gradient(180deg,#5fa83a,#4b8f2c);color:#fff;padding:22px 20px 18px}
+header .in,main{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.1;margin:0 0 6px}
+header p{margin:0;opacity:.92}
+main{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:18px;padding:18px 16px 40px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+.panel{display:flex;flex-direction:column;gap:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+h2{font-size:17px;margin:0 0 10px;display:flex;gap:8px;align-items:center}
+h2 b{background:var(--deep);color:var(--card);border-radius:50%;width:24px;height:24px;display:inline-grid;place-items:center;font-size:14px;flex:none}
+label{font-size:14px;color:var(--mut)}
+.drop{border:2px dashed var(--grass);border-radius:12px;padding:18px;text-align:center;cursor:pointer;color:var(--mut)}
+.drop.on{background:color-mix(in srgb,var(--grass) 18%,transparent)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=number]{width:84px;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+input[type=range]{flex:1;min-width:120px}
+button{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.hint{font-size:13px;color:var(--mut);margin:6px 0 0}
+.chk{display:flex;gap:8px;align-items:center;font-size:15px;color:var(--ink);min-height:36px}
+.chk input{width:20px;height:20px}
+.pal{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;max-height:300px;overflow:auto;padding:2px}
+.pal label{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;color:var(--ink);text-align:center;cursor:pointer;border-radius:8px;padding:4px;border:2px solid transparent}
+.pal label.sel{border-color:var(--grass)}
+.pal img{width:40px;height:40px;border-radius:6px;image-rendering:pixelated}
+.pal input{display:none}
+.view{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.tabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs button{border:0;background:transparent}
+.tabs button.on{background:var(--grass);color:#fff;font-weight:700}
+.stage{position:relative;overflow:auto;min-height:420px;max-height:76vh;display:grid;place-items:center;background:light-dark(#eef4ea,#0c120b);padding:12px}
+.stage canvas{image-rendering:pixelated;max-width:none;touch-action:none}
+.empty{color:var(--mut);text-align:center;padding:40px}
+.stats{display:flex;gap:18px;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--line);font-size:14px;color:var(--mut)}
+.stats strong{color:var(--ink);font-size:20px}
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;padding:12px 14px}
+.list div{display:flex;gap:8px;align-items:center;font-size:14px}
+.list img{width:28px;height:28px;border-radius:5px;image-rendering:pixelated}
+.list i{font-style:normal;font-weight:700;width:22px;text-align:center}
+.acts{display:flex;gap:8px;flex-wrap:wrap;padding:0 14px 14px}
+.modal{position:fixed;inset:0;background:#000a;display:none;place-items:center;padding:16px;z-index:9}
+.modal.on{display:grid}.modal div{background:var(--card);border-radius:14px;padding:14px;max-width:min(96vw,900px);max-height:92vh;overflow:auto}
+.modal img{max-width:100%;display:block;margin:8px 0}
+.zoom{display:flex;gap:6px;align-items:center;padding:8px 14px;border-top:1px solid var(--line)}
+.tools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
+.tools button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+.stage.paint canvas{cursor:crosshair}
+.pal label{position:relative}
+.pal .tag{position:absolute;top:0;right:0;background:var(--acc);color:#fff;font-size:10px;font-style:normal;line-height:1.4;border-radius:4px;padding:0 3px}
+.brush{display:grid;grid-template-columns:repeat(auto-fill,minmax(36px,1fr));gap:4px;max-height:180px;overflow:auto;margin-top:8px;padding:2px}
+.brush button{min-height:0;padding:2px;border:2px solid transparent;background:none;border-radius:6px}
+.brush button.on{border-color:var(--acc)}
+.brush img{width:28px;height:28px;display:block;border-radius:4px;image-rendering:pixelated}
+.cur{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
+.cur img{width:32px;height:32px;border-radius:5px;image-rendering:pixelated}
+.hov{font-size:13px;color:var(--mut);padding:6px 14px 0;min-height:26px}
+</style>
+</head>
+<body>
+<header><div class="in">
+<h1>星布谷地地砖画生成器</h1>
+<p>上传一张图 → 先变成像素图 → 每一格换成游戏里颜色最接近的路面 → 照着施工图一格一格铺</p>
+</div></header>
+<main>
+<div class="panel">
+ <section>
+  <h2><b>1</b>上传图片</h2>
+  <div class="drop" id="drop" tabindex="0">点这里选图片，或把图片拖进来<br><span class="hint">也可以直接粘贴截图</span></div>
+  <input type="file" id="file" accept="image/*" hidden>
+  <p class="hint" id="cropHint">上传后，在「原图」里拖一个框可以只用图片的一部分。</p>
+  <div class="row"><button id="resetCrop">不裁剪（用整张图）</button></div>
+ </section>
+ <section>
+  <h2><b>2</b>大小</h2>
+  <div class="row"><label for="w">宽</label><input type="number" id="w" min="8" max="240" value="48"><span>×</span><label for="h">高</label><input type="number" id="h" min="8" max="240" value="48"><span>格</span></div>
+  <p class="hint">宽高跟着图片比例自动算，改一个另一个跟着变，画不会被压扁。</p>
+ </section>
+ <section>
+  <h2><b>3</b>像素图</h2>
+  <label for="k">最多用几种路面：<span id="kv">10</span> 种</label>
+  <div class="row"><input type="range" id="k" min="2" max="24" value="10"></div>
+  <label for="det">细节保留：<span id="detv">60</span></label>
+  <div class="row"><input type="range" id="det" min="0" max="100" value="60"></div>
+  <p class="hint">越高越能保住眼睛、轮廓线这种小细节；调成 0 就是普通的求平均。太高的话边缘会有点毛。</p>
+  <label class="chk"><input type="checkbox" id="dither">抖动（颜色过渡更细腻，但更难铺）</label>
+  <label class="chk"><input type="checkbox" id="grass" checked>草地也算一种颜色（不铺的格子）</label>
+ </section>
+ <section>
+  <h2><b>4</b>去背景</h2>
+  <label class="chk"><input type="checkbox" id="bg" checked>自动去背景（和图片边缘颜色相近的一片）</label>
+  <label for="tol">容差：<span id="tolv">13</span>（越大去得越多）</label>
+  <div class="row"><input type="range" id="tol" min="3" max="40" value="13"></div>
+  <div class="tools" id="tools">
+   <button data-t="wand">魔棒</button><button data-t="erase">橡皮擦</button><button data-t="restore">恢复笔</button>
+  </div>
+  <div class="row" style="margin-top:8px"><button id="undo">撤销</button><button id="clearMask">全部还原</button></div>
+  <p class="hint" id="toolHint">选一个工具，然后在「像素图」或「地砖效果」里点或拖。魔棒点一下会去掉颜色相近、连在一起的一片；橡皮擦一格一格去掉；去多了用恢复笔涂回来。</p>
+ </section>
+ <section>
+  <h2><b>5</b>能用哪些路面</h2>
+  <div class="row" style="margin-bottom:8px"><button id="allRoad">全部可免费获取路面</button><button id="addGacha">加上抽卡路面</button><button id="withPrint">加上印花</button><button id="noRoad">全不选</button></div>
+  <div class="pal" id="pal"></div>
+  <p class="hint">标「抽卡」的要抽卡才有（花野栖居），默认不用。没解锁的路面取消勾选就不会用到。印花是贴在草地上的图案，底色偏绿，默认不用。</p>
+ </section>
+ <section>
+  <h2><b>6</b>手动改格子</h2>
+  <div class="tools">
+   <button data-t="brush">画笔</button><button data-t="pick">吸管</button><button data-t="fill">整片换色</button>
+  </div>
+  <div class="cur" id="cur"></div>
+  <div class="brush" id="brush"></div>
+  <div class="row" style="margin-top:8px"><button id="undo2">撤销</button><button id="clearOver">清掉手动修改</button></div>
+  <p class="hint">在下面点一种路面（第一个是草地 = 不铺），再到「地砖效果」里点或拖。吸管可以直接拿画里已有的路面；整片换色会把画里所有同一种路面一起换掉。Ctrl+Z 撤销。</p>
+ </section>
+</div>
+<div class="view">
+ <div class="tabs" id="tabs">
+  <button data-v="orig">原图</button><button data-v="pix">像素图</button><button data-v="tile" class="on">地砖效果</button><button data-v="plan">施工图</button>
+ </div>
+ <div class="stage" id="stage"><div class="empty" id="empty">先在左边上传一张图片</div><canvas id="cv" hidden></canvas></div>
+ <div class="zoom"><label for="zm">缩放</label><input type="range" id="zm" min="1" max="24" value="8"><span id="zv"></span></div>
+ <div class="hov" id="hov" aria-live="polite"></div>
+ <div class="stats" id="stats"></div>
+ <div class="list" id="list"></div>
+ <div class="acts">
+  <button class="pri" id="dlPlan">保存施工图</button><button id="dlTile">保存效果图</button><button id="dlPix">保存像素图</button><button id="copyList">复制材料清单</button>
+ </div>
+</div>
+</main>
+<div class="modal" id="modal"><div><strong>长按或右键图片保存</strong><img id="mimg" alt="生成的图片"><pre id="mtxt" hidden></pre><button id="mclose">关闭</button></div></div>
+<script type="application/json" id="palette">__PALETTE__</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const PAL = JSON.parse($('palette').textContent);
+const TEX = {};
+PAL.forEach(p => { const i = new Image(); i.src = p.tex; TEX[p.id] = i; });
+// ---- 颜色：sRGB → Lab ----
+const lin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const lab = ([r, g, b]) => {
+  const R = lin(r), G = lin(g), B = lin(b);
+  let x = (R * .4124 + G * .3576 + B * .1805) / .95047, y = R * .2126 + G * .7152 + B * .0722, z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
+  const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+  x = f(x); y = f(y); z = f(z);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+};
+PAL.forEach(p => p.lab = lab(p.rgb));
+const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+// ---- 状态 ----
+// 要抽卡才有的路面（卡池「花野栖居」主题家具；以后有新的往这里加）
+const GACHA = new Set(['path-flower-meadow']);
+PAL.forEach(p => p.gacha = GACHA.has(p.id));
+const freeRoads = () => new Set(PAL.filter(p => p.kind === 'road' && !p.gacha).map(p => p.id));
+const S = { img: null, crop: null, view: 'tile', on: freeRoads(), pix: null, res: null };
+// ---- 路面选择 ----
+function drawPal() {
+  const order = [...PAL.filter(p => p.kind === 'road' && !p.gacha), ...PAL.filter(p => p.gacha), ...PAL.filter(p => p.kind === 'print')];
+  $('pal').innerHTML = order.map(p => `<label class="${S.on.has(p.id) ? 'sel' : ''}" title="${p.name}${p.gacha ? '（要抽卡）' : ''}"><input type="checkbox" data-id="${p.id}" ${S.on.has(p.id) ? 'checked' : ''}>${p.gacha ? '<em class="tag">抽卡</em>' : ''}<img src="${p.tex}" alt="">${p.name.replace(/路$|印花$/, '')}</label>`).join('');
+}
+$('pal').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? S.on.add(id) : S.on.delete(id); drawPal(); run(); });
+$('allRoad').onclick = () => { S.on = freeRoads(); drawPal(); run(); };
+$('addGacha').onclick = () => { GACHA.forEach(id => S.on.add(id)); drawPal(); run(); };
+$('noRoad').onclick = () => { S.on.clear(); drawPal(); run(); };
+$('withPrint').onclick = () => { PAL.filter(p => p.kind === 'print').forEach(p => S.on.add(p.id)); drawPal(); run(); };
+drawPal();
+// ---- 上传 ----
+function load(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const url = URL.createObjectURL(file); const im = new Image();
+  im.onload = () => { S.img = im; S.imgId = Date.now(); S.crop = null; sizeFromRatio('w'); run(); };
+  im.src = url;
+}
+$('drop').onclick = () => $('file').click();
+$('drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') $('file').click(); };
+$('file').onchange = e => load(e.target.files[0]);
+['dragover', 'dragenter'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('on'); }));
+['dragleave', 'drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('on'); }));
+$('drop').addEventListener('drop', e => load(e.dataTransfer.files[0]));
+addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) load(f); });
+// ---- 尺寸：锁定比例 ----
+const cropBox = () => S.crop || (S.img ? { x: 0, y: 0, w: S.img.naturalWidth, h: S.img.naturalHeight } : null);
+function sizeFromRatio(which) {
+  const c = cropBox(); if (!c) return;
+  const r = c.h / c.w, w = $('w'), h = $('h');
+  if (which === 'w') h.value = Math.max(1, Math.round(+w.value * r)); else w.value = Math.max(1, Math.round(+h.value / r));
+}
+let t0;
+const later = f => { clearTimeout(t0); t0 = setTimeout(f, 120); };
+$('w').oninput = () => { sizeFromRatio('w'); later(run); };
+$('h').oninput = () => { sizeFromRatio('h'); later(run); };
+$('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
+['bg', 'dither', 'grass'].forEach(id => $(id).onchange = run);
+$('resetCrop').onclick = () => { S.crop = null; sizeFromRatio('w'); run(); };
+// ---- 第一步：缩成像素图 ----
+// 每格先求平均色；「细节保留」打开时，把这格里的像素分成两种颜色，
+// 挑和周围反差更大（尤其更深）的那种，这样眼睛、轮廓线这种小细节不会被皮肤色冲淡。
+const LIN = Array.from({ length: 256 }, (_, c) => lin(c));
+const labI = (r, g, b) => {
+  const R = LIN[r], G = LIN[g], B = LIN[b];
+  let x = (R * .4124 + G * .3576 + B * .1805) / .95047, y = R * .2126 + G * .7152 + B * .0722, z = (R * .0193 + G * .1192 + B * .9505) / 1.08883;
+  const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+  x = f(x); y = f(y); z = f(z);
+  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+};
+function basePix(W, H) {
+  const c = cropBox(), det = +$('det').value / 100;
+  const key = [W, H, S.imgId, JSON.stringify(S.crop), det].join('|');
+  if (S.baseKey === key) return S.base;
+  const k = Math.max(4, Math.min(10, Math.floor(Math.sqrt(1.6e6 / (W * H))))), SW = W * k;
+  const cv = document.createElement('canvas'); cv.width = SW; cv.height = H * k;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+  g.drawImage(S.img, c.x, c.y, c.w, c.h, 0, 0, SW, H * k);
+  const d = g.getImageData(0, 0, SW, H * k).data, N = W * H, mean = new Array(N), al = new Float32Array(N);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let r = 0, gg = 0, b = 0, a = 0;
+    for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) { const i = ((y * k + v) * SW + x * k + u) * 4, A = d[i + 3]; r += d[i] * A; gg += d[i + 1] * A; b += d[i + 2] * A; a += A; }
+    mean[y * W + x] = a > 0 ? [r / a, gg / a, b / a] : [0, 0, 0]; al[y * W + x] = a / (k * k);
+  }
+  const ml = mean.map(lab), px = new Array(N);
+  const nbAvg = (arr, x, y) => { const s = [0, 0, 0]; let n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { if (!dx && !dy) continue; const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H || !al[Y * W + X]) continue; const l = arr[Y * W + X]; s[0] += l[0]; s[1] += l[1]; s[2] += l[2]; n++; } return n ? s.map(v => v / n) : null; };
+  const fmin = 0.45 - 0.33 * det;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (!al[i]) { px[i] = { rgb: [0, 0, 0], a: 0 }; continue; }
+    let rgb = mean[i];
+    if (det > 0) {
+      const bg = nbAvg(ml, x, y) || ml[i], sub = [];
+      for (let v = 0; v < k; v++) for (let u = 0; u < k; u++) { const q = ((y * k + v) * SW + x * k + u) * 4; if (d[q + 3] >= 128) sub.push([labI(d[q], d[q + 1], d[q + 2]), q]); }
+      if (sub.length > 3) {
+        // 两种颜色的 k-means（从最极端的两个像素开始）
+        let A = sub.reduce((m, s) => d2(s[0], ml[i]) > d2(m[0], ml[i]) ? s : m)[0], B = sub.reduce((m, s) => d2(s[0], A) > d2(m[0], A) ? s : m)[0], ga = [], gb = [];
+        for (let it = 0; it < 4; it++) {
+          ga = []; gb = []; sub.forEach(s => (d2(s[0], A) <= d2(s[0], B) ? ga : gb).push(s));
+          const avg = G => G.length ? [0, 1, 2].map(c => G.reduce((t, s) => t + s[0][c], 0) / G.length) : null;
+          A = avg(ga) || A; B = avg(gb) || B;
+        }
+        if (d2(A, B) > 225) {
+          const score = C => Math.sqrt(d2(C, bg)) + 0.6 * Math.max(0, bg[0] - C[0]);
+          const [G, C] = score(A) >= score(B) ? [ga, A] : [gb, B];
+          if (G.length / sub.length >= fmin) rgb = [0, 1, 2].map(c => G.reduce((t, s) => t + d[s[1] + c], 0) / G.length);
+        }
+      }
+    }
+    px[i] = { rgb, a: al[i] };
+  }
+  // 每格和周围的反差，减色时用来加权（反差大的小细节不先被删）
+  const pl = px.map(p => lab(p.rgb)), sal = new Float32Array(N);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, n = al[i] && nbAvg(pl, x, y); sal[i] = n ? Math.sqrt(d2(pl[i], n)) : 0; }
+  S.baseKey = key; S.base = { px, sal, pl };
+  return S.base;
+}
+function pixelate() {
+  const W = Math.max(1, Math.min(240, +$('w').value | 0)), H = Math.max(1, Math.min(240, +$('h').value | 0));
+  const { px, sal, pl } = basePix(W, H);
+  // 自动去背景：从四条边开始，和边缘颜色接近的连通区域当成背景
+  const empty = new Uint8Array(W * H);
+  px.forEach((p, i) => { if (p.a < 128) empty[i] = 1; });
+  if ($('bg').checked) {
+    const edge = [];
+    for (let x = 0; x < W; x++) edge.push(x, (H - 1) * W + x);
+    for (let y = 0; y < H; y++) edge.push(y * W, y * W + W - 1);
+    const cnt = {};
+    edge.forEach(i => { if (empty[i]) return; const q = px[i].rgb.map(v => v >> 4).join(); cnt[q] = (cnt[q] || 0) + 1; });
+    const top = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
+    if (top && top[1] > edge.length * 0.35) {
+      const T2 = (+$('tol').value) ** 2;
+      const ref = lab(top[0].split(',').map(v => v * 16 + 8)), seen = new Uint8Array(W * H), st = edge.filter(i => !empty[i] && d2(lab(px[i].rgb), ref) < T2);
+      st.forEach(i => seen[i] = 1);
+      while (st.length) {
+        const i = st.pop(); empty[i] = 1; const x = i % W, y = (i / W) | 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const j = Y * W + X; if (seen[j] || empty[j]) continue; seen[j] = 1; if (d2(lab(px[j].rgb), ref) < T2) st.push(j); }
+      }
+    }
+  }
+  // 手动修改：1 = 去掉，2 = 保留
+  const key = [W, H, S.imgId, JSON.stringify(S.crop)].join('|');
+  if (S.maskKey !== key) { S.maskKey = key; S.mask = new Uint8Array(W * H); S.over = new Int16Array(W * H).fill(-1); S.hist = []; }
+  S.mask.forEach((m, i) => { if (m === 1) empty[i] = 1; else if (m === 2 && px[i].a > 0) empty[i] = 0; });
+  return { W, H, px, empty, sal, pl };
+}
+// ---- 去背景工具 ----
+S.tool = null; S.hist = [];
+const TOOL_TIP = { wand: '魔棒：点一下去掉颜色相近、连在一起的一片', erase: '橡皮擦：点或拖，一格一格去掉', restore: '恢复笔：把去掉的格子涂回来', brush: '画笔：点或拖，把格子换成选中的路面', pick: '吸管：点一个格子，拿它的路面当画笔', fill: '整片换色：点一个格子，画里所有同样的路面都换成画笔' };
+function setTool(t) {
+  S.tool = S.tool === t ? null : t;
+  document.querySelectorAll('.tools button').forEach(b => b.classList.toggle('on', b.dataset.t === S.tool));
+  $('stage').classList.toggle('paint', !!S.tool);
+  $('hov').textContent = S.tool ? TOOL_TIP[S.tool] : '';
+  if (S.tool && S.view !== 'pix' && S.view !== 'tile') $('tabs').querySelector(`[data-v=${['brush', 'pick', 'fill'].includes(S.tool) ? 'tile' : 'pix'}]`).click();
+}
+document.querySelectorAll('.tools').forEach(el => el.onclick = e => { const t = e.target.closest('button')?.dataset.t; if (t) setTool(t); });
+$('tol').oninput = () => { $('tolv').textContent = $('tol').value; later(run); };
+$('det').oninput = () => { $('detv').textContent = $('det').value; later(run); };
+const snap = () => { S.hist.push({ m: S.mask.slice(), o: S.over.slice() }); if (S.hist.length > 60) S.hist.shift(); };
+const undo = () => { const h = S.hist.pop(); if (h) { S.mask = h.m; S.over = h.o; run(true); } };
+$('undo').onclick = $('undo2').onclick = undo;
+$('clearMask').onclick = () => { if (!S.mask) return; snap(); S.mask.fill(0); run(); };
+$('clearOver').onclick = () => { if (!S.over) return; snap(); S.over.fill(-1); run(true); };
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !/INPUT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); undo(); } });
+// ---- 画笔用的路面 ----
+S.brush = PAL.findIndex(p => p.kind === 'road');
+function drawBrush() {
+  const rank = p => p.kind === 'grass' ? 0 : p.kind === 'road' ? (p.gacha ? 2 : 1) : 3;
+  $('brush').innerHTML = PAL.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0])).map(([p, i]) => `<button data-b="${i}" class="${i === S.brush ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
+  const p = PAL[S.brush]; $('cur').innerHTML = `<img src="${p.tex}" alt="">画笔：<strong>${p.name}</strong>`;
+}
+$('brush').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.brush = +b.dataset.b; drawBrush(); if (S.tool !== 'brush' && S.tool !== 'fill') setTool('brush'); };
+drawBrush();
+function cellAt(e) {
+  const r = cv.getBoundingClientRect(), { W, H } = S.pix;
+  const x = Math.floor((e.clientX - r.left) / r.width * W), y = Math.floor((e.clientY - r.top) / r.height * H);
+  return x < 0 || y < 0 || x >= W || y >= H ? -1 : y * W + x;
+}
+function wand(i0) {
+  const { W, H, px, empty } = S.pix, T2 = (+$('tol').value) ** 2, ref = lab(px[i0].rgb), seen = new Uint8Array(W * H), st = [i0];
+  seen[i0] = 1;
+  while (st.length) {
+    const i = st.pop(); S.mask[i] = 1; const x = i % W, y = (i / W) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= W || Y >= H) continue; const j = Y * W + X; if (seen[j] || empty[j]) continue; seen[j] = 1; if (d2(lab(px[j].rgb), ref) < T2) st.push(j); }
+  }
+}
+let painting = false;
+function paint(e) {
+  const i = cellAt(e); if (i < 0) return;
+  if (S.tool === 'wand') { if (!S.pix.empty[i]) wand(i); }
+  else if (S.tool === 'brush') { S.over[i] = S.brush; S.mask[i] = 0; }
+  else if (S.tool === 'pick') { S.brush = PAL.indexOf(S.res[i]); drawBrush(); painting = false; setTool('brush'); return; }
+  else if (S.tool === 'fill') { const t = S.res[i]; S.res.forEach((p, j) => { if (p === t) { S.over[j] = S.brush; S.mask[j] = 0; } }); }
+  else { S.mask[i] = S.tool === 'erase' ? 1 : 2; S.over[i] = -1; }
+  run(true);
+}
+// ---- 第二步：换成游戏路面 ----
+const GRASS = PAL.find(p => p.kind === 'grass');
+const nearest = (l, set) => { let b = 0, bd = 1e18; for (let j = 0; j < set.length; j++) { const e = d2(l, set[j].lab); if (e < bd) { bd = e; b = j; } } return [b, bd]; };
+function choosePool(P) {
+  let pool = PAL.filter(p => S.on.has(p.id));
+  if ($('grass').checked) pool.push(GRASS);
+  if (!pool.length) pool = [GRASS];
+  const L = P.pl, K = +$('k').value, det = +$('det').value / 100;
+  let idx = [];
+  P.px.forEach((p, i) => { if (!P.empty[i]) idx.push(i); });
+  if (idx.length > 6000) { const step = idx.length / 6000; idx = Array.from({ length: 6000 }, (_, j) => idx[Math.floor(j * step)]); }
+  // 反差大的格子（眼睛、轮廓）权重更高，它们的颜色不会最先被删掉
+  const w = idx.map(i => 1 + 10 * det * Math.min(1, P.sal[i] / 30));
+  // 删掉最不影响画面的路面，直到只剩 K 种
+  while (pool.length > K) {
+    const use = new Array(pool.length).fill(0);
+    idx.forEach(i => use[nearest(L[i], pool)[0]]++);
+    const unused = use.findIndex(u => u === 0);
+    if (unused >= 0) { pool.splice(unused, 1); continue; }
+    let best = -1, bestCost = 1e18;
+    for (let j = 0; j < pool.length; j++) {
+      const rest = pool.filter((_, q) => q !== j);
+      let cost = 0;
+      for (let n = 0; n < idx.length; n++) cost += w[n] * nearest(L[idx[n]], rest)[1];
+      if (cost < bestCost) { bestCost = cost; best = j; }
+    }
+    pool.splice(best, 1);
+  }
+  return pool;
+}
+function toTiles(P, keepPool) {
+  if (!keepPool || !S.pool) S.pool = choosePool(P);
+  const pool = S.pool, L = P.pl, idx = [], grass = GRASS;
+  P.px.forEach((p, i) => { if (!P.empty[i]) idx.push(i); });
+  const out = new Array(P.W * P.H).fill(null);
+  if ($('dither').checked) {
+    const E = L.map(l => l.slice());
+    for (let y = 0; y < P.H; y++) for (let x = 0; x < P.W; x++) {
+      const i = y * P.W + x; if (P.empty[i]) continue;
+      const [j] = nearest(E[i], pool); out[i] = pool[j];
+      const err = [0, 1, 2].map(c => E[i][c] - pool[j].lab[c]);
+      for (const [dx, dy, w] of [[1, 0, 7 / 16], [-1, 1, 3 / 16], [0, 1, 5 / 16], [1, 1, 1 / 16]]) {
+        const X = x + dx, Y = y + dy; if (X < 0 || X >= P.W || Y >= P.H) continue; const q = Y * P.W + X; if (P.empty[q]) continue;
+        for (let c = 0; c < 3; c++) E[q][c] += err[c] * w * 0.8;
+      }
+    }
+  } else idx.forEach(i => out[i] = pool[nearest(L[i], pool)[0]]);
+  P.empty.forEach((e, i) => { if (e) out[i] = grass; });
+  // 手动改过的格子最优先
+  S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
+  return out;
+}
+// ---- 画 ----
+const cv = $('cv');
+function run(fast) {
+  if (!S.img) return;
+  S.pix = pixelate(); S.res = toTiles(S.pix, fast === true);
+  $('empty').hidden = true; cv.hidden = false;
+  draw(); stats();
+}
+function codes() {
+  const cnt = new Map();
+  S.res.forEach(p => cnt.set(p, (cnt.get(p) || 0) + 1));
+  const arr = [...cnt.entries()].sort((a, b) => (a[0].kind === 'grass') - (b[0].kind === 'grass') || b[1] - a[1]);
+  const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  return arr.map(([p, n], i) => ({ p, n, c: p.kind === 'grass' ? '·' : L[i] || '?' }));
+}
+function stats() {
+  const C = codes(), laid = C.filter(c => c.p.kind !== 'grass').reduce((s, c) => s + c.n, 0);
+  $('stats').innerHTML = `<span>尺寸 <strong>${S.pix.W} × ${S.pix.H}</strong> 格</span><span>要铺 <strong>${laid}</strong> 块</span><span>用到 <strong>${C.filter(c => c.p.kind !== 'grass').length}</strong> 种路面</span>`;
+  $('list').innerHTML = C.map(c => `<div><i>${c.c}</i><img src="${c.p.tex}" alt=""><span>${c.p.name} × ${c.n}</span></div>`).join('');
+}
+function draw() {
+  const z = +$('zm').value; $('zv').textContent = z + ' 倍';
+  if (S.view === 'orig') { drawOrig(); return; }
+  const { W, H } = S.pix;
+  if (S.view === 'plan') { const c = renderPlan(); cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); cv.style.width = Math.min(c.width, 1400) + 'px'; cv.style.height = 'auto'; return; }
+  cv.width = W * (S.view === 'tile' ? 32 : 1); cv.height = H * (S.view === 'tile' ? 32 : 1);
+  const g = cv.getContext('2d');
+  if (S.view === 'pix') {
+    const id = g.createImageData(W, H);
+    S.pix.px.forEach((p, i) => { const e = S.pix.empty[i]; id.data.set(e ? [0, 0, 0, 0] : [...p.rgb.map(Math.round), 255], i * 4); });
+    g.putImageData(id, 0, 0);
+  } else S.res.forEach((p, i) => g.drawImage(TEX[p.id], (i % W) * 32, ((i / W) | 0) * 32, 32, 32));
+  cv.style.width = W * z + 'px'; cv.style.height = 'auto';
+}
+// 原图 + 裁剪框
+let drag = null;
+function drawOrig() {
+  const im = S.img, sc = Math.min(1, 1100 / im.naturalWidth);
+  cv.width = im.naturalWidth * sc; cv.height = im.naturalHeight * sc; cv.style.width = cv.width + 'px'; cv.style.height = 'auto';
+  const g = cv.getContext('2d'); g.drawImage(im, 0, 0, cv.width, cv.height);
+  const c = cropBox(); g.strokeStyle = '#e8665a'; g.lineWidth = 3; g.setLineDash([10, 6]); g.strokeRect(c.x * sc, c.y * sc, c.w * sc, c.h * sc);
+  cv.dataset.sc = sc;
+}
+const pos = e => { const r = cv.getBoundingClientRect(), sc = +cv.dataset.sc; return [(e.clientX - r.left) * cv.width / r.width / sc, (e.clientY - r.top) * cv.height / r.height / sc]; };
+let lastCell = -1;
+cv.addEventListener('pointerdown', e => {
+  if ((S.view === 'pix' || S.view === 'tile') && S.tool && S.pix) {
+    if (S.tool !== 'pick') snap();
+    painting = true; lastCell = cellAt(e); cv.setPointerCapture(e.pointerId); paint(e); return;
+  }
+  if (S.view !== 'orig') return; drag = pos(e); cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+  if (painting) { const c = cellAt(e); if (!['wand', 'pick', 'fill'].includes(S.tool) && c !== lastCell) { lastCell = c; paint(e); } return; }
+  if (!drag) { showHover(e); return; } const [x, y] = pos(e);
+  S.crop = { x: Math.max(0, Math.min(x, drag[0])), y: Math.max(0, Math.min(y, drag[1])), w: Math.abs(x - drag[0]), h: Math.abs(y - drag[1]) };
+  drawOrig();
+});
+function showHover(e) {
+  if (!S.pix || (S.view !== 'pix' && S.view !== 'tile')) return;
+  const i = cellAt(e); if (i < 0) return;
+  const p = S.res[i];
+  $('hov').textContent = `第 ${((i / S.pix.W) | 0) + 1} 行，第 ${i % S.pix.W + 1} 列：${p.name}${S.over[i] >= 0 ? '（手动改过）' : ''}${S.tool ? '　｜　' + TOOL_TIP[S.tool] : ''}`;
+}
+cv.addEventListener('pointerup', () => {
+  // 擦除/画笔拖完后，重新挑一次最合适的几种路面
+  if (painting && ['erase', 'restore', 'wand'].includes(S.tool)) run();
+  painting = false; if (!drag) return; drag = null; if (!S.crop || S.crop.w < 8 || S.crop.h < 8) S.crop = null; sizeFromRatio('w'); run(); });
+// ---- 施工图 ----
+function renderPlan() {
+  const { W, H } = S.pix, C = codes(), code = new Map(C.map(c => [c.p, c.c]));
+  const cs = Math.max(14, Math.min(30, Math.floor(2400 / W))), m = 44, legendRows = Math.ceil(C.length / 4);
+  const c = document.createElement('canvas'); c.width = W * cs + m * 2; c.height = H * cs + m * 2 + 40 + legendRows * 44 + 30 + 40;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#1d2a1a'; g.font = 'bold 20px "Microsoft YaHei",sans-serif'; g.fillText(`地砖画施工图  ${W}×${H} 格（上方是北）`, m, 28);
+  g.translate(0, 40);
+  S.res.forEach((p, i) => {
+    const x = m + (i % W) * cs, y = m + ((i / W) | 0) * cs;
+    g.fillStyle = `rgb(${p.rgb})`; g.fillRect(x, y, cs, cs);
+    if (cs >= 16 && p.kind !== 'grass') { const lum = .3 * p.rgb[0] + .59 * p.rgb[1] + .11 * p.rgb[2]; g.fillStyle = lum > 140 ? '#000a' : '#fffc'; g.font = `bold ${Math.floor(cs * .55)}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(code.get(p), x + cs / 2, y + cs / 2 + 1); }
+  });
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 0; i <= W; i++) { g.strokeStyle = i % 5 ? '#0002' : '#000a'; g.lineWidth = i % 5 ? 1 : 2; g.beginPath(); g.moveTo(m + i * cs, m); g.lineTo(m + i * cs, m + H * cs); g.stroke(); }
+  for (let j = 0; j <= H; j++) { g.strokeStyle = j % 5 ? '#0002' : '#000a'; g.lineWidth = j % 5 ? 1 : 2; g.beginPath(); g.moveTo(m, m + j * cs); g.lineTo(m + W * cs, m + j * cs); g.stroke(); }
+  g.fillStyle = '#333'; g.font = `${Math.min(13, cs * .6)}px sans-serif`;
+  for (let i = 0; i < W; i++) if (cs >= 20 || (i + 1) % 5 === 0 || i === 0) { g.fillText(i + 1, m + i * cs + cs / 2, m - 10); g.fillText(i + 1, m + i * cs + cs / 2, m + H * cs + 12); }
+  for (let j = 0; j < H; j++) if (cs >= 20 || (j + 1) % 5 === 0 || j === 0) { g.fillText(j + 1, m - 16, m + j * cs + cs / 2); g.fillText(j + 1, m + W * cs + 16, m + j * cs + cs / 2); }
+  g.textAlign = 'left';
+  const ly = m * 2 + H * cs + 20, colW = (c.width - m * 2) / 4;
+  C.forEach((it, i) => {
+    const x = m + (i % 4) * colW, y = ly + ((i / 4) | 0) * 44;
+    g.drawImage(TEX[it.p.id], x, y, 32, 32);
+    g.fillStyle = '#1d2a1a'; g.font = 'bold 16px sans-serif'; g.fillText(it.c, x + 40, y + 16);
+    g.font = '15px "Microsoft YaHei",sans-serif'; g.fillText(`${it.p.name} × ${it.n}`, x + 60, y + 16);
+  });
+  return c;
+}
+// ---- 视图切换、缩放 ----
+$('tabs').onclick = e => { const v = e.target.dataset.v; if (!v) return; S.view = v; [...$('tabs').children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); if (S.img) draw(); };
+$('zm').oninput = () => S.img && draw();
+// ---- 保存 ----
+let dl = null;
+window.claude?.use?.('downloads').then(x => dl = x).catch(() => {});
+async function save(canvas, name) {
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+  if (dl) { try { await dl.save({ filename: name, data: blob }); return; } catch (e) {} }
+  const url = URL.createObjectURL(blob);
+  try { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } catch (e) {}
+  $('mimg').src = url; $('mimg').hidden = false; $('mtxt').hidden = true; $('modal').classList.add('on');
+}
+function tileCanvas(size) { const { W, H } = S.pix, c = document.createElement('canvas'); c.width = W * size; c.height = H * size; const g = c.getContext('2d'); S.res.forEach((p, i) => g.drawImage(TEX[p.id], (i % W) * size, ((i / W) | 0) * size, size, size)); return c; }
+$('dlPlan').onclick = () => S.img && save(renderPlan(), '地砖画施工图.png');
+$('dlTile').onclick = () => S.img && save(tileCanvas(32), '地砖画效果图.png');
+$('dlPix').onclick = () => { if (!S.img) return; const { W, H } = S.pix, c = document.createElement('canvas'), s = Math.max(4, Math.floor(1200 / W)); c.width = W * s; c.height = H * s; const g = c.getContext('2d'); S.pix.px.forEach((p, i) => { if (S.pix.empty[i]) return; g.fillStyle = `rgb(${p.rgb.map(Math.round)})`; g.fillRect((i % W) * s, ((i / W) | 0) * s, s, s); }); save(c, '像素图.png'); };
+$('copyList').onclick = async () => {
+  if (!S.img) return;
+  const t = `地砖画 ${S.pix.W}×${S.pix.H} 格\n` + codes().map(c => `${c.c} ${c.p.name} × ${c.n}`).join('\n');
+  try { await navigator.clipboard.writeText(t); $('copyList').textContent = '已复制'; setTimeout(() => $('copyList').textContent = '复制材料清单', 1500); }
+  catch (e) { $('mimg').hidden = true; $('mtxt').textContent = t; $('mtxt').hidden = false; $('modal').classList.add('on'); }
+};
+$('mclose').onclick = () => $('modal').classList.remove('on');
+}
+</script>
+</body>
+</html>

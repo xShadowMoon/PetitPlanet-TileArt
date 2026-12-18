@@ -1,0 +1,5 @@
+# 测试生成的截图
+/test_*.png
+/cmp_*.png
+node_modules/
+__pycache__/

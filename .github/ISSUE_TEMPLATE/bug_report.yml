@@ -1,0 +1,17 @@
+name: 🐛 问题反馈
+description: 用不了、结果不对或显示有问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 做了什么、出现了什么。可以直接把截图或原图拖进来。
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: 设备和浏览器
+      placeholder: 例如：Windows 11，Chrome

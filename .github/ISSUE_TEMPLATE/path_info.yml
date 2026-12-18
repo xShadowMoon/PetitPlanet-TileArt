@@ -1,0 +1,17 @@
+name: 🧱 路面信息纠正
+description: 某种路面要抽卡、颜色不对，或者缺了新路面
+title: "[路面]: "
+body:
+  - type: input
+    id: name
+    attributes:
+      label: 路面名字
+    validations:
+      required: true
+  - type: textarea
+    id: detail
+    attributes:
+      label: 哪里不对
+      description: 例如怎么获得的、颜色差在哪。最好附游戏截图。
+    validations:
+      required: true
