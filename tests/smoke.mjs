@@ -36,11 +36,83 @@ try {
 
   await click('[data-t=brush]'); await click('#brush button');
   const before = await laid(); await cell(.5, .45); assert.equal(await laid(), before - 1);
-  await click('#undo2'); assert.equal(await laid(), before); ok('画笔和撤销');
+  await click('#undo2'); assert.equal(await laid(), before);
+  await click('#redo2'); assert.equal(await laid(), before - 1);
+  await click('#undo2'); assert.equal(await laid(), before); ok('画笔、撤销和重做');
+
+  // 像素图下选画笔应自动切回地砖效果，不会隐形修改
+  await click('[data-v=pix]');
+  await click('[data-t=brush]');
+  await click('[data-t=brush]');
+  assert.equal(await b.ev(`return document.querySelector('#tabs button.on').dataset.v`), 'tile'); ok('像素图切画笔自动切回地砖效果');
+
+  // 焦点在复选框上时 Ctrl+Z 依然可用
+  await cell(.5, .45); assert.equal(await laid(), before - 1);
+  await b.ev(`document.getElementById('grid').focus(); dispatchEvent(new KeyboardEvent('keydown', {key: 'Z', ctrlKey: true, bubbles: true}))`);
+  await b.wait(300);
+  assert.equal(await laid(), before); ok('复选框聚焦与大写锁定时 Ctrl+Z 撤销');
+
+  // 区域填充与同类全换
   await click('[data-t=pick]'); await cell(.5, .45);
   assert.equal(await b.ev(`return document.querySelector('.tools button.on').dataset.t`), 'brush'); ok('吸管');
+  await click('[data-t=bucket]'); await click('#brush button'); await cell(.5, .45);
+  const afterBucket = await laid(); assert.ok(afterBucket < before);
+  await click('#undo2'); assert.equal(await laid(), before); ok('区域填充和撤销');
   await click('[data-t=fill]'); await click('#brush button'); await cell(.5, .45);
-  assert.ok(await laid() < before - 1); await click('#clearOver'); assert.equal(await laid(), before); ok('整片换色和清掉手动修改');
+  assert.ok(await laid() < before - 1); await click('#clearOver'); assert.equal(await laid(), before); ok('同类全换和清掉手动修改');
+
+  // 抖动、色域适配、杂点清理、快捷尺寸、紧贴裁剪、网格线、材料高亮、主题切换
+  await click('#gamut'); assert.ok(await laid() > 0); await click('#gamut');
+  await click('#clean'); assert.ok(await laid() > 0); await click('#clean'); ok('色域适配与杂点清理');
+  await click('[data-sz="64"]');
+  assert.equal(await b.ev(`return document.getElementById('w').value`), '64');
+  await set('w', 32);
+  await click('#cropSubject'); assert.ok(await laid() > 0);
+  await click('#resetCrop'); assert.equal(await b.ev(`return document.getElementById('h').value`), '32'); ok('快捷尺寸与紧贴主体裁剪');
+  await click('#dither'); assert.ok(await laid() > 0); await click('#dither'); ok('抖动开关');
+  await click('#grid'); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0); await click('#grid'); ok('网格线');
+  await click('#list button');
+  assert.equal(await b.ev(`return document.querySelectorAll('#list button.on').length`), 1);
+  await click('#list button');
+  assert.equal(await b.ev(`return document.querySelectorAll('#list button.on').length`), 0); ok('材料清单点击高亮');
+  await click('#themeBtn');
+  assert.equal(await b.ev(`return document.documentElement.dataset.theme`), 'light');
+  await click('#themeBtn');
+  assert.equal(await b.ev(`return document.documentElement.dataset.theme`), 'dark');
+  await click('#themeBtn');
+  assert.equal(await b.ev(`return document.documentElement.dataset.theme || ''`), ''); ok('浅色/深色主题切换');
+
+  // 清空宽输入框不应触发 1x1 破坏状态
+  await b.ev(`const e=document.getElementById('w');e.value='';e.dispatchEvent(new Event('input'))`);
+  await b.wait(300);
+  assert.equal(await laid(), before);
+  await b.ev(`const e=document.getElementById('w');e.dispatchEvent(new Event('change'))`);
+  assert.equal(await b.ev(`return document.getElementById('w').value`), '32'); ok('清空尺寸输入不破坏画布');
+
+  // 全 57 种路面性能 + 小尺寸/大尺寸施工图与缩放
+  await click('#addGacha'); await click('#withPrint');
+  const tStart = Date.now();
+  await set('w', 12);
+  await click('[data-v=plan]');
+  const smallPlanW = await b.ev(`return document.getElementById('cv').width`);
+  assert.ok(smallPlanW >= 560 + 88, `小尺寸施工图宽度应保证图例不重叠: ${smallPlanW}`);
+  const zBefore = await b.ev(`return parseFloat(document.getElementById('cv').style.width)`);
+  await set('zm', 16);
+  const zAfter = await b.ev(`return parseFloat(document.getElementById('cv').style.width)`);
+  assert.ok(zAfter > zBefore, '施工图视图缩放条应生效');
+  await set('w', 160);
+  assert.ok(Date.now() - tStart < 15000, '全量贴图与大尺寸重算性能正常');
+  await click('[data-v=tile]');
+  const bigTileW = await b.ev(`return document.getElementById('cv').width`);
+  assert.equal(bigTileW, 160 * 16, '大尺寸地砖预览自动降到 16px 防移动端超限'); ok('小/大尺寸施工图排版、缩放与移动端显存保护');
+
+  // 导出弹窗 Esc 关闭
+  await set('w', 32);
+  await click('#dlPlan');
+  assert.equal(await b.ev(`return document.getElementById('modal').classList.contains('on')`), true);
+  await b.ev(`dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))`);
+  await b.wait(200);
+  assert.equal(await b.ev(`return document.getElementById('modal').classList.contains('on')`), false); ok('保存弹窗与 Esc 关闭');
 
   for (const v of ['orig', 'pix', 'tile', 'plan']) { await click(`[data-v=${v}]`); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0); }
   ok('四个视图');
