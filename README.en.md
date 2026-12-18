@@ -7,11 +7,13 @@
 [简体中文](README.md) | **English**
 
 [![Latest Release](https://img.shields.io/github/v/release/xShadowMoon/PetitPlanet-TileArt?style=flat-square&color=7fbf4d)](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest)
-[![Live](https://img.shields.io/badge/Live-Open%20the%20app-e8665a?style=flat-square)](https://xshadowmoon.github.io/PetitPlanet-TileArt/)
+[![Live](https://img.shields.io/badge/Live-Open%20the%20app-e8665a?style=flat-square)](https://xbgd.shadowcary.com/)
 [![License](https://img.shields.io/badge/License-MIT-22c55e?style=flat-square)](LICENSE)
 [![Privacy](https://img.shields.io/badge/Privacy-Images%20stay%20local-a855f7?style=flat-square)](#faq)
 
-### [👉 Open the app](https://xshadowmoon.github.io/PetitPlanet-TileArt/)
+### [👉 Open the app](https://xbgd.shadowcary.com/)
+
+Mirror (GitHub Pages, may need a VPN in mainland China): <https://xshadowmoon.github.io/PetitPlanet-TileArt/>
 
 <img src="docs/screenshots/01-overview.png" alt="Main view: settings on the left, tile preview on the right" width="900"/>
 
@@ -23,7 +25,7 @@
 
 ## 🚀 Quick Start
 
-- **Online:** open <https://xshadowmoon.github.io/PetitPlanet-TileArt/>. Nothing to install.
+- **Online:** open <https://xbgd.shadowcary.com/>. Nothing to install. Mirror: <https://xshadowmoon.github.io/PetitPlanet-TileArt/> (GitHub Pages, may need a VPN in mainland China).
 - **Offline:** download `PetitPlanet-TileArt-vX.Y.Z.html` from [Releases](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest) and open it in a browser. The whole app is that one file.
 
 1. **Upload** a picture (click, drag or paste). Drag a box on the original to crop it.

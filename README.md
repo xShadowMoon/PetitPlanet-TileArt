@@ -7,11 +7,13 @@
 **简体中文** | [English](README.en.md)
 
 [![最新版本](https://img.shields.io/github/v/release/xShadowMoon/PetitPlanet-TileArt?style=flat-square&color=7fbf4d&label=最新版本)](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest)
-[![在线使用](https://img.shields.io/badge/在线使用-打开网页-e8665a?style=flat-square)](https://xshadowmoon.github.io/PetitPlanet-TileArt/)
+[![在线使用](https://img.shields.io/badge/在线使用-打开网页-e8665a?style=flat-square)](https://xbgd.shadowcary.com/)
 [![开源协议](https://img.shields.io/badge/协议-MIT-22c55e?style=flat-square)](LICENSE)
 [![隐私](https://img.shields.io/badge/隐私-图片不上传-a855f7?style=flat-square)](#常见问题)
 
-### [👉 点这里直接使用](https://xshadowmoon.github.io/PetitPlanet-TileArt/)
+### [👉 点这里直接使用](https://xbgd.shadowcary.com/)
+
+备用地址（GitHub Pages，国内可能需要魔法）：<https://xshadowmoon.github.io/PetitPlanet-TileArt/>
 
 <img src="docs/screenshots/01-overview.png" alt="主界面：左边是设置，右边是铺好后的地砖效果" width="900"/>
 
@@ -23,9 +25,11 @@
 
 ### 方式一：在线使用
 
-打开 **<https://xshadowmoon.github.io/PetitPlanet-TileArt/>**，电脑和手机浏览器都可以，不用安装。
+打开 **<https://xbgd.shadowcary.com/>**，电脑和手机浏览器都可以，不用安装，国内可以直接打开。
 
-### 方式二：离线使用（国内打不开网页时用这个）
+备用地址：<https://xshadowmoon.github.io/PetitPlanet-TileArt/>（GitHub Pages，国内可能需要魔法）
+
+### 方式二：离线使用（两个网址都打不开时用这个）
 
 1. 到 [Releases](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest) 下载 `PetitPlanet-TileArt-vX.Y.Z.html`。
 2. 双击，用浏览器打开就能用。
@@ -85,7 +89,7 @@
 <details>
 <summary><b>国内能打开在线版吗？</b></summary>
 <br/>
-在线版放在 GitHub Pages 上，国内有时会很慢或打不开。遇到这种情况，请用上面的离线版。
+能。主地址 <https://xbgd.shadowcary.com/> 国内可以直接打开。备用地址 GitHub Pages 在国内有时会很慢或打不开，可能需要魔法。都打不开时，请用上面的离线版。
 </details>
 
 <details>
