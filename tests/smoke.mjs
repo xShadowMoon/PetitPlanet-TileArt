@@ -110,6 +110,29 @@ try {
   await click('#clear'); assert.ok(await laid() > 0); const k1 = await kinds(); assert.ok(k1 <= k0);
   await click('#clear'); assert.equal(await kinds(), k0); ok('近看也清楚（默认关闭，可按需开启）');
 
+  // 线条画 / 线稿模式：只用 1 种路面勾勒轮廓，支持灵敏度、粗细、提取方式、自定义底砖并可切回彩色模式
+  await click('[data-m=line]');
+  assert.equal(await b.ev(`return document.getElementById('lineOpts').hidden`), false);
+  const lineLaid = await laid();
+  assert.ok(lineLaid > 0 && lineLaid < before, `线条画应大幅省砖: ${lineLaid} < ${before}`);
+  assert.equal(await b.ev(`return +document.getElementById('stats').innerText.match(/用到\\s*(\\d+)/)[1]`), 1);
+  await click('[data-lt="3"]');
+  assert.ok(await laid() > lineLaid, '加粗线条应增加铺砖数');
+  await click('[data-lt="1"]');
+  await click('[data-ls="ink"]'); assert.ok(await laid() > 0);
+  await click('[data-ls="edge"]'); assert.ok(await laid() > 0);
+  await click('[data-ls="auto"]');
+  await click('#lineFillBtn');
+  await click('#lineFillGrid [data-pid="path-maizeglow-brick"]');
+  assert.equal(await b.ev(`return +document.getElementById('stats').innerText.match(/用到\\s*(\\d+)/)[1]`), 2);
+  await click('#lineFillBtn');
+  await click('#lineFillGrid [data-pid="grass"]');
+  await click('[data-v=pix]'); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0);
+  await click('[data-v=tile]');
+  await click('[data-m=color]');
+  assert.equal(await b.ev(`return document.getElementById('colorOpts').hidden`), false);
+  assert.equal(await laid(), before); ok('线条画 / 线稿模式（单砖细线、粗细、提取方式、双色底砖与切回彩色）');
+
   // 游戏视角：按「一屏几格」放大画布，改格数跟着变，拖缩放条自动退出
   const cssW = () => b.ev(`return parseFloat(document.getElementById('cv').style.width)`);
   assert.equal(await b.ev(`return document.getElementById('gvBox').hidden`), true);

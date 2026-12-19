@@ -108,6 +108,18 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .gv[hidden]{display:none}
 .gv input{width:56px;padding:4px;font-size:14px;text-align:center}
 .gv button{min-width:28px;padding:2px 6px}
+.mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:3px;margin-bottom:10px}
+.mode-tabs button{min-height:36px;padding:4px 8px;font-size:14px;border:0;background:transparent;border-radius:8px;color:var(--mut)}
+.mode-tabs button.on{background:var(--grass);color:#fff;font-weight:700}
+.line-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0}
+.line-row .lbl{font-size:14px;color:var(--mut)}
+.tile-pick-wrap{margin-top:8px}
+.tile-pick{width:100%;display:flex;align-items:center;gap:8px;min-height:40px;padding:5px 10px;font-size:14px;text-align:left}
+.tile-pick img{width:26px;height:26px;border-radius:5px;image-rendering:pixelated;flex:none}
+.tile-pick span{color:var(--mut);font-size:13px}
+.tile-pick strong{color:var(--ink)}
+.tile-pick em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mut)}
+.brush[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -139,19 +151,52 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
   <p class="hint" id="sizeHint">宽高跟着图片比例自动算，改一个另一个跟着变，画不会被压扁。</p>
  </section>
  <section>
-  <h2><b>3</b>像素图</h2>
-  <label for="k">最多用几种路面：<span id="kv">10</span> 种</label>
-  <div class="row"><input type="range" id="k" min="2" max="24" value="10"></div>
-  <label for="det">细节保留：<span id="detv">50</span></label>
-  <div class="row"><input type="range" id="det" min="0" max="100" value="50"></div>
-  <p class="hint">越高越能保住眼睛、轮廓线这种小细节；调成 0 就是普通的求平均。太高的话边缘会有点毛。</p>
-  <label class="chk"><input type="checkbox" id="gamut" checked>色域适配（拉开明暗层次，防止糊成一片）</label>
-  <label class="chk"><input type="checkbox" id="sepTone" checked>近似色拉开（把相近的发色/肤色分出层次）</label>
-  <label class="chk"><input type="checkbox" id="lineart" checked>细线稿增强（保住眉毛、嘴角、刘海等极细黑线）</label>
-  <label class="chk"><input type="checkbox" id="clean" checked>清理孤立杂点（让色块更干净，不伤细线）</label>
-  <label class="chk"><input type="checkbox" id="clear">近看也清楚（色块更整洁，优先用素一点的路面）</label>
-  <label class="chk"><input type="checkbox" id="dither">抖动（颜色过渡更细腻，但更难铺）</label>
-  <label class="chk"><input type="checkbox" id="grass" checked>草地也算一种颜色（不铺的格子）</label>
+  <h2><b>3</b>生成方式</h2>
+  <div class="mode-tabs" id="modeTabs">
+   <button type="button" data-m="color" class="on">彩色像素画</button><button type="button" data-m="line">线条画 / 线稿</button>
+  </div>
+  <div id="colorOpts">
+   <label for="k">最多用几种路面：<span id="kv">10</span> 种</label>
+   <div class="row"><input type="range" id="k" min="2" max="24" value="10"></div>
+   <label for="det">细节保留：<span id="detv">50</span></label>
+   <div class="row"><input type="range" id="det" min="0" max="100" value="50"></div>
+   <p class="hint">越高越能保住眼睛、轮廓线这种小细节；调成 0 就是普通的求平均。太高的话边缘会有点毛。</p>
+   <label class="chk"><input type="checkbox" id="gamut" checked>色域适配（拉开明暗层次，防止糊成一片）</label>
+   <label class="chk"><input type="checkbox" id="sepTone" checked>近似色拉开（把相近的发色/肤色分出层次）</label>
+   <label class="chk"><input type="checkbox" id="lineart" checked>细线稿增强（保住眉毛、嘴角、刘海等极细黑线）</label>
+   <label class="chk"><input type="checkbox" id="clean" checked>清理孤立杂点（让色块更干净，不伤细线）</label>
+   <label class="chk"><input type="checkbox" id="clear">近看也清楚（色块更整洁，优先用素一点的路面）</label>
+   <label class="chk"><input type="checkbox" id="dither">抖动（颜色过渡更细腻，但更难铺）</label>
+   <label class="chk"><input type="checkbox" id="grass" checked>草地也算一种颜色（不铺的格子）</label>
+  </div>
+  <div id="lineOpts" hidden>
+   <p class="hint" style="margin:0 0 8px">只用 1 种路面在草地上勾出轮廓线稿，省材料、铺得快，小尺寸也很清楚。</p>
+   <div class="line-row">
+    <span class="lbl">提取方式</span>
+    <div class="row" id="lineSrcBtns" style="gap:4px">
+     <button type="button" class="sm on" data-ls="auto">智能</button><button type="button" class="sm" data-ls="ink">深色线稿</button><button type="button" class="sm" data-ls="edge">纯轮廓</button>
+    </div>
+   </div>
+   <label for="lineSens">线条灵敏度：<span id="lineSensV">50</span></label>
+   <div class="row"><input type="range" id="lineSens" min="10" max="90" value="50"></div>
+   <p class="hint" style="margin:2px 0 8px">越高细节线条越多；越低只留主要轮廓。</p>
+   <div class="line-row">
+    <span class="lbl">线条粗细</span>
+    <div class="row" id="lineThickBtns" style="gap:4px">
+     <button type="button" class="sm on" data-lt="1">单格细线</button><button type="button" class="sm" data-lt="2">标准</button><button type="button" class="sm" data-lt="3">加粗</button>
+    </div>
+   </div>
+   <label class="chk"><input type="checkbox" id="lineClean" checked>清理孤立散点（让线条更利落）</label>
+   <div class="tile-pick-wrap">
+    <button type="button" class="tile-pick" id="lineTileBtn" aria-expanded="false"></button>
+    <div class="brush" id="lineTileGrid" hidden></div>
+   </div>
+   <div class="tile-pick-wrap">
+    <button type="button" class="tile-pick" id="lineFillBtn" aria-expanded="false"></button>
+    <div class="brush" id="lineFillGrid" hidden></div>
+   </div>
+   <p class="hint">主体底色默认「草地（不铺）」（只用 1 种地砖）；换成浅色砖就是双色漫画风。</p>
+  </div>
   <details class="fold" id="adjFold">
    <summary>画面微调（亮度 / 对比度 / 饱和度 / 翻转）</summary>
    <div class="fold-body">
@@ -352,7 +397,10 @@ const S = {
   pix: null, res: null, tool: null, hist: [], redo: [],
   hl: null, comparing: false, editCache: new Map(),
   flipX: false, rot: 0, brushSize: 1,
-  guideRow: -1, doneRows: new Set(), planKey: null, planGeo: null
+  guideRow: -1, doneRows: new Set(), planKey: null, planGeo: null,
+  mode: 'color', lineSrc: 'auto', lineThick: 1,
+  lineTile: 'path-urban-asphalt', lineFill: 'grass',
+  lineKey: null, lineBase: null, lineMask: null
 };
 
 const TEX = {};
@@ -558,7 +606,57 @@ $('sizePresets').onclick = e => {
   run();
 };
 $('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
-['bg', 'dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear'].forEach(id => $(id).onchange = run);
+['bg', 'dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear', 'lineClean'].forEach(id => $(id).onchange = run);
+$('lineSens').oninput = () => { $('lineSensV').textContent = $('lineSens').value; later(run); };
+function syncLineUI() {
+  [...$('modeTabs').children].forEach(el => el.classList.toggle('on', el.dataset.m === S.mode));
+  $('colorOpts').hidden = S.mode !== 'color';
+  $('lineOpts').hidden = S.mode !== 'line';
+  [...$('lineSrcBtns').children].forEach(el => el.classList.toggle('on', el.dataset.ls === S.lineSrc));
+  [...$('lineThickBtns').children].forEach(el => el.classList.toggle('on', +el.dataset.lt === S.lineThick));
+  const lp = PAL.find(p => p.id === S.lineTile) || PAL.find(p => p.kind === 'road');
+  const fp = PAL.find(p => p.id === S.lineFill) || PAL.find(p => p.kind === 'grass');
+  if (lp) S.lineTile = lp.id;
+  if (fp) S.lineFill = fp.id;
+  const openL = !$('lineTileGrid').hidden, openF = !$('lineFillGrid').hidden;
+  $('lineTileBtn').innerHTML = `<img src="${lp.tex}" alt=""><span>线条路面：</span><strong>${lp.name}</strong><em>${openL ? '收起 ▲' : '更换 ▾'}</em>`;
+  $('lineFillBtn').innerHTML = `<img src="${fp.tex}" alt=""><span>主体底色：</span><strong>${fp.name}</strong><em>${openF ? '收起 ▲' : '更换 ▾'}</em>`;
+  $('lineTileBtn').setAttribute('aria-expanded', String(openL));
+  $('lineFillBtn').setAttribute('aria-expanded', String(openF));
+  const rank = p => p.kind === 'grass' ? 0 : p.kind === 'road' ? (p.gacha ? 2 : 1) : 3;
+  const ordered = PAL.slice().sort((a, b) => rank(a) - rank(b));
+  $('lineTileGrid').innerHTML = ordered.filter(p => p.kind !== 'grass').map(p => `<button type="button" data-pid="${p.id}" class="${p.id === S.lineTile ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
+  $('lineFillGrid').innerHTML = ordered.map(p => `<button type="button" data-pid="${p.id}" class="${p.id === S.lineFill ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
+}
+$('modeTabs').onclick = e => {
+  const b = e.target.closest('button[data-m]'); if (!b || b.dataset.m === S.mode) return;
+  S.mode = b.dataset.m; syncLineUI(); run();
+};
+$('lineSrcBtns').onclick = e => {
+  const b = e.target.closest('button[data-ls]'); if (!b || b.dataset.ls === S.lineSrc) return;
+  S.lineSrc = b.dataset.ls; syncLineUI(); run();
+};
+$('lineThickBtns').onclick = e => {
+  const b = e.target.closest('button[data-lt]'); if (!b || +b.dataset.lt === S.lineThick) return;
+  S.lineThick = +b.dataset.lt; syncLineUI(); run();
+};
+$('lineTileBtn').onclick = () => {
+  const show = $('lineTileGrid').hidden;
+  $('lineTileGrid').hidden = !show; $('lineFillGrid').hidden = true; syncLineUI();
+};
+$('lineFillBtn').onclick = () => {
+  const show = $('lineFillGrid').hidden;
+  $('lineFillGrid').hidden = !show; $('lineTileGrid').hidden = true; syncLineUI();
+};
+$('lineTileGrid').onclick = e => {
+  const b = e.target.closest('button[data-pid]'); if (!b) return;
+  S.lineTile = b.dataset.pid; $('lineTileGrid').hidden = true; syncLineUI(); run();
+};
+$('lineFillGrid').onclick = e => {
+  const b = e.target.closest('button[data-pid]'); if (!b) return;
+  S.lineFill = b.dataset.pid; $('lineFillGrid').hidden = true; syncLineUI(); run();
+};
+syncLineUI();
 $('grid').onchange = () => S.img && draw();
 $('mini').onchange = () => S.img && drawMinimap();
 $('cropSubject').onclick = () => {
@@ -1181,7 +1279,295 @@ function choosePool(P, L, pool) {
   }
   return pool.filter((_, j) => alive[j]);
 }
+// ---- 线条画 / 线稿模式（局部深色线稿 + 彩色 Sobel 亚像素 NMS + 双阈值滞后 + 单格细化）----
+function boxBlur2D(src, W, H, r, skip) {
+  const N = W * H, tmp = new Float32Array(N), out = new Float32Array(N);
+  // 水平滑动窗口
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    let sum = 0, cnt = 0;
+    for (let x = 0; x <= Math.min(r, W - 1); x++) {
+      const i = row + x;
+      if (!skip || !skip[i]) { sum += src[i]; cnt++; }
+    }
+    for (let x = 0; x < W; x++) {
+      tmp[row + x] = cnt > 0 ? sum / cnt : src[row + x];
+      const addX = x + r + 1, remX = x - r;
+      if (addX < W) { const i = row + addX; if (!skip || !skip[i]) { sum += src[i]; cnt++; } }
+      if (remX >= 0) { const i = row + remX; if (!skip || !skip[i]) { sum -= src[i]; cnt--; } }
+    }
+  }
+  // 垂直滑动窗口
+  for (let x = 0; x < W; x++) {
+    let sum = 0, cnt = 0;
+    for (let y = 0; y <= Math.min(r, H - 1); y++) {
+      const i = y * W + x;
+      if (!skip || !skip[i]) { sum += tmp[i]; cnt++; }
+    }
+    for (let y = 0; y < H; y++) {
+      out[y * W + x] = cnt > 0 ? sum / cnt : tmp[y * W + x];
+      const addY = y + r + 1, remY = y - r;
+      if (addY < H) { const i = addY * W + x; if (!skip || !skip[i]) { sum += tmp[i]; cnt++; } }
+      if (remY >= 0) { const i = remY * W + x; if (!skip || !skip[i]) { sum -= tmp[i]; cnt--; } }
+    }
+  }
+  return out;
+}
+function smooth3x3(src, W, H) {
+  const N = W * H, tmp = new Float32Array(N), out = new Float32Array(N);
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      const xm = x > 0 ? x - 1 : 0, xp = x + 1 < W ? x + 1 : W - 1;
+      tmp[row + x] = (src[row + xm] + 2 * src[row + x] + src[row + xp]) * 0.25;
+    }
+  }
+  for (let y = 0; y < H; y++) {
+    const ym = y > 0 ? (y - 1) * W : 0, y0 = y * W, yp = y + 1 < H ? (y + 1) * W : (H - 1) * W;
+    for (let x = 0; x < W; x++) {
+      out[y0 + x] = (tmp[ym + x] + 2 * tmp[y0 + x] + tmp[yp + x]) * 0.25;
+    }
+  }
+  return out;
+}
+function baseLine(W, H) {
+  const c = cropBox();
+  const bri = +$('bri').value, con = +$('con').value, sat = +$('sat').value;
+  const useBg = $('bg').checked, tol = useBg ? +$('tol').value : 0;
+  const key = [W, H, S.imgId, JSON.stringify(S.crop), bri, con, sat, S.flipX, S.rot, useBg, tol].join('|');
+  if (S.lineKey === key && S.lineBase) return S.lineBase;
+  const k = Math.max(4, Math.min(10, Math.floor(Math.sqrt(1.6e6 / (W * H))))), SW = W * k, SH = H * k;
+  const cv = document.createElement('canvas'); cv.width = SW; cv.height = SH;
+  const g = cv.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high';
+  drawTransformedSource(g, c, SW, SH);
+  const d = g.getImageData(0, 0, SW, SH).data;
+  applyToneAdjust(d, bri, con, sat);
+  const subBg = useBg ? detectSubBg(d, SW, SH, tol) : null;
+  const SN = SW * SH;
+  const Y = new Float32Array(SN), op = new Uint8Array(SN);
+  const r0 = new Float32Array(SN), g0 = new Float32Array(SN), b0 = new Float32Array(SN);
+  let bgLumSum = 0, bgLumCnt = 0;
+  for (let i = 0, p = 0; i < SN; i++, p += 4) {
+    if (d[p + 3] >= 128) {
+      op[i] = 1;
+      const r = d[p], gg = d[p + 1], b = d[p + 2];
+      r0[i] = r; g0[i] = gg; b0[i] = b;
+      const yv = 0.2126 * r + 0.7152 * gg + 0.0722 * b;
+      Y[i] = yv;
+      if (subBg && subBg[i] === 1) { bgLumSum += yv; bgLumCnt++; }
+    } else {
+      Y[i] = 255; r0[i] = 255; g0[i] = 255; b0[i] = 255;
+    }
+  }
+  // 1) 局部深色线稿（DoG 暗谷）：深色背景时跳过背景防止压暗前景线稿，浅/彩色背景保留背景使白纸黑线也能完整提取
+  let skipBg = null;
+  if (subBg && bgLumCnt > 0 && (bgLumSum / bgLumCnt) < 90) {
+    skipBg = new Uint8Array(SN);
+    for (let i = 0; i < SN; i++) if (subBg[i] === 1) skipBg[i] = 1;
+  }
+  const rad = Math.max(2, Math.round(k * 0.9));
+  const blurY = boxBlur2D(boxBlur2D(Y, SW, SH, rad, skipBg), SW, SH, Math.max(1, rad >> 1), skipBg);
+  const inkSub = new Float32Array(SN);
+  for (let i = 0; i < SN; i++) {
+    if (!op[i] || (subBg && subBg[i] === 1)) continue;
+    const diff = blurY[i] - Y[i];
+    if (diff > 0) inkSub[i] = diff;
+  }
+  // 2) 彩色 Sobel 边缘 + 亚像素级非极大值抑制（避免出现双层粗边）
+  const r1 = smooth3x3(r0, SW, SH), g1 = smooth3x3(g0, SW, SH), b1 = smooth3x3(b0, SW, SH);
+  const grad = new Float32Array(SN), dir = new Uint8Array(SN);
+  for (let y = 1; y < SH - 1; y++) {
+    const ym = (y - 1) * SW, y0 = y * SW, yp = (y + 1) * SW;
+    for (let x = 1; x < SW - 1; x++) {
+      const i = y0 + x;
+      const gxR = (-r1[ym + x - 1] + r1[ym + x + 1] - 2 * r1[y0 + x - 1] + 2 * r1[y0 + x + 1] - r1[yp + x - 1] + r1[yp + x + 1]) * 0.25;
+      const gyR = (-r1[ym + x - 1] - 2 * r1[ym + x] - r1[ym + x + 1] + r1[yp + x - 1] + 2 * r1[yp + x] + r1[yp + x + 1]) * 0.25;
+      const gxG = (-g1[ym + x - 1] + g1[ym + x + 1] - 2 * g1[y0 + x - 1] + 2 * g1[y0 + x + 1] - g1[yp + x - 1] + g1[yp + x + 1]) * 0.25;
+      const gyG = (-g1[ym + x - 1] - 2 * g1[ym + x] - g1[ym + x + 1] + g1[yp + x - 1] + 2 * g1[yp + x] + g1[yp + x + 1]) * 0.25;
+      const gxB = (-b1[ym + x - 1] + b1[ym + x + 1] - 2 * b1[y0 + x - 1] + 2 * b1[y0 + x + 1] - b1[yp + x - 1] + b1[yp + x + 1]) * 0.25;
+      const gyB = (-b1[ym + x - 1] - 2 * b1[ym + x] - b1[ym + x + 1] + b1[yp + x - 1] + 2 * b1[yp + x] + b1[yp + x + 1]) * 0.25;
+      const gxY = 0.2126 * gxR + 0.7152 * gxG + 0.0722 * gxB;
+      const gyY = 0.2126 * gyR + 0.7152 * gyG + 0.0722 * gyB;
+      const mY = Math.hypot(gxY, gyY);
+      const mR = Math.hypot(gxR, gyR), mG = Math.hypot(gxG, gyG), mB = Math.hypot(gxB, gyB);
+      let mag = mY, gx = gxY, gy = gyY;
+      if (mR * 0.78 > mag) { mag = mR * 0.78; gx = gxR; gy = gyR; }
+      if (mG * 0.78 > mag) { mag = mG * 0.78; gx = gxG; gy = gyG; }
+      if (mB * 0.78 > mag) { mag = mB * 0.78; gx = gxB; gy = gyB; }
+      grad[i] = mag;
+      const ax = Math.abs(gx), ay = Math.abs(gy);
+      if (ax > ay * 2.414) dir[i] = 0;
+      else if (ay > ax * 2.414) dir[i] = 2;
+      else dir[i] = (gx * gy >= 0) ? 1 : 3;
+    }
+  }
+  const edgeSub = new Float32Array(SN);
+  for (let y = 1; y < SH - 1; y++) {
+    const y0 = y * SW;
+    for (let x = 1; x < SW - 1; x++) {
+      const i = y0 + x;
+      if (!op[i] || (subBg && subBg[i] === 1)) continue;
+      const m = grad[i], d0 = dir[i];
+      let n1, n2;
+      if (d0 === 0) { n1 = grad[i - 1]; n2 = grad[i + 1]; }
+      else if (d0 === 2) { n1 = grad[i - SW]; n2 = grad[i + SW]; }
+      else if (d0 === 1) { n1 = grad[i - SW - 1]; n2 = grad[i + SW + 1]; }
+      else { n1 = grad[i - SW + 1]; n2 = grad[i + SW - 1]; }
+      let v = (m >= n1 && m >= n2) ? m : 0;
+      if (!op[i - 1] || !op[i + 1] || !op[i - SW] || !op[i + SW]) v = Math.max(v, 130);
+      else if (subBg && subBg[i] === 2 && m >= 16) v = Math.max(v, Math.min(75, m * 1.35));
+      edgeSub[i] = v;
+    }
+  }
+  // 3) 按格聚合：取每格内最强的 top-m 亚像素均值（保留细线同时抗单点噪点）
+  const N = W * H, inkMap = new Float32Array(N), edgeMap = new Float32Array(N);
+  const topM = Math.max(2, Math.round(k * 0.75));
+  const topI = new Float32Array(topM), topE = new Float32Array(topM);
+  const pushTop = (buf, val) => {
+    if (val <= buf[topM - 1]) return;
+    let p = topM - 1;
+    while (p > 0 && val > buf[p - 1]) { buf[p] = buf[p - 1]; p--; }
+    buf[p] = val;
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    topI.fill(0); topE.fill(0);
+    for (let v = 0; v < k; v++) {
+      let sIdx = (y * k + v) * SW + x * k;
+      for (let u = 0; u < k; u++, sIdx++) {
+        const iv = inkSub[sIdx]; if (iv > 0) pushTop(topI, iv);
+        const ev = edgeSub[sIdx]; if (ev > 0) pushTop(topE, ev);
+      }
+    }
+    let si = 0, se = 0;
+    for (let t = 0; t < topM; t++) { si += topI[t]; se += topE[t]; }
+    const cell = y * W + x;
+    inkMap[cell] = si / topM;
+    edgeMap[cell] = se / topM;
+  }
+  S.lineKey = key;
+  S.lineBase = { inkMap, edgeMap };
+  return S.lineBase;
+}
+
+// Zhang-Suen 单格细化：保持 8-连通性，把 2-3 格粗边收细成干脆的 1 格线稿
+function thinZhangSuen(mask, W, H) {
+  const del = new Uint8Array(W * H);
+  for (let iter = 0; iter < 12; iter++) {
+    let changed = false;
+    for (let step = 0; step < 2; step++) {
+      del.fill(0);
+      let any = false;
+      for (let y = 1; y < H - 1; y++) {
+        const y0 = y * W, ym = y0 - W, yp = y0 + W;
+        for (let x = 1; x < W - 1; x++) {
+          const i = y0 + x;
+          if (!mask[i]) continue;
+          const p2 = mask[ym + x], p3 = mask[ym + x + 1], p4 = mask[y0 + x + 1], p5 = mask[yp + x + 1];
+          const p6 = mask[yp + x], p7 = mask[yp + x - 1], p8 = mask[y0 + x - 1], p9 = mask[ym + x - 1];
+          const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+          if (B < 2 || B > 6) continue;
+          const A = (!p2 && p3) + (!p3 && p4) + (!p4 && p5) + (!p5 && p6) + (!p6 && p7) + (!p7 && p8) + (!p8 && p9) + (!p9 && p2);
+          if (A !== 1) continue;
+          if (step === 0 ? (p2 * p4 * p6 === 0 && p4 * p6 * p8 === 0) : (p2 * p4 * p8 === 0 && p2 * p6 * p8 === 0)) {
+            del[i] = 1; any = true;
+          }
+        }
+      }
+      if (any) {
+        changed = true;
+        for (let i = 0; i < mask.length; i++) if (del[i]) mask[i] = 0;
+      }
+    }
+    if (!changed) break;
+  }
+  return mask;
+}
+
+function toLineTiles(P) {
+  const { W, H } = P, N = W * H;
+  const { inkMap, edgeMap } = baseLine(W, H);
+  const src = S.lineSrc, score = new Float32Array(N), vals = [];
+  for (let i = 0; i < N; i++) {
+    if (S.mask && S.mask[i] === 1) continue;
+    let sc = 0;
+    if (src === 'ink') sc = inkMap[i] * 1.25;
+    else if (src === 'edge') sc = edgeMap[i];
+    else sc = Math.max(inkMap[i] * 1.15, edgeMap[i] * 0.85);
+    score[i] = sc;
+    if (sc > 3) vals.push(sc);
+  }
+  vals.sort((a, b) => a - b);
+  const p95 = vals.length ? Math.max(25, Math.min(160, vals[Math.floor(vals.length * 0.95)])) : 60;
+  const sens = +$('lineSens').value; // 10..90, 默认 50
+  const tNorm = (90 - sens) / 80; // 0 (最敏感) .. 1 (最精简)
+  const tRel = 0.14 + tNorm * 0.46;
+  const tAbs = 7 + tNorm * 25;
+  const hiT = Math.max(tAbs, p95 * tRel);
+  const loT = hiT * 0.52;
+
+  // 双阈值滞后连通：高阈值起笔，把 8-连通的弱延续线段接上，线条不断裂
+  const mask = new Uint8Array(N), q = new Int32Array(N);
+  let head = 0, tail = 0;
+  for (let i = 0; i < N; i++) {
+    if (score[i] >= hiT) { mask[i] = 1; q[tail++] = i; }
+  }
+  while (head < tail) {
+    const i = q[head++], cx = i % W, cy = (i / W) | 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      const ny = cy + dy; if (ny < 0 || ny >= H) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = cx + dx; if (nx < 0 || nx >= W) continue;
+        const j = ny * W + nx;
+        if (!mask[j] && score[j] >= loT) { mask[j] = 1; q[tail++] = j; }
+      }
+    }
+  }
+  if (S.lineThick === 1) thinZhangSuen(mask, W, H);
+  else if (S.lineThick === 3) {
+    const snapM = mask.slice();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!snapM[i]) continue;
+      if (x > 0 && !(S.mask && S.mask[i - 1] === 1)) mask[i - 1] = 1;
+      if (x + 1 < W && !(S.mask && S.mask[i + 1] === 1)) mask[i + 1] = 1;
+      if (y > 0 && !(S.mask && S.mask[i - W] === 1)) mask[i - W] = 1;
+      if (y + 1 < H && !(S.mask && S.mask[i + W] === 1)) mask[i + W] = 1;
+    }
+  }
+  if ($('lineClean').checked) {
+    const snapM = mask.slice();
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!snapM[i]) continue;
+      let nb = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy; if (ny < 0 || ny >= H) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = x + dx; if (nx < 0 || nx >= W) continue;
+          if (snapM[ny * W + nx]) nb++;
+        }
+      }
+      if (nb === 0 && score[i] < hiT * 1.45) mask[i] = 0;
+    }
+  }
+  S.lineMask = mask;
+  const lineP = PAL.find(p => p.id === S.lineTile) || PAL.find(p => p.kind === 'road') || GRASS;
+  const fillP = PAL.find(p => p.id === S.lineFill) || GRASS;
+  const out = new Array(N);
+  for (let i = 0; i < N; i++) {
+    if (S.mask && S.mask[i] === 1) out[i] = GRASS;
+    else if (mask[i]) out[i] = lineP;
+    else out[i] = P.empty[i] ? GRASS : fillP;
+  }
+  S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
+  return out;
+}
+
 function toTiles(P, keepPool) {
+  if (S.mode === 'line') return toLineTiles(P);
+  S.lineMask = null;
   let cand = PAL.filter(p => S.on.has(p.id));
   if ($('grass').checked) cand.push(GRASS);
   if (!cand.length) cand = [GRASS];
@@ -1487,15 +1873,31 @@ function draw() {
     const ts = showGrid ? (W * H > 12000 ? 8 : 16) : 1;
     cv.width = W * ts; cv.height = H * ts;
     const g = cv.getContext('2d');
+    const isLine = S.mode === 'line' && S.lineMask;
     if (ts === 1) {
       const id = g.createImageData(W, H);
-      S.pix.px.forEach((p, i) => { const e = S.pix.empty[i]; id.data.set(e ? [0, 0, 0, 0] : [...p.rgb.map(Math.round), 255], i * 4); });
+      S.pix.px.forEach((p, i) => {
+        if (isLine) {
+          const onLine = S.lineMask[i] && !(S.mask && S.mask[i] === 1);
+          const e = !onLine && S.pix.empty[i];
+          id.data.set(e ? [0, 0, 0, 0] : (onLine ? [30, 34, 38, 255] : [245, 248, 243, 255]), i * 4);
+        } else {
+          const e = S.pix.empty[i];
+          id.data.set(e ? [0, 0, 0, 0] : [...p.rgb.map(Math.round), 255], i * 4);
+        }
+      });
       g.putImageData(id, 0, 0);
     } else {
       g.clearRect(0, 0, cv.width, cv.height);
       S.pix.px.forEach((p, i) => {
-        if (S.pix.empty[i]) return;
-        g.fillStyle = `rgb(${p.rgb.map(Math.round)})`;
+        if (isLine) {
+          const onLine = S.lineMask[i] && !(S.mask && S.mask[i] === 1);
+          if (!onLine && S.pix.empty[i]) return;
+          g.fillStyle = onLine ? 'rgb(30,34,38)' : 'rgb(245,248,243)';
+        } else {
+          if (S.pix.empty[i]) return;
+          g.fillStyle = `rgb(${p.rgb.map(Math.round)})`;
+        }
         g.fillRect((i % W) * ts, ((i / W) | 0) * ts, ts, ts);
       });
       drawGridLines(g, W, H, ts);
@@ -1736,7 +2138,24 @@ function tileCanvas(size) {
 }
 $('dlPlan').onclick = () => S.img && save(renderPlan(null, null), '地砖画施工图.png');
 $('dlTile').onclick = () => { if (!S.img) return; const ts = S.pix.W * S.pix.H > 16000 ? 16 : 32; save(tileCanvas(ts), '地砖画效果图.png'); };
-$('dlPix').onclick = () => { if (!S.img) return; const { W, H } = S.pix, c = document.createElement('canvas'), s = Math.max(4, Math.floor(1200 / W)); c.width = W * s; c.height = H * s; const g = c.getContext('2d'); S.pix.px.forEach((p, i) => { if (S.pix.empty[i]) return; g.fillStyle = `rgb(${p.rgb.map(Math.round)})`; g.fillRect((i % W) * s, ((i / W) | 0) * s, s, s); }); save(c, '像素图.png'); };
+$('dlPix').onclick = () => {
+  if (!S.img) return;
+  const { W, H } = S.pix, c = document.createElement('canvas'), s = Math.max(4, Math.floor(1200 / W));
+  c.width = W * s; c.height = H * s;
+  const g = c.getContext('2d'), isLine = S.mode === 'line' && S.lineMask;
+  S.pix.px.forEach((p, i) => {
+    if (isLine) {
+      const onLine = S.lineMask[i] && !(S.mask && S.mask[i] === 1);
+      if (!onLine && S.pix.empty[i]) return;
+      g.fillStyle = onLine ? 'rgb(30,34,38)' : 'rgb(245,248,243)';
+    } else {
+      if (S.pix.empty[i]) return;
+      g.fillStyle = `rgb(${p.rgb.map(Math.round)})`;
+    }
+    g.fillRect((i % W) * s, ((i / W) | 0) * s, s, s);
+  });
+  save(c, isLine ? '线条画像素图.png' : '像素图.png');
+};
 $('copyList').onclick = async () => {
   if (!S.img) return;
   const t = `地砖画 ${S.pix.W}×${S.pix.H} 格\n` + codes().map(c => `${c.c} ${c.p.name} × ${c.n}`).join('\n');
@@ -1770,10 +2189,13 @@ $('saveProj').onclick = () => {
   const c = document.createElement('canvas'); c.width = S.img.naturalWidth; c.height = S.img.naturalHeight;
   c.getContext('2d').drawImage(S.img, 0, 0);
   const proj = {
-    v: 2, img: c.toDataURL('image/png'), crop: S.crop,
+    v: 3, img: c.toDataURL('image/png'), crop: S.crop,
     w: S.pix.W, h: S.pix.H, k: +$('k').value, det: +$('det').value,
     bri: +$('bri').value, con: +$('con').value, sat: +$('sat').value,
     flipX: S.flipX, rot: S.rot,
+    mode: S.mode, lineSrc: S.lineSrc, lineSens: +$('lineSens').value,
+    lineThick: S.lineThick, lineClean: $('lineClean').checked,
+    lineTile: S.lineTile, lineFill: S.lineFill,
     gamut: $('gamut').checked, sepTone: $('sepTone').checked, lineart: $('lineart').checked,
     clean: $('clean').checked, clear: $('clear').checked,
     dither: $('dither').checked, grass: $('grass').checked,
@@ -1803,6 +2225,14 @@ $('projFile').onchange = async e => {
     S.flipX = !!proj.flipX; $('flipX').classList.toggle('on', S.flipX);
     S.rot = [0, 90, 180, 270].includes(proj.rot) ? proj.rot : 0;
     $('rot90').textContent = S.rot ? `旋转 ${S.rot}°` : '旋转 90°';
+    S.mode = proj.mode === 'line' ? 'line' : 'color';
+    S.lineSrc = ['auto', 'ink', 'edge'].includes(proj.lineSrc) ? proj.lineSrc : 'auto';
+    $('lineSens').value = proj.lineSens ?? 50; $('lineSensV').textContent = $('lineSens').value;
+    S.lineThick = [1, 2, 3].includes(proj.lineThick) ? proj.lineThick : 1;
+    $('lineClean').checked = proj.lineClean !== false;
+    if (proj.lineTile && PAL.some(p => p.id === proj.lineTile && p.kind !== 'grass')) S.lineTile = proj.lineTile;
+    if (proj.lineFill && PAL.some(p => p.id === proj.lineFill)) S.lineFill = proj.lineFill;
+    syncLineUI();
     $('gamut').checked = proj.gamut !== false;
     $('sepTone').checked = proj.sepTone !== false;
     $('lineart').checked = proj.lineart !== false;

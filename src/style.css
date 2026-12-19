@@ -100,3 +100,15 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .gv[hidden]{display:none}
 .gv input{width:56px;padding:4px;font-size:14px;text-align:center}
 .gv button{min-width:28px;padding:2px 6px}
+.mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:3px;margin-bottom:10px}
+.mode-tabs button{min-height:36px;padding:4px 8px;font-size:14px;border:0;background:transparent;border-radius:8px;color:var(--mut)}
+.mode-tabs button.on{background:var(--grass);color:#fff;font-weight:700}
+.line-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0}
+.line-row .lbl{font-size:14px;color:var(--mut)}
+.tile-pick-wrap{margin-top:8px}
+.tile-pick{width:100%;display:flex;align-items:center;gap:8px;min-height:40px;padding:5px 10px;font-size:14px;text-align:left}
+.tile-pick img{width:26px;height:26px;border-radius:5px;image-rendering:pixelated;flex:none}
+.tile-pick span{color:var(--mut);font-size:13px}
+.tile-pick strong{color:var(--ink)}
+.tile-pick em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mut)}
+.brush[hidden]{display:none}
