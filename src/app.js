@@ -45,8 +45,9 @@ const S = {
   flipX: false, rot: 0, brushSize: 1,
   guideRow: -1, doneRows: new Set(), planKey: null, planGeo: null,
   mode: 'color', lineSrc: 'auto', lineThick: 1,
-  lineTile: 'path-urban-asphalt', lineFill: 'grass',
-  lineKey: null, lineBase: null, lineMask: null
+  lineStyle: 'road', fieldCorner: 'arc', fieldBase: 'solid',
+  lineTile: 'path-urban-asphalt', lineFill: 'grass', fieldFloor: 'path-urban-asphalt',
+  lineKey: null, lineBase: null, lineMask: null, overlay: null
 };
 
 const TEX = {};
@@ -255,28 +256,58 @@ $('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
 ['bg', 'dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear', 'lineClean'].forEach(id => $(id).onchange = run);
 $('lineSens').oninput = () => { $('lineSensV').textContent = $('lineSens').value; later(run); };
 function syncLineUI() {
+  const isField = S.lineStyle === 'field';
   [...$('modeTabs').children].forEach(el => el.classList.toggle('on', el.dataset.m === S.mode));
   $('colorOpts').hidden = S.mode !== 'color';
   $('lineOpts').hidden = S.mode !== 'line';
+  [...$('lineStyleBtns').children].forEach(el => el.classList.toggle('on', el.dataset.lstyle === S.lineStyle));
   [...$('lineSrcBtns').children].forEach(el => el.classList.toggle('on', el.dataset.ls === S.lineSrc));
   [...$('lineThickBtns').children].forEach(el => el.classList.toggle('on', +el.dataset.lt === S.lineThick));
+  [...$('fieldCornerBtns').children].forEach(el => el.classList.toggle('on', el.dataset.fc === S.fieldCorner));
+  [...$('fieldBaseBtns').children].forEach(el => el.classList.toggle('on', el.dataset.fb === S.fieldBase));
+  $('roadThickRow').hidden = isField;
+  $('fieldCornerRow').hidden = !isField;
+  $('fieldBaseRow').hidden = !isField;
+  $('lineTileWrap').hidden = isField;
+  $('lineFillWrap').hidden = isField && S.fieldBase === 'color';
+  $('lineStyleHint').textContent = isField
+    ? '用「绿茵场白线印花」自动拼接直线、圆弧、T字和十字白线，并可叠铺在任意底砖上方（像游戏里小猫地砖那样）。'
+    : '只用 1 种路面在草地上勾出轮廓线稿，省材料、铺得快，小尺寸也很清楚。';
+  $('lineFillHint').textContent = isField
+    ? (S.fieldBase === 'color'
+      ? '底板按原图自动铺彩色地砖，上方叠一层绿茵场白线勾边（可在下方第 5 步选可用路面）。'
+      : '白线会直接叠铺在底板路面上方；换不同底砖就能配出不同颜色（选草地就是纯草地白线）。')
+    : '主体底色默认「草地（不铺）」（只用 1 种地砖）；换成浅色砖就是双色漫画风。';
   const lp = PAL.find(p => p.id === S.lineTile) || PAL.find(p => p.kind === 'road');
-  const fp = PAL.find(p => p.id === S.lineFill) || PAL.find(p => p.kind === 'grass');
+  const floorId = isField ? S.fieldFloor : S.lineFill;
+  const fp = PAL.find(p => p.id === floorId) || PAL.find(p => p.kind === 'grass');
   if (lp) S.lineTile = lp.id;
-  if (fp) S.lineFill = fp.id;
+  if (fp) { if (isField) S.fieldFloor = fp.id; else S.lineFill = fp.id; }
   const openL = !$('lineTileGrid').hidden, openF = !$('lineFillGrid').hidden;
   $('lineTileBtn').innerHTML = `<img src="${lp.tex}" alt=""><span>线条路面：</span><strong>${lp.name}</strong><em>${openL ? '收起 ▲' : '更换 ▾'}</em>`;
-  $('lineFillBtn').innerHTML = `<img src="${fp.tex}" alt=""><span>主体底色：</span><strong>${fp.name}</strong><em>${openF ? '收起 ▲' : '更换 ▾'}</em>`;
+  $('lineFillBtn').innerHTML = `<img src="${fp.tex}" alt=""><span>${isField ? '底板路面：' : '主体底色：'}</span><strong>${fp.name}</strong><em>${openF ? '收起 ▲' : '更换 ▾'}</em>`;
   $('lineTileBtn').setAttribute('aria-expanded', String(openL));
   $('lineFillBtn').setAttribute('aria-expanded', String(openF));
   const rank = p => p.kind === 'grass' ? 0 : p.kind === 'road' ? (p.gacha ? 2 : 1) : 3;
   const ordered = PAL.slice().sort((a, b) => rank(a) - rank(b));
   $('lineTileGrid').innerHTML = ordered.filter(p => p.kind !== 'grass').map(p => `<button type="button" data-pid="${p.id}" class="${p.id === S.lineTile ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
-  $('lineFillGrid').innerHTML = ordered.map(p => `<button type="button" data-pid="${p.id}" class="${p.id === S.lineFill ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
+  $('lineFillGrid').innerHTML = ordered.map(p => `<button type="button" data-pid="${p.id}" class="${p.id === floorId ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
 }
 $('modeTabs').onclick = e => {
   const b = e.target.closest('button[data-m]'); if (!b || b.dataset.m === S.mode) return;
   S.mode = b.dataset.m; syncLineUI(); run();
+};
+$('lineStyleBtns').onclick = e => {
+  const b = e.target.closest('button[data-lstyle]'); if (!b || b.dataset.lstyle === S.lineStyle) return;
+  S.lineStyle = b.dataset.lstyle; $('lineTileGrid').hidden = $('lineFillGrid').hidden = true; syncLineUI(); run();
+};
+$('fieldCornerBtns').onclick = e => {
+  const b = e.target.closest('button[data-fc]'); if (!b || b.dataset.fc === S.fieldCorner) return;
+  S.fieldCorner = b.dataset.fc; syncLineUI(); run();
+};
+$('fieldBaseBtns').onclick = e => {
+  const b = e.target.closest('button[data-fb]'); if (!b || b.dataset.fb === S.fieldBase) return;
+  S.fieldBase = b.dataset.fb; $('lineFillGrid').hidden = true; syncLineUI(); run();
 };
 $('lineSrcBtns').onclick = e => {
   const b = e.target.closest('button[data-ls]'); if (!b || b.dataset.ls === S.lineSrc) return;
@@ -300,7 +331,9 @@ $('lineTileGrid').onclick = e => {
 };
 $('lineFillGrid').onclick = e => {
   const b = e.target.closest('button[data-pid]'); if (!b) return;
-  S.lineFill = b.dataset.pid; $('lineFillGrid').hidden = true; syncLineUI(); run();
+  if (S.lineStyle === 'field') S.fieldFloor = b.dataset.pid;
+  else S.lineFill = b.dataset.pid;
+  $('lineFillGrid').hidden = true; syncLineUI(); run();
 };
 syncLineUI();
 $('grid').onchange = () => S.img && draw();
@@ -1129,7 +1162,85 @@ function thinZhangSuen(mask, W, H) {
   return mask;
 }
 
-function toLineTiles(P) {
+const FIELD_TILES = {
+  line: PAL.find(p => p.id === 'print-field-line'),
+  junction: PAL.find(p => p.id === 'print-field-junction'),
+  cross: PAL.find(p => p.id === 'print-field-cross'),
+  corner: PAL.find(p => p.id === 'print-field-corner'),
+  arc: PAL.find(p => p.id === 'print-field-arc')
+};
+
+// 将细化后的 8-连通线稿补成 4-连通，再按四邻接关系自动匹配 5 种绿茵场白线印花及朝向
+function buildFieldOverlay(mask, score, W, H) {
+  const N = W * H, fmask = mask.slice();
+  const blocked = idx => !!(S.mask && S.mask[idx] === 1);
+  // 补齐 8-连通斜对角桥接，确保绿茵白线从 N/E/S/W 边中点丝滑相连不断裂
+  for (let y = 0; y < H - 1; y++) {
+    const r0 = y * W, r1 = r0 + W;
+    for (let x = 0; x < W - 1; x++) {
+      const a = r0 + x, b = a + 1, c = r1 + x, d = c + 1;
+      if (mask[a] && mask[d] && !mask[b] && !mask[c]) {
+        const pick = (!blocked(b) && (blocked(c) || score[b] >= score[c])) ? b : (!blocked(c) ? c : -1);
+        if (pick >= 0) fmask[pick] = 1;
+      } else if (mask[b] && mask[c] && !mask[a] && !mask[d]) {
+        const pick = (!blocked(a) && (blocked(d) || score[a] >= score[d])) ? a : (!blocked(d) ? d : -1);
+        if (pick >= 0) fmask[pick] = 1;
+      }
+    }
+  }
+  const ov = new Array(N).fill(null);
+  const useArc = S.fieldCorner === 'arc';
+  const cornerKind = useArc ? 'arc' : 'corner';
+  const cornerP = useArc ? FIELD_TILES.arc : FIELD_TILES.corner;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      const i = row + x;
+      if (!fmask[i] || blocked(i)) continue;
+      const n = y > 0 && fmask[i - W] ? 1 : 0;
+      const e = x + 1 < W && fmask[i + 1] ? 2 : 0;
+      const s = y + 1 < H && fmask[i + W] ? 4 : 0;
+      const w = x > 0 && fmask[i - 1] ? 8 : 0;
+      const bits = n | e | s | w;
+      let kind = 'line', rot = 0, sym = '│', desc = '竖线 │', p = FIELD_TILES.line;
+      if (bits === 0) {
+        const vSc = (y > 0 ? score[i - W] : 0) + (y + 1 < H ? score[i + W] : 0);
+        const hSc = (x > 0 ? score[i - 1] : 0) + (x + 1 < W ? score[i + 1] : 0);
+        if (hSc >= vSc) { rot = 90; sym = '─'; desc = '横线 ─'; }
+      } else if (bits === 1 || bits === 4 || bits === 5) {
+        kind = 'line'; rot = 0; sym = '│'; desc = '竖线 │'; p = FIELD_TILES.line;
+      } else if (bits === 2 || bits === 8 || bits === 10) {
+        kind = 'line'; rot = 90; sym = '─'; desc = '横线 ─'; p = FIELD_TILES.line;
+      } else if (bits === 6) {
+        kind = cornerKind; rot = 0; p = cornerP;
+        sym = useArc ? '╭' : '┌'; desc = useArc ? '右下弧 ╭' : '右下折角 ┌';
+      } else if (bits === 12) {
+        kind = cornerKind; rot = 90; p = cornerP;
+        sym = useArc ? '╮' : '┐'; desc = useArc ? '左下弧 ╮' : '左下折角 ┐';
+      } else if (bits === 9) {
+        kind = cornerKind; rot = 180; p = cornerP;
+        sym = useArc ? '╯' : '┘'; desc = useArc ? '左上弧 ╯' : '左上折角 ┘';
+      } else if (bits === 3) {
+        kind = cornerKind; rot = 270; p = cornerP;
+        sym = useArc ? '╰' : '└'; desc = useArc ? '右上弧 ╰' : '右上折角 └';
+      } else if (bits === 7) {
+        kind = 'junction'; rot = 0; sym = '├'; desc = 'T字朝右 ├'; p = FIELD_TILES.junction;
+      } else if (bits === 14) {
+        kind = 'junction'; rot = 90; sym = '┬'; desc = 'T字朝下 ┬'; p = FIELD_TILES.junction;
+      } else if (bits === 13) {
+        kind = 'junction'; rot = 180; sym = '┤'; desc = 'T字朝左 ┤'; p = FIELD_TILES.junction;
+      } else if (bits === 11) {
+        kind = 'junction'; rot = 270; sym = '┴'; desc = 'T字朝上 ┴'; p = FIELD_TILES.junction;
+      } else if (bits === 15) {
+        kind = 'cross'; rot = 0; sym = '┼'; desc = '十字 ┼'; p = FIELD_TILES.cross;
+      }
+      if (p) ov[i] = { p, kind, rot, sym, desc };
+    }
+  }
+  return { fmask, ov };
+}
+
+function toLineTiles(P, keepPool) {
   const { W, H } = P, N = W * H;
   const { inkMap, edgeMap } = baseLine(W, H);
   const src = S.lineSrc, score = new Float32Array(N), vals = [];
@@ -1169,7 +1280,8 @@ function toLineTiles(P) {
       }
     }
   }
-  if (S.lineThick === 1) thinZhangSuen(mask, W, H);
+  const isField = S.lineStyle === 'field';
+  if (isField || S.lineThick === 1) thinZhangSuen(mask, W, H);
   else if (S.lineThick === 3) {
     const snapM = mask.slice();
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -1198,7 +1310,33 @@ function toLineTiles(P) {
       if (nb === 0 && score[i] < hiT * 1.45) mask[i] = 0;
     }
   }
+
+  if (isField) {
+    const { fmask, ov } = buildFieldOverlay(mask, score, W, H);
+    S.lineMask = fmask;
+    S.overlay = ov;
+    let out;
+    if (S.fieldBase === 'color') {
+      out = toColorTiles(P, keepPool, false);
+    } else {
+      const floorP = PAL.find(p => p.id === S.fieldFloor) || GRASS;
+      out = new Array(N);
+      for (let i = 0; i < N; i++) {
+        if (S.mask && S.mask[i] === 1) out[i] = GRASS;
+        else out[i] = (fmask[i] || !P.empty[i]) ? floorP : GRASS;
+      }
+    }
+    S.over.forEach((o, i) => {
+      if (o >= 0) {
+        out[i] = PAL[o];
+        if (PAL[o].kind === 'grass') S.overlay[i] = null;
+      }
+    });
+    return out;
+  }
+
   S.lineMask = mask;
+  S.overlay = null;
   const lineP = PAL.find(p => p.id === S.lineTile) || PAL.find(p => p.kind === 'road') || GRASS;
   const fillP = PAL.find(p => p.id === S.lineFill) || GRASS;
   const out = new Array(N);
@@ -1211,9 +1349,7 @@ function toLineTiles(P) {
   return out;
 }
 
-function toTiles(P, keepPool) {
-  if (S.mode === 'line') return toLineTiles(P);
-  S.lineMask = null;
+function toColorTiles(P, keepPool, applyOver = true) {
   let cand = PAL.filter(p => S.on.has(p.id));
   if ($('grass').checked) cand.push(GRASS);
   if (!cand.length) cand = [GRASS];
@@ -1263,8 +1399,14 @@ function toTiles(P, keepPool) {
     }
   }
   if (clear) mergeSmallBlocks(out, P);
-  S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
+  if (applyOver) S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
   return out;
+}
+function toTiles(P, keepPool) {
+  if (S.mode === 'line') return toLineTiles(P, keepPool);
+  S.lineMask = null;
+  S.overlay = null;
+  return toColorTiles(P, keepPool, true);
 }
 // 近看也清楚：只合并中大图里的低反差孤立单格，绝不吞并眼睛/发卡/高反差细节，也不把轮廓并成草地
 function mergeSmallBlocks(out, P) {
@@ -1330,8 +1472,10 @@ function rowSummary(y) {
   const { W } = S.pix, C = codes(), codeMap = new Map(C.map(c => [c.p, c.c]));
   const cnt = new Map();
   for (let x = 0; x < W; x++) {
-    const p = S.res[y * W + x];
+    const i = y * W + x, p = S.res[i];
     if (p.kind !== 'grass') cnt.set(p, (cnt.get(p) || 0) + 1);
+    const ov = S.overlay && S.overlay[i];
+    if (ov) cnt.set(ov.p, (cnt.get(ov.p) || 0) + 1);
   }
   const doneTxt = S.doneRows.has(y) ? '已铺完' : '未铺';
   if (!cnt.size) return `第 ${y + 1} 行（${doneTxt}）：全为草地（不用铺）`;
@@ -1377,7 +1521,7 @@ const cv = $('cv');
 function run(fast) {
   if (!S.img) return;
   S.pix = pixelate(); S.res = toTiles(S.pix, fast === true);
-  if (S.hl && !S.res.some(p => p.id === S.hl)) S.hl = null;
+  if (S.hl && !S.res.some(p => p.id === S.hl) && !(S.overlay && S.overlay.some(o => o && o.p.id === S.hl))) S.hl = null;
   $('empty').hidden = true; cv.hidden = false;
   const gN = gameN();
   $('sizeHint').textContent = $('gameView').checked && S.pix.W > gN
@@ -1400,6 +1544,7 @@ function codeFor(i) {
 function codes() {
   const cnt = new Map();
   S.res.forEach(p => cnt.set(p, (cnt.get(p) || 0) + 1));
+  if (S.overlay) S.overlay.forEach(o => { if (o) cnt.set(o.p, (cnt.get(o.p) || 0) + 1); });
   const arr = [...cnt.entries()].sort((a, b) => (a[0].kind === 'grass') - (b[0].kind === 'grass') || b[1] - a[1]);
   return arr.map(([p, n], i) => ({ p, n, c: p.kind === 'grass' ? '·' : codeFor(i) }));
 }
@@ -1410,7 +1555,9 @@ function hlTip() {
 }
 function stats() {
   const C = codes(), laid = C.filter(c => c.p.kind !== 'grass').reduce((s, c) => s + c.n, 0);
-  $('stats').innerHTML = `<span>尺寸 <strong>${S.pix.W} × ${S.pix.H}</strong> 格</span><span>要铺 <strong>${laid}</strong> 块</span><span>用到 <strong>${C.filter(c => c.p.kind !== 'grass').length}</strong> 种路面</span>`;
+  const ovCnt = S.overlay ? S.overlay.reduce((s, o) => s + (o ? 1 : 0), 0) : 0;
+  const ovHtml = ovCnt ? `<span>含绿茵印花 <strong>${ovCnt}</strong> 块</span>` : '';
+  $('stats').innerHTML = `<span>尺寸 <strong>${S.pix.W} × ${S.pix.H}</strong> 格</span><span>要铺 <strong>${laid}</strong> 块</span><span>用到 <strong>${C.filter(c => c.p.kind !== 'grass').length}</strong> 种路面</span>${ovHtml}`;
   $('list').innerHTML = C.map(c => `<button type="button" data-hl="${c.p.id}" class="${S.hl === c.p.id ? 'on' : ''}" title="点击高亮「${c.p.name}」的位置"><i>${c.c}</i><img src="${c.p.tex}" alt=""><span>${c.p.name} × ${c.n}</span></button>`).join('');
 }
 $('list').onclick = e => {
@@ -1446,11 +1593,50 @@ function drawMinimap() {
   const mcv = $('mcv'); mcv.width = mw; mcv.height = mh;
   const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H;
   const tg = tmp.getContext('2d'), id = tg.createImageData(W, H);
-  S.res.forEach((p, i) => { id.data.set([p.rgb[0], p.rgb[1], p.rgb[2], 255], i * 4); });
+  S.res.forEach((p, i) => {
+    const ov = S.overlay && S.overlay[i];
+    if (ov) {
+      id.data.set([
+        Math.round(p.rgb[0] * 0.35 + 240 * 0.65),
+        Math.round(p.rgb[1] * 0.35 + 245 * 0.65),
+        Math.round(p.rgb[2] * 0.35 + 248 * 0.65), 255
+      ], i * 4);
+    } else {
+      id.data.set([p.rgb[0], p.rgb[1], p.rgb[2], 255], i * 4);
+    }
+  });
   tg.putImageData(id, 0, 0);
   const mg = mcv.getContext('2d');
   mg.imageSmoothingEnabled = true; mg.imageSmoothingQuality = 'high';
   mg.drawImage(tmp, 0, 0, mw, mh);
+}
+
+// 按游戏里绿茵场白线印花的真实几何形状叠加绘制白线（直线 / 弧线 / 倒角 / T字 / 十字）
+function drawFieldStroke(g, X, Y, ts, ov, forPlan) {
+  const h = ts / 2, lw = Math.max(1.5, ts * (forPlan ? 0.16 : 0.175));
+  g.save();
+  g.beginPath(); g.rect(X, Y, ts, ts); g.clip();
+  g.translate(X + h, Y + h);
+  if (ov.rot) g.rotate(ov.rot * Math.PI / 180);
+  const path = () => {
+    g.beginPath();
+    if (ov.kind === 'line') { g.moveTo(0, -h); g.lineTo(0, h); }
+    else if (ov.kind === 'arc') { g.arc(h, h, h, Math.PI, Math.PI * 1.5); }
+    else if (ov.kind === 'corner') { g.moveTo(0, h); g.arcTo(0, 0, h, 0, h * 0.34); g.lineTo(h, 0); }
+    else if (ov.kind === 'junction') { g.moveTo(0, -h); g.lineTo(0, h); g.moveTo(0, 0); g.lineTo(h, 0); }
+    else if (ov.kind === 'cross') { g.moveTo(0, -h); g.lineTo(0, h); g.moveTo(-h, 0); g.lineTo(h, 0); }
+  };
+  g.lineCap = 'butt'; g.lineJoin = 'round';
+  // 极淡底边描边让白线在浅色沙土/石砖与施工图上都清晰利落
+  path();
+  g.strokeStyle = forPlan ? 'rgba(22,36,24,0.62)' : 'rgba(28,44,32,0.22)';
+  g.lineWidth = lw + Math.max(1.2, ts * (forPlan ? 0.08 : 0.04));
+  g.stroke();
+  path();
+  g.strokeStyle = forPlan ? '#ffffff' : 'rgba(239,246,251,0.95)';
+  g.lineWidth = lw;
+  g.stroke();
+  g.restore();
 }
 
 // 游戏里大多数路面每格就是一块完整的图案（棋格路每格一个圆圈加一圈框）；
@@ -1484,6 +1670,11 @@ function drawTiles(g, W, H, ts) {
       else if (!same(cx ? 1 : -1, cy ? 1 : -1)) piece(sxCorner, syCorner, sb, sb, dx, dy, db, db);
     }
   });
+  if (S.overlay) {
+    S.overlay.forEach((ov, i) => {
+      if (ov) drawFieldStroke(g, (i % W) * ts, ((i / W) | 0) * ts, ts, ov, false);
+    });
+  }
 }
 
 function draw() {
@@ -1554,10 +1745,11 @@ function draw() {
     const g = cv.getContext('2d');
     drawTiles(g, W, H, ts);
     if (S.hl) {
+      const matchHl = (p, i) => p.id === S.hl || (S.overlay && S.overlay[i] && S.overlay[i].p.id === S.hl);
       g.fillStyle = 'rgba(0,0,0,0.62)';
-      S.res.forEach((p, i) => { if (p.id !== S.hl) g.fillRect((i % W) * ts, ((i / W) | 0) * ts, ts, ts); });
+      S.res.forEach((p, i) => { if (!matchHl(p, i)) g.fillRect((i % W) * ts, ((i / W) | 0) * ts, ts, ts); });
       g.strokeStyle = '#ffdf4d'; g.lineWidth = Math.max(1.5, ts / 12);
-      S.res.forEach((p, i) => { if (p.id === S.hl) g.strokeRect((i % W) * ts + 1, ((i / W) | 0) * ts + 1, ts - 2, ts - 2); });
+      S.res.forEach((p, i) => { if (matchHl(p, i)) g.strokeRect((i % W) * ts + 1, ((i / W) | 0) * ts + 1, ts - 2, ts - 2); });
     }
     if (showGrid) drawGridLines(g, W, H, ts);
   }
@@ -1649,9 +1841,10 @@ function showHover(e) {
   }
   if (S.view !== 'pix' && S.view !== 'tile') return;
   const i = cellAt(e); if (i < 0) return;
-  const p = S.res[i];
+  const p = S.res[i], ov = S.overlay && S.overlay[i];
+  const ovTxt = ov ? ` + ${ov.p.name}（${ov.desc}）` : '';
   const extra = S.tool ? '　｜　' + TOOL_TIP[S.tool] : (S.hl ? '　｜　' + hlTip() : '');
-  $('hov').textContent = `第 ${((i / S.pix.W) | 0) + 1} 行，第 ${i % S.pix.W + 1} 列：${p.name}${S.over[i] >= 0 ? '（手动改过）' : ''}${extra}`;
+  $('hov').textContent = `第 ${((i / S.pix.W) | 0) + 1} 行，第 ${i % S.pix.W + 1} 列：${p.name}${ovTxt}${S.over[i] >= 0 ? '（手动改过）' : ''}${extra}`;
 }
 function finishPointer() {
   if (panState) { panState = null; $('stage').classList.remove('panning'); return; }
@@ -1685,16 +1878,30 @@ function renderPlan(hlId, planState) {
   const doneRows = planState?.doneRows, guideRow = planState ? planState.guideRow : -1;
   S.res.forEach((p, i) => {
     const row = (i / W) | 0, x = gx + (i % W) * cs, y = m + row * cs;
+    const ov = S.overlay && S.overlay[i];
     g.fillStyle = `rgb(${p.rgb})`; g.fillRect(x, y, cs, cs);
-    const dimmed = (hlId && p.id !== hlId) || (doneRows && doneRows.has(row));
+    const match = !hlId || p.id === hlId || (ov && ov.p.id === hlId);
+    const dimmed = !match || (doneRows && doneRows.has(row));
     if (dimmed) { g.fillStyle = 'rgba(255,255,255,0.74)'; g.fillRect(x, y, cs, cs); }
-    if (p.kind !== 'grass') {
+    if (ov) {
+      drawFieldStroke(g, x, y, cs, ov, true);
+      if (dimmed) { g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(x, y, cs, cs); }
+    }
+    if (p.kind !== 'grass' && !ov) {
       const sym = code.get(p);
       const lum = .3 * p.rgb[0] + .59 * p.rgb[1] + .11 * p.rgb[2];
       g.fillStyle = dimmed ? 'rgba(0,0,0,.22)' : (lum > 140 ? '#000a' : '#fffc');
       const fz = Math.max(8, Math.floor(cs * (sym.length > 1 ? .42 : .55)));
       g.font = `bold ${fz}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(sym, x + cs / 2, y + cs / 2 + 0.5);
+    } else if (p.kind !== 'grass' && ov && cs >= 20) {
+      // 有白线叠加且格子够大时，在左上角标出底砖编号
+      const sym = code.get(p);
+      const lum = .3 * p.rgb[0] + .59 * p.rgb[1] + .11 * p.rgb[2];
+      g.fillStyle = dimmed ? 'rgba(0,0,0,.2)' : (lum > 140 ? '#0008' : '#fffb');
+      g.font = `bold ${Math.max(7, Math.floor(cs * 0.32))}px sans-serif`;
+      g.textAlign = 'left'; g.textBaseline = 'top';
+      g.fillText(sym, x + 2, y + 1);
     }
   });
   g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -1841,7 +2048,8 @@ $('saveProj').onclick = () => {
     flipX: S.flipX, rot: S.rot,
     mode: S.mode, lineSrc: S.lineSrc, lineSens: +$('lineSens').value,
     lineThick: S.lineThick, lineClean: $('lineClean').checked,
-    lineTile: S.lineTile, lineFill: S.lineFill,
+    lineStyle: S.lineStyle, fieldCorner: S.fieldCorner, fieldBase: S.fieldBase,
+    lineTile: S.lineTile, lineFill: S.lineFill, fieldFloor: S.fieldFloor,
     gamut: $('gamut').checked, sepTone: $('sepTone').checked, lineart: $('lineart').checked,
     clean: $('clean').checked, clear: $('clear').checked,
     dither: $('dither').checked, grass: $('grass').checked,
@@ -1876,8 +2084,12 @@ $('projFile').onchange = async e => {
     $('lineSens').value = proj.lineSens ?? 50; $('lineSensV').textContent = $('lineSens').value;
     S.lineThick = [1, 2, 3].includes(proj.lineThick) ? proj.lineThick : 1;
     $('lineClean').checked = proj.lineClean !== false;
+    S.lineStyle = proj.lineStyle === 'field' ? 'field' : 'road';
+    S.fieldCorner = proj.fieldCorner === 'corner' ? 'corner' : 'arc';
+    S.fieldBase = proj.fieldBase === 'color' ? 'color' : 'solid';
     if (proj.lineTile && PAL.some(p => p.id === proj.lineTile && p.kind !== 'grass')) S.lineTile = proj.lineTile;
     if (proj.lineFill && PAL.some(p => p.id === proj.lineFill)) S.lineFill = proj.lineFill;
+    if (proj.fieldFloor && PAL.some(p => p.id === proj.fieldFloor)) S.fieldFloor = proj.fieldFloor;
     syncLineUI();
     $('gamut').checked = proj.gamut !== false;
     $('sepTone').checked = proj.sepTone !== false;

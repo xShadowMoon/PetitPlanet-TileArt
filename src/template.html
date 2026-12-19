@@ -57,7 +57,13 @@
    <label class="chk"><input type="checkbox" id="grass" checked>草地也算一种颜色（不铺的格子）</label>
   </div>
   <div id="lineOpts" hidden>
-   <p class="hint" style="margin:0 0 8px">只用 1 种路面在草地上勾出轮廓线稿，省材料、铺得快，小尺寸也很清楚。</p>
+   <div class="line-row">
+    <span class="lbl">线条样式</span>
+    <div class="row" id="lineStyleBtns" style="gap:4px">
+     <button type="button" class="sm on" data-lstyle="road">路面块线条</button><button type="button" class="sm" data-lstyle="field">绿茵白线印花</button>
+    </div>
+   </div>
+   <p class="hint" id="lineStyleHint" style="margin:0 0 8px">只用 1 种路面在草地上勾出轮廓线稿，省材料、铺得快，小尺寸也很清楚。</p>
    <div class="line-row">
     <span class="lbl">提取方式</span>
     <div class="row" id="lineSrcBtns" style="gap:4px">
@@ -67,22 +73,34 @@
    <label for="lineSens">线条灵敏度：<span id="lineSensV">50</span></label>
    <div class="row"><input type="range" id="lineSens" min="10" max="90" value="50"></div>
    <p class="hint" style="margin:2px 0 8px">越高细节线条越多；越低只留主要轮廓。</p>
-   <div class="line-row">
+   <div class="line-row" id="roadThickRow">
     <span class="lbl">线条粗细</span>
     <div class="row" id="lineThickBtns" style="gap:4px">
      <button type="button" class="sm on" data-lt="1">单格细线</button><button type="button" class="sm" data-lt="2">标准</button><button type="button" class="sm" data-lt="3">加粗</button>
     </div>
    </div>
+   <div class="line-row" id="fieldCornerRow" hidden>
+    <span class="lbl">转角风格</span>
+    <div class="row" id="fieldCornerBtns" style="gap:4px">
+     <button type="button" class="sm on" data-fc="arc">圆弧（绿茵弧线）</button><button type="button" class="sm" data-fc="corner">直角（绿茵倒角）</button>
+    </div>
+   </div>
+   <div class="line-row" id="fieldBaseRow" hidden>
+    <span class="lbl">底板铺法</span>
+    <div class="row" id="fieldBaseBtns" style="gap:4px">
+     <button type="button" class="sm on" data-fb="solid">纯色底砖</button><button type="button" class="sm" data-fb="color">彩色原图</button>
+    </div>
+   </div>
    <label class="chk"><input type="checkbox" id="lineClean" checked>清理孤立散点（让线条更利落）</label>
-   <div class="tile-pick-wrap">
+   <div class="tile-pick-wrap" id="lineTileWrap">
     <button type="button" class="tile-pick" id="lineTileBtn" aria-expanded="false"></button>
     <div class="brush" id="lineTileGrid" hidden></div>
    </div>
-   <div class="tile-pick-wrap">
+   <div class="tile-pick-wrap" id="lineFillWrap">
     <button type="button" class="tile-pick" id="lineFillBtn" aria-expanded="false"></button>
     <div class="brush" id="lineFillGrid" hidden></div>
    </div>
-   <p class="hint">主体底色默认「草地（不铺）」（只用 1 种地砖）；换成浅色砖就是双色漫画风。</p>
+   <p class="hint" id="lineFillHint">主体底色默认「草地（不铺）」（只用 1 种地砖）；换成浅色砖就是双色漫画风。</p>
   </div>
   <details class="fold" id="adjFold">
    <summary>画面微调（亮度 / 对比度 / 饱和度 / 翻转）</summary>

@@ -104,6 +104,7 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .mode-tabs button{min-height:36px;padding:4px 8px;font-size:14px;border:0;background:transparent;border-radius:8px;color:var(--mut)}
 .mode-tabs button.on{background:var(--grass);color:#fff;font-weight:700}
 .line-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0}
+.line-row[hidden],.tile-pick-wrap[hidden]{display:none}
 .line-row .lbl{font-size:14px;color:var(--mut)}
 .tile-pick-wrap{margin-top:8px}
 .tile-pick{width:100%;display:flex;align-items:center;gap:8px;min-height:40px;padding:5px 10px;font-size:14px;text-align:left}

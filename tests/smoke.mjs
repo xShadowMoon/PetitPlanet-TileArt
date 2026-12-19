@@ -127,11 +127,28 @@ try {
   assert.equal(await b.ev(`return +document.getElementById('stats').innerText.match(/用到\\s*(\\d+)/)[1]`), 2);
   await click('#lineFillBtn');
   await click('#lineFillGrid [data-pid="grass"]');
+  // 绿茵白线印花模式：自动拼接直线/弧线/倒角/T字/十字并叠铺在底砖上
+  await click('[data-lstyle="field"]');
+  assert.equal(await b.ev(`return document.getElementById('fieldCornerRow').hidden`), false);
+  const ovCnt = await b.ev(`return +document.getElementById('stats').innerText.match(/含绿茵印花\\s*(\\d+)/)[1]`);
+  assert.ok(ovCnt > 0, `绿茵白线印花数量应大于 0: ${ovCnt}`);
+  await click('[data-fc="corner"]');
+  assert.ok(await b.ev(`return !!document.querySelector('#list [data-hl="print-field-corner"]')`), '切直角风格应使用绿茵倒角印花');
+  await click('[data-fc="arc"]');
+  await click('[data-fb="color"]');
+  assert.ok(await b.ev(`return +document.getElementById('stats').innerText.match(/用到\\s*(\\d+)/)[1]`) >= 3, '彩色原图底板应包含多色底砖和绿茵印花');
+  await click('[data-v=plan]'); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0);
+  await click('[data-v=tile]');
+  await click('#list [data-hl="print-field-line"]');
+  assert.equal(await b.ev(`return document.querySelectorAll('#list button.on').length`), 1);
+  await click('#list [data-hl="print-field-line"]');
+  await click('[data-fb="solid"]');
+  await click('[data-lstyle="road"]');
   await click('[data-v=pix]'); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0);
   await click('[data-v=tile]');
   await click('[data-m=color]');
   assert.equal(await b.ev(`return document.getElementById('colorOpts').hidden`), false);
-  assert.equal(await laid(), before); ok('线条画 / 线稿模式（单砖细线、粗细、提取方式、双色底砖与切回彩色）');
+  assert.equal(await laid(), before); ok('线条画 / 线稿模式（路面块线条 + 绿茵白线印花自动拼接与底砖叠铺）');
 
   // 游戏视角：按「一屏几格」放大画布，改格数跟着变，拖缩放条自动退出
   const cssW = () => b.ev(`return parseFloat(document.getElementById('cv').style.width)`);
