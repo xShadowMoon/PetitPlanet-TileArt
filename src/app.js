@@ -1,9 +1,16 @@
 const $ = id => document.getElementById(id);
-const PAL = JSON.parse($('palette').textContent);
+const BASE_PAL = JSON.parse($('palette').textContent);
+const RAW_FLOWERS = JSON.parse($('flowers').textContent);
+const PAL = BASE_PAL.slice();
 const SAMPLE_URI = $('sampleImg').textContent.trim();
 const MAX_DIM = 240;
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} };
+const rgbHex = c => '#' + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+const hexRgb = h => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '').trim());
+  return m ? [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)] : [255, 107, 157];
+};
 
 // ---- 主题切换（浅色/深色/自动）----
 const THEMES = ['auto', 'light', 'dark'];
@@ -19,27 +26,99 @@ function applyTheme(t) {
 applyTheme(theme);
 $('themeBtn').onclick = () => applyTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]);
 
-// ---- 路面色板与贴图 ----
-PAL.forEach(p => p.lab = lab(p.rgb));
-// 要抽卡才有的路面（卡池「花野栖居」主题家具；以后有新的往这里加）
-const GACHA = new Set(['path-flower-meadow']);
-PAL.forEach(p => p.gacha = GACHA.has(p.id));
-const VALID_PAL_IDS = new Set(PAL.filter(p => p.kind !== 'grass').map(p => p.id));
-const freeRoads = () => new Set(PAL.filter(p => p.kind === 'road' && !p.gacha).map(p => p.id));
-function loadSavedPal() {
-  try {
-    const raw = lsGet('pt_pal');
-    if (!raw) return freeRoads();
-    const arr = JSON.parse(raw);
-    if (!Array.isArray(arr)) return freeRoads();
-    return new Set(arr.filter(id => VALID_PAL_IDS.has(id)));
-  } catch { return freeRoads(); }
+// ---- 程序化 SVG 贴图（花朵 / 自定义色块 / 自定义空地背景）----
+const GROUNDS = {
+  grass: { name: '草地（不铺）', rgb: [127, 191, 77] },
+  snow: { name: '雪地（不铺）', rgb: [232, 239, 245] },
+  sand: { name: '沙滩（不铺）', rgb: [226, 207, 155] },
+  soil: { name: '泥土（不铺）', rgb: [157, 123, 82] }
+};
+const GRASS_BASE = BASE_PAL.find(p => p.kind === 'grass');
+const ORIG_GRASS_TEX = GRASS_BASE.tex;
+const ORIG_GRASS_RGB = GRASS_BASE.rgb.slice();
+
+function makeFlowerTex(rgb, bi, gRgb) {
+  const bg = rgbHex(gRgb || GRASS_BASE.rgb), c1 = rgbHex(rgb), c2 = bi ? rgbHex(bi) : c1;
+  const lum = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+  const isYel = rgb[0] > 200 && rgb[1] > 160 && rgb[2] < 130;
+  const ctr = isYel ? '#6e4722' : (lum < 70 ? '#e4c76b' : '#f4d24c');
+  const stroke = lum > 215 ? 'rgba(60,80,55,0.38)' : 'rgba(255,255,255,0.22)';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${bg}"/><ellipse cx="11" cy="31" rx="7" ry="4" transform="rotate(-24 11 31)" fill="#3b7a34" opacity=".68"/><ellipse cx="29" cy="31" rx="7" ry="4" transform="rotate(24 29 31)" fill="#3b7a34" opacity=".68"/><g stroke="${stroke}" stroke-width="1"><circle cx="20" cy="11" r="7" fill="${c1}"/><circle cx="28.5" cy="17.2" r="7" fill="${c2}"/><circle cx="25.2" cy="27.2" r="7" fill="${c1}"/><circle cx="14.8" cy="27.2" r="7" fill="${c2}"/><circle cx="11.5" cy="17.2" r="7" fill="${c1}"/></g><circle cx="20" cy="19.5" r="4.6" fill="${ctr}"/></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
-const savePal = () => lsSet('pt_pal', JSON.stringify([...S.on]));
+function makeBlockTex(rgb) {
+  const c = rgbHex(rgb);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${c}"/><rect x="1.5" y="1.5" width="37" height="37" rx="4" fill="none" stroke="rgba(255,255,255,0.32)" stroke-width="2"/><rect x="0.5" y="0.5" width="39" height="39" fill="none" stroke="rgba(0,0,0,0.16)" stroke-width="1"/></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+function makeGroundTex(rgb) {
+  const c = rgbHex(rgb);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" fill="${c}"/><circle cx="10" cy="12" r="1.4" fill="rgba(0,0,0,0.07)"/><circle cx="29" cy="26" r="1.6" fill="rgba(255,255,255,0.12)"/><circle cx="26" cy="9" r="1.1" fill="rgba(0,0,0,0.06)"/></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+// ---- 路面、花朵与自定义色板初始化 ----
+const GACHA = new Set(['path-flower-meadow']);
+PAL.forEach(p => { p.lab = lab(p.rgb); p.gacha = GACHA.has(p.id); });
+
+const RAR_LABEL = { w: '白品', b: '蓝品杂交', p: '紫品杂交', g: '金品杂交' };
+const RAR_TAG = {
+  b: { txt: '蓝', cls: 't-blue' },
+  p: { txt: '紫', cls: 't-purp' },
+  g: { txt: '金', cls: 't-gold' }
+};
+const FLOWERS = RAW_FLOWERS.map(f => ({
+  ...f, kind: 'flower', lab: lab(f.rgb), tex: makeFlowerTex(f.rgb, f.bi, ORIG_GRASS_RGB)
+}));
+FLOWERS.forEach(f => PAL.push(f));
+const STATIC_PAL_LEN = PAL.length;
+
+function loadCustomList() {
+  try {
+    const raw = lsGet('pt_custom');
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.rgb) && x.rgb.length === 3)
+      .map(x => ({ id: x.id, name: x.name.slice(0, 16), rgb: x.rgb.map(Number), style: x.style === 'block' ? 'block' : 'flower' }));
+  } catch { return []; }
+}
+const CUSTOM = loadCustomList();
+function buildCustomEntry(item) {
+  return {
+    id: item.id, name: item.name, rgb: item.rgb.slice(), kind: 'custom',
+    style: item.style, lab: lab(item.rgb),
+    tex: item.style === 'block' ? makeBlockTex(item.rgb) : makeFlowerTex(item.rgb, null, GRASS_BASE.rgb)
+  };
+}
+CUSTOM.forEach(item => PAL.push(buildCustomEntry(item)));
+const saveCustom = () => lsSet('pt_custom', JSON.stringify(CUSTOM));
+
+const isValidPalId = id => PAL.some(p => p.id === id && p.kind !== 'grass');
+const freeRoads = () => new Set(PAL.filter(p => p.kind === 'road' && !p.gacha).map(p => p.id));
+const coreFlowers = () => new Set(FLOWERS.filter(f => f.core).map(f => f.id));
+const shopWhiteFlowers = () => new Set(FLOWERS.filter(f => f.rar === 'w' && (f.src === 'shop' || f.src === 'high' || f.src === 'quest')).map(f => f.id));
+
+function loadSavedSet(key, fallbackFn, allowFn) {
+  try {
+    const raw = lsGet(key);
+    if (!raw) return fallbackFn();
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return fallbackFn();
+    return new Set(arr.filter(id => allowFn(id)));
+  } catch { return fallbackFn(); }
+}
+const isRoadOrPrintId = id => BASE_PAL.some(p => p.id === id && p.kind !== 'grass');
+const isFlowerId = id => FLOWERS.some(f => f.id === id);
 
 // ---- 应用状态 ----
 const S = {
-  img: null, imgId: 0, crop: null, view: 'tile', on: loadSavedPal(),
+  img: null, imgId: 0, crop: null, view: 'tile',
+  matMode: 'road', flFilter: 'all',
+  roadOn: loadSavedSet('pt_pal', freeRoads, id => isRoadOrPrintId(id) || CUSTOM.some(c => c.id === id)),
+  flowerOn: loadSavedSet('pt_fl_pal', coreFlowers, isFlowerId),
+  on: null,
+  groundKey: 'grass', groundRgb: ORIG_GRASS_RGB.slice(),
   pix: null, res: null, tool: null, hist: [], redo: [],
   hl: null, comparing: false, editCache: new Map(),
   flipX: false, rot: 0, brushSize: 1,
@@ -49,6 +128,22 @@ const S = {
   lineTile: 'path-urban-asphalt', lineFill: 'grass', fieldFloor: 'path-urban-asphalt',
   lineKey: null, lineBase: null, lineMask: null, overlay: null
 };
+S.on = new Set(S.roadOn);
+
+function savePal() {
+  if (S.matMode === 'road') {
+    S.roadOn = new Set([...S.on].filter(id => !isFlowerId(id)));
+    lsSet('pt_pal', JSON.stringify([...S.roadOn]));
+  } else if (S.matMode === 'flower') {
+    S.flowerOn = new Set([...S.on].filter(isFlowerId));
+    lsSet('pt_fl_pal', JSON.stringify([...S.flowerOn]));
+  } else {
+    S.roadOn = new Set([...S.on].filter(id => !isFlowerId(id)));
+    S.flowerOn = new Set([...S.on].filter(isFlowerId));
+    lsSet('pt_pal', JSON.stringify([...S.roadOn]));
+    lsSet('pt_fl_pal', JSON.stringify([...S.flowerOn]));
+  }
+}
 
 const TEX = {};
 let texTimer;
@@ -57,21 +152,219 @@ const onTexLoad = () => {
   clearTimeout(texTimer);
   texTimer = setTimeout(draw, 30);
 };
-PAL.forEach(p => { const i = new Image(); i.onload = onTexLoad; i.src = p.tex; TEX[p.id] = i; });
+function loadTexEntry(p) {
+  const i = new Image(); i.onload = onTexLoad; i.src = p.tex; TEX[p.id] = i;
+}
+PAL.forEach(loadTexEntry);
 // 会「整片外圈长一条边」的路面（柏油路、花径砖路……）：格子中间铺 inner，外圈从 tex 上取边
 const INNER = {};
-PAL.forEach(p => { if (!p.inner) return; const i = new Image(); i.onload = onTexLoad; i.src = p.inner; INNER[p.id] = i; });
+BASE_PAL.forEach(p => { if (!p.inner) return; const i = new Image(); i.onload = onTexLoad; i.src = p.inner; INNER[p.id] = i; });
 
-// ---- 路面选择 ----
-function drawPal() {
-  const order = [...PAL.filter(p => p.kind === 'road' && !p.gacha), ...PAL.filter(p => p.gacha), ...PAL.filter(p => p.kind === 'print')];
-  $('pal').innerHTML = order.map(p => `<label class="${S.on.has(p.id) ? 'sel' : ''}" title="${p.name}${p.gacha ? '（要抽卡）' : ''}${p.edge ? '（连成片时游戏会在外圈自动加一圈边）' : ''}"><input type="checkbox" data-id="${p.id}" ${S.on.has(p.id) ? 'checked' : ''}>${p.gacha ? '<em class="tag">抽卡</em>' : ''}${p.edge ? '<em class="tag edge">边框</em>' : ''}<img src="${p.tex}" alt="">${p.name.replace(/路$|印花$/, '')}</label>`).join('');
+// ---- 路面 / 花朵 / 自定义色板渲染与交互 ----
+function flowerMatchesFilter(f) {
+  const ff = S.flFilter;
+  if (ff === 'all') return true;
+  if (ff === 'w-shop') return f.rar === 'w' && (f.src === 'shop' || f.src === 'high' || f.src === 'quest');
+  if (ff === 'w-islet') return f.rar === 'w' && (f.src === 'islet' || f.src === 'season');
+  return f.rar === ff;
 }
+function palBadge(p) {
+  if (p.kind === 'custom') return '<em class="tag t-cust">自定</em>';
+  if (p.kind === 'flower') {
+    if (p.rar !== 'w') { const t = RAR_TAG[p.rar]; return `<em class="tag ${t.cls}">${t.txt}</em>`; }
+    if (p.src === 'islet' || p.src === 'season') return '<em class="tag t-islet">星屿</em>';
+    if (p.src === 'high') return '<em class="tag t-high">高山</em>';
+    return '';
+  }
+  return `${p.gacha ? '<em class="tag">抽卡</em>' : ''}${p.edge ? '<em class="tag edge">边框</em>' : ''}`;
+}
+function palTip(p) {
+  if (p.kind === 'custom') return `${p.name}（自定义颜色 ${rgbHex(p.rgb)}）`;
+  if (p.kind === 'flower') return `${p.name}｜${RAR_LABEL[p.rar]}（${p.rec}）`;
+  return `${p.name}${p.gacha ? '（要抽卡）' : ''}${p.edge ? '（连成片时游戏会在外圈自动加一圈边）' : ''}`;
+}
+function drawCustomList() {
+  const el = $('custList');
+  if (!CUSTOM.length) { el.innerHTML = ''; return; }
+  el.innerHTML = CUSTOM.map(c => `<div class="cust-item" data-cid="${c.id}"><input type="color" value="${rgbHex(c.rgb)}" aria-label="修改 ${c.name} 颜色"><span>${c.name}</span><button type="button" class="sm" data-del="${c.id}" title="删除">×</button></div>`).join('');
+}
+function drawPal() {
+  [...$('matTabs').children].forEach(el => el.classList.toggle('on', el.dataset.mat === S.matMode));
+  $('roadBtns').hidden = S.matMode === 'flower';
+  $('flowerTools').hidden = S.matMode === 'road';
+  [...$('flFilter').children].forEach(el => el.classList.toggle('on', el.dataset.ff === S.flFilter));
+  const roads = [...BASE_PAL.filter(p => p.kind === 'road' && !p.gacha), ...BASE_PAL.filter(p => p.gacha), ...BASE_PAL.filter(p => p.kind === 'print')];
+  const flowers = FLOWERS.filter(flowerMatchesFilter);
+  const customs = PAL.slice(STATIC_PAL_LEN);
+  let order;
+  if (S.matMode === 'road') order = [...customs, ...roads];
+  else if (S.matMode === 'flower') order = [...customs, ...flowers];
+  else order = [...customs, ...roads, ...flowers];
+  $('pal').innerHTML = order.map(p => `<label class="${S.on.has(p.id) ? 'sel' : ''}" title="${palTip(p)}"><input type="checkbox" data-id="${p.id}" ${S.on.has(p.id) ? 'checked' : ''}>${palBadge(p)}<img src="${p.tex}" alt="">${p.kind === 'road' || p.kind === 'print' ? p.name.replace(/路$|印花$/, '') : p.name}</label>`).join('');
+  $('palHint').textContent = S.matMode === 'flower'
+    ? '提示：商店白花 11 色即可覆盖全部主色系；鼠标悬停每朵花可查看来源与杂交配方。'
+    : '标「抽卡」的要抽卡才有（花野栖居），默认不用。没解锁的路面取消勾选就不会用到（会自动记住你的选择）。印花是贴在草地上的图案，底色偏绿，默认不用。';
+  drawCustomList();
+}
+function refreshPalettePickers() {
+  drawPal();
+  if (typeof drawBrush === 'function') drawBrush();
+  if (typeof syncLineUI === 'function') syncLineUI();
+}
+function setMatMode(m) {
+  if (m === S.matMode) return;
+  savePal();
+  S.matMode = m;
+  const custOn = [...S.on].filter(id => CUSTOM.some(c => c.id === id));
+  if (m === 'road') {
+    S.on = new Set([...S.roadOn, ...custOn]);
+  } else if (m === 'flower') {
+    if (!S.flowerOn.size) S.flowerOn = coreFlowers();
+    S.on = new Set([...S.flowerOn, ...custOn]);
+  } else {
+    if (!S.flowerOn.size) S.flowerOn = coreFlowers();
+    S.on = new Set([...S.roadOn, ...S.flowerOn, ...custOn]);
+  }
+  refreshPalettePickers();
+  run();
+}
+$('matTabs').onclick = e => { const b = e.target.closest('button[data-mat]'); if (b) setMatMode(b.dataset.mat); };
 $('pal').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? S.on.add(id) : S.on.delete(id); savePal(); drawPal(); run(); });
-$('allRoad').onclick = () => { S.on = freeRoads(); savePal(); drawPal(); run(); };
+$('allRoad').onclick = () => {
+  if (S.matMode === 'mix') { BASE_PAL.forEach(p => { if (p.kind !== 'grass') S.on.delete(p.id); }); freeRoads().forEach(id => S.on.add(id)); }
+  else S.on = freeRoads();
+  savePal(); drawPal(); run();
+};
 $('addGacha').onclick = () => { GACHA.forEach(id => S.on.add(id)); savePal(); drawPal(); run(); };
 $('noRoad').onclick = () => { S.on.clear(); savePal(); drawPal(); run(); };
-$('withPrint').onclick = () => { PAL.filter(p => p.kind === 'print').forEach(p => S.on.add(p.id)); savePal(); drawPal(); run(); };
+$('withPrint').onclick = () => { BASE_PAL.filter(p => p.kind === 'print').forEach(p => S.on.add(p.id)); savePal(); drawPal(); run(); };
+$('flCore').onclick = () => {
+  FLOWERS.forEach(f => S.on.delete(f.id));
+  coreFlowers().forEach(id => S.on.add(id));
+  savePal(); drawPal(); run();
+};
+$('flShop').onclick = () => {
+  FLOWERS.forEach(f => S.on.delete(f.id));
+  shopWhiteFlowers().forEach(id => S.on.add(id));
+  savePal(); drawPal(); run();
+};
+$('flIslet').onclick = () => {
+  FLOWERS.filter(f => f.rar === 'w' && (f.src === 'islet' || f.src === 'season')).forEach(f => S.on.add(f.id));
+  savePal(); drawPal(); run();
+};
+$('flBlue').onclick = () => {
+  FLOWERS.filter(f => f.rar === 'b').forEach(f => S.on.add(f.id));
+  savePal(); drawPal(); run();
+};
+$('flHigh').onclick = () => {
+  FLOWERS.filter(f => f.rar === 'p' || f.rar === 'g').forEach(f => S.on.add(f.id));
+  savePal(); drawPal(); run();
+};
+$('flNone').onclick = () => {
+  FLOWERS.forEach(f => S.on.delete(f.id));
+  savePal(); drawPal(); run();
+};
+$('flFilter').onclick = e => {
+  const b = e.target.closest('button[data-ff]'); if (!b) return;
+  S.flFilter = b.dataset.ff; drawPal();
+};
+
+// ---- 自定义颜色增删改 ----
+function rebuildCustomPal() {
+  PAL.length = STATIC_PAL_LEN;
+  CUSTOM.forEach(item => {
+    const entry = buildCustomEntry(item);
+    PAL.push(entry);
+    loadTexEntry(entry);
+  });
+  if (S.brush >= PAL.length) S.brush = PAL.findIndex(p => p.kind === 'road');
+  if (S.over) {
+    for (let i = 0; i < S.over.length; i++) if (S.over[i] >= PAL.length) S.over[i] = -1;
+  }
+}
+$('addCust').onclick = () => {
+  const rgb = hexRgb($('custCol').value);
+  const rawName = $('custName').value.trim();
+  const name = rawName || `自定色 ${CUSTOM.length + 1}`;
+  const style = $('custStyle').value === 'block' ? 'block' : 'flower';
+  const id = 'cust-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5);
+  CUSTOM.push({ id, name, rgb, style });
+  saveCustom();
+  rebuildCustomPal();
+  S.on.add(id);
+  $('custName').value = '';
+  savePal();
+  refreshPalettePickers();
+  run();
+};
+$('custName').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('addCust').click(); } });
+$('custList').addEventListener('input', e => {
+  if (e.target.type !== 'color') return;
+  const row = e.target.closest('[data-cid]'); if (!row) return;
+  const item = CUSTOM.find(c => c.id === row.dataset.cid); if (!item) return;
+  item.rgb = hexRgb(e.target.value);
+  saveCustom();
+  rebuildCustomPal();
+  refreshPalettePickers();
+  later(run);
+});
+$('custList').addEventListener('click', e => {
+  const del = e.target.closest('button[data-del]'); if (!del) return;
+  const id = del.dataset.del;
+  const idx = CUSTOM.findIndex(c => c.id === id);
+  if (idx < 0) return;
+  CUSTOM.splice(idx, 1);
+  S.on.delete(id); S.roadOn.delete(id);
+  saveCustom();
+  rebuildCustomPal();
+  savePal();
+  refreshPalettePickers();
+  run();
+});
+$('onlyCust').onclick = () => {
+  if (!CUSTOM.length) { $('hov').textContent = '请先添加至少 1 个自定义颜色'; return; }
+  S.on = new Set(CUSTOM.map(c => c.id));
+  savePal(); drawPal(); run();
+};
+$('clearCust').onclick = () => {
+  if (!CUSTOM.length) return;
+  CUSTOM.forEach(c => { S.on.delete(c.id); S.roadOn.delete(c.id); });
+  CUSTOM.length = 0;
+  saveCustom();
+  rebuildCustomPal();
+  savePal();
+  refreshPalettePickers();
+  run();
+};
+
+// ---- 空地背景切换（草地 / 雪地 / 沙滩 / 泥土 / 自定义）----
+function setGround(key, customRgb) {
+  S.groundKey = key;
+  const preset = GROUNDS[key];
+  const rgb = preset ? preset.rgb.slice() : (customRgb ? customRgb.slice() : ORIG_GRASS_RGB.slice());
+  S.groundRgb = rgb;
+  GRASS_BASE.rgb = rgb.slice();
+  GRASS_BASE.lab = lab(rgb);
+  GRASS_BASE.name = preset ? preset.name : '自定义空地（不铺）';
+  GRASS_BASE.tex = key === 'grass' ? ORIG_GRASS_TEX : makeGroundTex(rgb);
+  loadTexEntry(GRASS_BASE);
+  // 同步更新所有花朵贴图的底色，使其与当前地面自然融合
+  FLOWERS.forEach(f => { f.tex = makeFlowerTex(f.rgb, f.bi, rgb); loadTexEntry(f); });
+  PAL.slice(STATIC_PAL_LEN).forEach(c => {
+    if (c.style !== 'block') { c.tex = makeFlowerTex(c.rgb, null, rgb); loadTexEntry(c); }
+  });
+  [...$('groundBtns').querySelectorAll('button[data-gr]')].forEach(b => b.classList.toggle('on', b.dataset.gr === key));
+  $('groundCol').value = rgbHex(rgb);
+  refreshPalettePickers();
+  run();
+}
+$('groundBtns').addEventListener('click', e => {
+  const b = e.target.closest('button[data-gr]'); if (!b) return;
+  setGround(b.dataset.gr);
+});
+$('groundCol').addEventListener('input', e => {
+  setGround('custom', hexRgb(e.target.value));
+});
 drawPal();
 
 // ---- 自动检测主体裁切框（裁掉黑边/信箱边与大面积纯色留白）----
@@ -288,8 +581,9 @@ function syncLineUI() {
   $('lineFillBtn').innerHTML = `<img src="${fp.tex}" alt=""><span>${isField ? '底板路面：' : '主体底色：'}</span><strong>${fp.name}</strong><em>${openF ? '收起 ▲' : '更换 ▾'}</em>`;
   $('lineTileBtn').setAttribute('aria-expanded', String(openL));
   $('lineFillBtn').setAttribute('aria-expanded', String(openF));
-  const rank = p => p.kind === 'grass' ? 0 : p.kind === 'road' ? (p.gacha ? 2 : 1) : 3;
-  const ordered = PAL.slice().sort((a, b) => rank(a) - rank(b));
+  const rank = p => p.kind === 'grass' ? 0 : p.kind === 'custom' ? 1 : p.kind === 'road' ? (p.gacha ? 3 : 2) : p.kind === 'flower' ? 4 : 5;
+  const visible = PAL.filter(p => p.kind === 'grass' || p.kind === 'custom' || (S.matMode === 'flower' ? p.kind === 'flower' : (S.matMode === 'road' ? (p.kind === 'road' || p.kind === 'print') : true)));
+  const ordered = visible.slice().sort((a, b) => rank(a) - rank(b));
   $('lineTileGrid').innerHTML = ordered.filter(p => p.kind !== 'grass').map(p => `<button type="button" data-pid="${p.id}" class="${p.id === S.lineTile ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
   $('lineFillGrid').innerHTML = ordered.map(p => `<button type="button" data-pid="${p.id}" class="${p.id === floorId ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
 }
@@ -749,9 +1043,10 @@ $('stage').addEventListener('wheel', e => {
 // ---- 画笔用的路面 ----
 S.brush = PAL.findIndex(p => p.kind === 'road');
 function drawBrush() {
-  const rank = p => p.kind === 'grass' ? 0 : p.kind === 'road' ? (p.gacha ? 2 : 1) : 3;
-  $('brush').innerHTML = PAL.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0])).map(([p, i]) => `<button type="button" data-b="${i}" class="${i === S.brush ? 'on' : ''}" title="${p.name}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
-  const p = PAL[S.brush]; $('cur').innerHTML = `<img src="${p.tex}" alt="">画笔：<strong>${p.name}</strong>`;
+  const rank = p => p.kind === 'grass' ? 0 : p.kind === 'custom' ? 1 : p.kind === 'road' ? (p.gacha ? 3 : 2) : p.kind === 'flower' ? 4 : 5;
+  const list = PAL.map((p, i) => [p, i]).filter(([p]) => p.kind === 'grass' || p.kind === 'custom' || (S.matMode === 'flower' ? p.kind === 'flower' : (S.matMode === 'road' ? (p.kind === 'road' || p.kind === 'print') : true)));
+  $('brush').innerHTML = list.sort((a, b) => rank(a[0]) - rank(b[0])).map(([p, i]) => `<button type="button" data-b="${i}" class="${i === S.brush ? 'on' : ''}" title="${palTip(p)}" aria-label="${p.name}"><img src="${p.tex}" alt=""></button>`).join('');
+  const p = PAL[S.brush] || PAL[0]; $('cur').innerHTML = `<img src="${p.tex}" alt="">画笔：<strong>${p.name}</strong>`;
 }
 $('brush').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.brush = +b.dataset.b; drawBrush(); if (!['brush', 'bucket', 'fill'].includes(S.tool)) setTool('brush'); else if (S.view !== 'tile') $('tabs').querySelector('[data-v=tile]').click(); };
 drawBrush();
@@ -1553,11 +1848,16 @@ function hlTip() {
   const p = PAL.find(x => x.id === S.hl);
   return p ? `当前高亮：${p.name}（再次点击材料清单可取消）` : '';
 }
+function isPureFlower(C) {
+  const used = C.filter(c => c.p.kind !== 'grass');
+  return used.length > 0 && used.every(c => c.p.kind === 'flower' || (c.p.kind === 'custom' && c.p.style !== 'block'));
+}
 function stats() {
-  const C = codes(), laid = C.filter(c => c.p.kind !== 'grass').reduce((s, c) => s + c.n, 0);
+  const C = codes(), used = C.filter(c => c.p.kind !== 'grass'), laid = used.reduce((s, c) => s + c.n, 0);
   const ovCnt = S.overlay ? S.overlay.reduce((s, o) => s + (o ? 1 : 0), 0) : 0;
   const ovHtml = ovCnt ? `<span>含绿茵印花 <strong>${ovCnt}</strong> 块</span>` : '';
-  $('stats').innerHTML = `<span>尺寸 <strong>${S.pix.W} × ${S.pix.H}</strong> 格</span><span>要铺 <strong>${laid}</strong> 块</span><span>用到 <strong>${C.filter(c => c.p.kind !== 'grass').length}</strong> 种路面</span>${ovHtml}`;
+  const flOnly = !ovCnt && isPureFlower(C);
+  $('stats').innerHTML = `<span>尺寸 <strong>${S.pix.W} × ${S.pix.H}</strong> 格</span><span>${flOnly ? '要种' : '要铺'} <strong>${laid}</strong> ${flOnly ? '朵' : '块'}</span><span>用到 <strong>${used.length}</strong> ${flOnly ? '种花' : '种路面'}</span>${ovHtml}`;
   $('list').innerHTML = C.map(c => `<button type="button" data-hl="${c.p.id}" class="${S.hl === c.p.id ? 'on' : ''}" title="点击高亮「${c.p.name}」的位置"><i>${c.c}</i><img src="${c.p.tex}" alt=""><span>${c.p.name} × ${c.n}</span></button>`).join('');
 }
 $('list').onclick = e => {
@@ -1873,7 +2173,8 @@ function renderPlan(hlId, planState) {
   const g = c.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
   g.fillStyle = '#1d2a1a'; g.font = 'bold 20px "Microsoft YaHei",sans-serif';
-  g.fillText(`地砖画施工图  ${W}×${H} 格（上方是北）`, m, 28);
+  const planTitle = (!S.overlay && isPureFlower(C)) ? '花海种植施工图' : '地砖画施工图';
+  g.fillText(`${planTitle}  ${W}×${H} 格（上方是北）`, m, 28);
   g.translate(0, 40);
   const doneRows = planState?.doneRows, guideRow = planState ? planState.guideRow : -1;
   S.res.forEach((p, i) => {
@@ -2050,6 +2351,8 @@ $('saveProj').onclick = () => {
     lineThick: S.lineThick, lineClean: $('lineClean').checked,
     lineStyle: S.lineStyle, fieldCorner: S.fieldCorner, fieldBase: S.fieldBase,
     lineTile: S.lineTile, lineFill: S.lineFill, fieldFloor: S.fieldFloor,
+    matMode: S.matMode, custom: CUSTOM.slice(),
+    groundKey: S.groundKey, groundRgb: S.groundRgb.slice(),
     gamut: $('gamut').checked, sepTone: $('sepTone').checked, lineart: $('lineart').checked,
     clean: $('clean').checked, clear: $('clear').checked,
     dither: $('dither').checked, grass: $('grass').checked,
@@ -2079,6 +2382,17 @@ $('projFile').onchange = async e => {
     S.flipX = !!proj.flipX; $('flipX').classList.toggle('on', S.flipX);
     S.rot = [0, 90, 180, 270].includes(proj.rot) ? proj.rot : 0;
     $('rot90').textContent = S.rot ? `旋转 ${S.rot}°` : '旋转 90°';
+    if (Array.isArray(proj.custom)) {
+      CUSTOM.length = 0;
+      proj.custom.forEach(x => {
+        if (x && typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.rgb) && x.rgb.length === 3) {
+          CUSTOM.push({ id: x.id, name: x.name.slice(0, 16), rgb: x.rgb.map(Number), style: x.style === 'block' ? 'block' : 'flower' });
+        }
+      });
+      saveCustom(); rebuildCustomPal();
+    }
+    if (proj.groundKey) setGround(proj.groundKey, Array.isArray(proj.groundRgb) ? proj.groundRgb : null);
+    S.matMode = ['road', 'flower', 'mix'].includes(proj.matMode) ? proj.matMode : 'road';
     S.mode = proj.mode === 'line' ? 'line' : 'color';
     S.lineSrc = ['auto', 'ink', 'edge'].includes(proj.lineSrc) ? proj.lineSrc : 'auto';
     $('lineSens').value = proj.lineSens ?? 50; $('lineSensV').textContent = $('lineSens').value;
@@ -2099,7 +2413,7 @@ $('projFile').onchange = async e => {
     $('dither').checked = !!proj.dither;
     $('grass').checked = proj.grass !== false;
     $('bg').checked = proj.bg !== false;
-    if (Array.isArray(proj.on)) { S.on = new Set(proj.on.filter(id => VALID_PAL_IDS.has(id))); savePal(); drawPal(); }
+    if (Array.isArray(proj.on)) { S.on = new Set(proj.on.filter(isValidPalId)); savePal(); refreshPalettePickers(); }
     loadImageUrl(proj.img, false, () => {
       S.crop = proj.crop || null;
       const W = +$('w').value, H = +$('h').value;

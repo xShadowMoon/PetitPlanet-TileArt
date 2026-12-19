@@ -150,6 +150,34 @@ try {
   assert.equal(await b.ev(`return document.getElementById('colorOpts').hidden`), false);
   assert.equal(await laid(), before); ok('线条画 / 线稿模式（路面块线条 + 绿茵白线印花自动拼接与底砖叠铺）');
 
+  // 种花花海模式（93 种官方花卉、品质筛选与快捷预设）+ 自定义颜色 + 空地背景切换
+  await click('[data-mat="flower"]');
+  assert.equal(await b.ev(`return document.getElementById('flowerTools').hidden`), false);
+  assert.equal(await b.ev(`return document.querySelectorAll('#pal label').length`), 93);
+  assert.ok((await b.ev(`return document.getElementById('stats').innerText`)).includes('要种'));
+  await click('[data-ff="g"]');
+  assert.equal(await b.ev(`return document.querySelectorAll('#pal label').length`), 7);
+  await click('[data-ff="all"]');
+  await click('#flBlue'); await click('#flHigh');
+  assert.ok((await b.ev(`return +document.getElementById('stats').innerText.match(/要种\\s*(\\d+)/)[1]`)) > 0);
+  await click('#flCore');
+  // 添加自定义颜色并切「仅用自定义色」，然后删除恢复
+  await b.ev(`document.getElementById('customFold').open = true; document.getElementById('custName').value = '测试花色'; document.getElementById('custCol').value = '#ff3366'`);
+  await click('#addCust');
+  assert.equal(await b.ev(`return document.querySelectorAll('#custList .cust-item').length`), 1);
+  await click('#onlyCust');
+  assert.ok((await b.ev(`return document.getElementById('list').innerText`)).includes('测试花色'));
+  await click('#clearCust');
+  assert.equal(await b.ev(`return document.querySelectorAll('#custList .cust-item').length`), 0);
+  // 空地背景切换（雪地 → 恢复草地）
+  await click('[data-gr="snow"]');
+  assert.ok((await b.ev(`return document.getElementById('list').innerText`)).includes('雪地'));
+  await click('[data-gr="grass"]');
+  // 切回地砖路面模式并恢复默认
+  await click('[data-mat="road"]');
+  await click('#allRoad');
+  assert.equal(await laid(), before); ok('种花花海（93种花按品质筛选）、自定义颜色与空地背景切换');
+
   // 游戏视角：按「一屏几格」放大画布，改格数跟着变，拖缩放条自动退出
   const cssW = () => b.ev(`return parseFloat(document.getElementById('cv').style.width)`);
   assert.equal(await b.ev(`return document.getElementById('gvBox').hidden`), true);

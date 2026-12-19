@@ -112,4 +112,23 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .tile-pick span{color:var(--mut);font-size:13px}
 .tile-pick strong{color:var(--ink)}
 .tile-pick em{margin-left:auto;font-style:normal;font-size:12px;color:var(--mut)}
-.brush[hidden]{display:none}
+.brush[hidden],#flowerTools[hidden],#roadBtns[hidden]{display:none}
+.mode-tabs.cols3{grid-template-columns:repeat(3,1fr)}
+.fl-tip{font-size:12px;line-height:1.45;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-left:3px solid var(--grass);border-radius:8px;padding:7px 9px;margin-bottom:8px}
+.pal .tag.t-high{background:#6d8c3e}
+.pal .tag.t-islet{background:#24938b}
+.pal .tag.t-blue{background:#3482d6}
+.pal .tag.t-purp{background:#8b56c8}
+.pal .tag.t-gold{background:#c98a18}
+.pal .tag.t-cust{background:#d45b86}
+.cust-add{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cust-add input[type=color],.ground-row input[type=color]{width:34px;height:34px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer;flex:none}
+.cust-add input[type=text]{flex:1;min-width:100px;font-size:14px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.cust-add select{font:inherit;font-size:13px;padding:6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.cust-list{display:flex;flex-direction:column;gap:4px;max-height:160px;overflow:auto}
+.cust-item{display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:8px;background:var(--card);border:1px solid var(--line);font-size:13px}
+.cust-item input[type=color]{width:26px;height:26px;padding:1px;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer;flex:none}
+.cust-item span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cust-item button{min-height:24px;padding:0 7px;font-size:12px}
+.ground-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
+.ground-row .lbl{font-size:13px;color:var(--mut)}

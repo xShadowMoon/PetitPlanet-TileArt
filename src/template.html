@@ -128,10 +128,61 @@
   <p class="hint" id="toolHint">选一个工具，然后在「像素图」或「地砖效果」里点或拖。魔棒点一下会去掉颜色相近、连在一起的一片；橡皮擦一格一格去掉；去多了用恢复笔涂回来。</p>
  </section>
  <section>
-  <h2><b>5</b>能用哪些路面</h2>
-  <div class="row" style="margin-bottom:8px"><button type="button" id="allRoad">全部可免费获取路面</button><button type="button" id="addGacha">加上抽卡路面</button><button type="button" id="withPrint">加上印花</button><button type="button" id="noRoad">全不选</button></div>
+  <h2><b>5</b>能用哪些路面 / 花朵</h2>
+  <div class="mode-tabs cols3" id="matTabs">
+   <button type="button" data-mat="road" class="on">地砖路面</button><button type="button" data-mat="flower">种花花海</button><button type="button" data-mat="mix">全部混用</button>
+  </div>
+  <div class="row" id="roadBtns" style="margin-bottom:8px">
+   <button type="button" id="allRoad">全部可免费获取路面</button><button type="button" id="addGacha">加上抽卡路面</button><button type="button" id="withPrint">加上印花</button><button type="button" id="noRoad">全不选</button>
+  </div>
+  <div id="flowerTools" hidden>
+   <div class="fl-tip">💡 花朵在<strong>地图上看不见</strong>，需走近或在<strong>建筑模式上帝视角</strong>欣赏。默认仅选商店可大量买的<strong>白品常驻花</strong>；星屿白花与蓝/紫/金杂交花数量稀少，请按库存勾选。</div>
+   <div class="row" style="margin-bottom:6px;gap:5px">
+    <button type="button" class="sm" id="flCore">商店白花(推荐11色)</button>
+    <button type="button" class="sm" id="flShop">全部商店白花</button>
+    <button type="button" class="sm" id="flIslet">＋星屿白花</button>
+    <button type="button" class="sm" id="flBlue">＋蓝品杂交</button>
+    <button type="button" class="sm" id="flHigh">＋紫/金杂交</button>
+    <button type="button" class="sm" id="flNone">清空花朵</button>
+   </div>
+   <div class="row fl-filter" id="flFilter" style="margin-bottom:8px;gap:4px">
+    <button type="button" class="sm on" data-ff="all">全部 93</button>
+    <button type="button" class="sm" data-ff="w-shop">白·商店</button>
+    <button type="button" class="sm" data-ff="w-islet">白·星屿</button>
+    <button type="button" class="sm" data-ff="b">蓝品</button>
+    <button type="button" class="sm" data-ff="p">紫品</button>
+    <button type="button" class="sm" data-ff="g">金品</button>
+   </div>
+  </div>
   <div class="pal" id="pal"></div>
-  <p class="hint">标「抽卡」的要抽卡才有（花野栖居），默认不用。没解锁的路面取消勾选就不会用到（会自动记住你的选择）。印花是贴在草地上的图案，底色偏绿，默认不用。</p>
+  <p class="hint" id="palHint">标「抽卡」的要抽卡才有（花野栖居），默认不用。没解锁的路面取消勾选就不会用到（会自动记住你的选择）。印花是贴在草地上的图案，底色偏绿，默认不用。</p>
+  <details class="fold" id="customFold">
+   <summary>＋ 自定义颜色 / 花朵（自定色板）</summary>
+   <div class="fold-body">
+    <div class="cust-add">
+     <input type="color" id="custCol" value="#ff6b9d" aria-label="选择颜色">
+     <input type="text" id="custName" maxlength="16" placeholder="名称，如 粉玫瑰 / 红花">
+     <select id="custStyle" aria-label="图标样式"><option value="flower">花朵</option><option value="block">色块</option></select>
+     <button type="button" class="sm pri" id="addCust">添加</button>
+    </div>
+    <div class="row" style="gap:5px">
+     <button type="button" class="sm" id="onlyCust">仅用自定义色</button>
+     <button type="button" class="sm" id="clearCust">清空自定义</button>
+    </div>
+    <div class="cust-list" id="custList"></div>
+    <p class="hint" style="margin:0">自定义颜色会自动保存在本机浏览器，可直接参与配色、画笔、施工图与工程文件导出。</p>
+   </div>
+  </details>
+  <div class="ground-row">
+   <span class="lbl">空地背景</span>
+   <div class="row" id="groundBtns" style="gap:4px">
+    <button type="button" class="sm on" data-gr="grass">草地</button>
+    <button type="button" class="sm" data-gr="snow">雪地</button>
+    <button type="button" class="sm" data-gr="sand">沙滩</button>
+    <button type="button" class="sm" data-gr="soil">泥土</button>
+    <input type="color" id="groundCol" value="#7fbf4d" title="自定义空地背景颜色" aria-label="自定义空地背景颜色">
+   </div>
+  </div>
  </section>
  <section>
   <h2><b>6</b>手动改格子</h2>
@@ -190,6 +241,7 @@
 </main>
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle"><div class="box"><div class="mhead"><div><strong id="mtitle">长按或右键图片保存</strong><div class="hint" id="msub" style="margin:2px 0 0">已尝试自动下载；若未触发，可长按或右键下方图片保存</div></div><button type="button" id="mclose" class="sm">关闭</button></div><div class="mbody"><img id="mimg" alt="生成的图片"><pre id="mtxt" hidden></pre></div></div></div>
 <script type="application/json" id="palette">__PALETTE__</script>
+<script type="application/json" id="flowers">__FLOWERS__</script>
 <script type="text/plain" id="sampleImg">__SAMPLE__</script>
 <script>
 {

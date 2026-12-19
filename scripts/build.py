@@ -13,6 +13,8 @@ SRC = ROOT / 'src'
 
 palette = json.loads((SRC / 'palette.json').read_text(encoding='utf-8'))
 palette_json = json.dumps(palette, ensure_ascii=False).replace('<', '\\u003c')
+flowers = json.loads((SRC / 'flowers.json').read_text(encoding='utf-8'))
+flowers_json = json.dumps(flowers, ensure_ascii=False).replace('<', '\\u003c')
 sample_b64 = base64.b64encode((SRC / 'sample.jpg').read_bytes()).decode('ascii')
 sample_uri = f'data:image/jpeg;base64,{sample_b64}'
 style = (SRC / 'style.css').read_text(encoding='utf-8').strip()
@@ -23,6 +25,7 @@ html = (SRC / 'template.html').read_text(encoding='utf-8')
 for token, value in [
     ('/*__STYLE__*/', style),
     ('__PALETTE__', palette_json),
+    ('__FLOWERS__', flowers_json),
     ('__SAMPLE__', sample_uri),
     ('/*__COLOR_JS__*/', color_js),
     ('/*__APP_JS__*/', app_js),
