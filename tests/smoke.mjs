@@ -100,13 +100,13 @@ try {
   await click('#resetCrop'); assert.equal(await b.ev(`return document.getElementById('h').value`), '32'); ok('快捷尺寸与紧贴主体裁剪');
   await click('#dither'); assert.ok(await laid() > 0); await click('#dither'); ok('抖动开关');
 
-  // 近看也清楚：路面种类只会更少，关掉后恢复
+  // 近看也清楚：默认关闭以保细节，打开后路面种类不增反减，关掉恢复
   const kinds = () => b.ev(`return document.querySelectorAll('#list button').length`);
   await click('[data-v=tile]');
-  assert.equal(await b.ev(`return document.getElementById('clear').checked`), true);
-  const k1 = await kinds();
-  await click('#clear'); assert.ok(await laid() > 0); const k0 = await kinds(); assert.ok(k1 <= k0);
-  await click('#clear'); assert.equal(await kinds(), k1); ok('近看也清楚（默认打开）');
+  assert.equal(await b.ev(`return document.getElementById('clear').checked`), false);
+  const k0 = await kinds();
+  await click('#clear'); assert.ok(await laid() > 0); const k1 = await kinds(); assert.ok(k1 <= k0);
+  await click('#clear'); assert.equal(await kinds(), k0); ok('近看也清楚（默认关闭，可按需开启）');
 
   // 游戏视角：按「一屏几格」放大画布，改格数跟着变，拖缩放条自动退出
   const cssW = () => b.ev(`return parseFloat(document.getElementById('cv').style.width)`);

@@ -662,8 +662,8 @@ function paint(i, prev) {
 
 // ---- 第二步：换成游戏路面（色域适配 + CIEDE2000 + 增量贪心删色 + 去噪）----
 const GRASS = PAL.find(p => p.kind === 'grass');
-// 近看也清楚：花纹乱的路面（棋格的大圆圈、星石……）在游戏里很抢眼，颜色差不多时优先用素一点的
-const BUSY_PEN = 12;
+// 近看也清楚：颜色非常接近时轻微优先选素一点的路面，不误杀蓝/粉等独有色相
+const BUSY_PEN = 3.5;
 const clearDist = (l, p) => { const d = Math.sqrt(de2000sq(l, p.lab)) + BUSY_PEN * (p.busy || 0); return d * d; };
 const nearestClear = (l, set) => {
   let b = 0, bd = 1e18;
@@ -694,15 +694,16 @@ function mapLab(P, candPool) {
     const l = P.pl[i];
     if (P.empty[i]) { out[i] = l; continue; }
     const t = Math.max(0, Math.min(1, (l[0] - lo) / span));
-    const Lm = l[0] * 0.2 + (mLo + t * mSpan) * 0.8;
+    const Lm = l[0] * 0.25 + (mLo + t * mSpan) * 0.75;
+    // 保留浅粉/浅蓝/肤色的色度不掉灰，仅对超高饱和色做温和收敛
     const C = Math.hypot(l[1], l[2]);
-    const scC = C < 1e-3 ? 1 : (0.78 + 0.22 * Math.min(1, 28 / C));
+    const scC = C <= 32 ? 1 : (0.82 + 0.18 * (32 / C));
     out[i] = [Lm, l[1] * scC, l[2] * scC];
   }
   return out;
 }
-// 「近看也清楚」：选出的路面之间色差至少要有这么大，避免一堆相近的棕色在游戏里糊成一片
-const CLEAR_SEP = 10;
+// 「近看也清楚」：只合并几乎分不清的孪生近色，保留白发/灰影/浅肤色等必要层次
+const CLEAR_SEP = 5;
 function choosePool(P, L, pool) {
   const K = +$('k').value, clear = $('clear').checked;
   const sep = (a, b) => Math.sqrt(de2000sq(a.lab, b.lab));
@@ -738,8 +739,6 @@ function choosePool(P, L, pool) {
   for (let n = 0; n < N; n++) updatePix(n);
   let aliveCount = M;
   const use = new Int32Array(M), delta = new Float64Array(M);
-  // 近看也清楚：花纹乱的路面（棋格、星石……）删起来代价打折，更容易被删掉
-  const keepW = pool.map(p => clear ? 1 - 0.6 * (p.busy || 0) : 1);
   const closestPair = () => {
     let pa = -1, pb = -1, pd = 1e9;
     for (let a = 0; a < M; a++) if (alive[a]) for (let b = a + 1; b < M; b++) if (alive[b]) { const d = sep(pool[a], pool[b]); if (d < pd) { pd = d; pa = a; pb = b; } }
@@ -761,8 +760,7 @@ function choosePool(P, L, pool) {
     for (const j of cands) {
       if (!alive[j]) continue;
       if (use[j] === 0) { best = j; break; }
-      const cost = delta[j] * keepW[j];
-      if (cost < bestCost) { bestCost = cost; best = j; }
+      if (delta[j] < bestCost) { bestCost = delta[j]; best = j; }
     }
     alive[best] = 0; aliveCount--;
     for (let n = 0; n < N; n++) if (b1[n] === best || b2[n] === best) updatePix(n);
@@ -822,40 +820,30 @@ function toTiles(P, keepPool) {
   S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
   return out;
 }
-// 近看也清楚：孤零零的单格并进旁边最多的那种路面。
-// 游戏里每块碎片外圈都会长边，碎块一多满屏都是线；并掉之后色块更大，近看也认得出。
+// 近看也清楚：只合并中大图里的低反差孤立单格，绝不吞并眼睛/发卡/高反差细节，也不把轮廓并成草地
 function mergeSmallBlocks(out, P) {
-  const { W, H } = P, N = W * H, comp = new Int32Array(N).fill(-1);
-  const comps = [];
-  for (let i = 0; i < N; i++) {
-    if (comp[i] >= 0 || P.empty[i]) continue;
-    const cells = [i]; comp[i] = comps.length;
-    for (let k = 0; k < cells.length; k++) {
-      const c = cells[k], x = c % W, y = (c / W) | 0;
-      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-        const q = ny * W + nx;
-        if (comp[q] < 0 && !P.empty[q] && out[q] === out[i]) { comp[q] = comps.length; cells.push(q); }
-      }
+  const { W, H } = P;
+  if (Math.min(W, H) < 36) return;
+  const snap = out.slice(), grass = GRASS;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (P.empty[i] || snap[i] === grass) continue;
+    // 原图局部反差高（如眼睛高光、发卡、细轮廓）直接保留
+    if (P.sal[i] > 22) continue;
+    const cur = snap[i], cnt = new Map();
+    let hasSame = false;
+    for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const q = ny * W + nx;
+      if (P.empty[q] || snap[q] === grass) continue;
+      if (snap[q] === cur) { hasSame = true; break; }
+      cnt.set(snap[q], (cnt.get(snap[q]) || 0) + 1);
     }
-    comps.push(cells);
-  }
-  const snap = out.slice();
-  for (const cells of comps) {
-    if (cells.length > 1) continue;
-    const id = comp[cells[0]], cnt = new Map();
-    for (const c of cells) {
-      const x = c % W, y = (c / W) | 0;
-      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-        const q = ny * W + nx;
-        if (comp[q] === id) continue;
-        cnt.set(snap[q], (cnt.get(snap[q]) || 0) + 1);
-      }
-    }
+    if (hasSame) continue;
     let best = null, bn = 0;
     for (const [p, n] of cnt) if (n > bn) { bn = n; best = p; }
-    if (best) for (const c of cells) out[c] = best;
+    // 至少 2 个同类非草地邻居，且与目标色差不大时才合并，防止抹掉醒目小细节
+    if (best && bn >= 2 && de2000sq(cur.lab, best.lab) <= 144) out[i] = best;
   }
 }
 
@@ -1372,7 +1360,7 @@ $('saveProj').onclick = () => {
     w: S.pix.W, h: S.pix.H, k: +$('k').value, det: +$('det').value,
     bri: +$('bri').value, con: +$('con').value, sat: +$('sat').value,
     flipX: S.flipX, rot: S.rot,
-    gamut: $('gamut').checked, clean: $('clean').checked,
+    gamut: $('gamut').checked, clean: $('clean').checked, clear: $('clear').checked,
     dither: $('dither').checked, grass: $('grass').checked,
     bg: $('bg').checked, tol: +$('tol').value,
     on: [...S.on], mask: rleEnc(S.mask), over: rleEnc(S.over)
@@ -1402,6 +1390,7 @@ $('projFile').onchange = async e => {
     $('rot90').textContent = S.rot ? `旋转 ${S.rot}°` : '旋转 90°';
     $('gamut').checked = proj.gamut !== false;
     $('clean').checked = proj.clean !== false;
+    $('clear').checked = !!proj.clear;
     $('dither').checked = !!proj.dither;
     $('grass').checked = proj.grass !== false;
     $('bg').checked = proj.bg !== false;
