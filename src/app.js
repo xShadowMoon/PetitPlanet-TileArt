@@ -249,7 +249,7 @@ $('sizePresets').onclick = e => {
   run();
 };
 $('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
-['bg', 'dither', 'grass', 'gamut', 'clean', 'clear'].forEach(id => $(id).onchange = run);
+['bg', 'dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear'].forEach(id => $(id).onchange = run);
 $('grid').onchange = () => S.img && draw();
 $('mini').onchange = () => S.img && drawMinimap();
 $('cropSubject').onclick = () => {
@@ -305,10 +305,67 @@ function applyToneAdjust(d, bri, con, sat) {
     d[i] = clamp255(r); d[i + 1] = clamp255(g); d[i + 2] = clamp255(b);
   }
 }
+// 子像素级外围背景检测：在每格求平均前先把外围背景与 1-2px 抗锯齿毛边隔离开，避免亮绿/亮蓝底串色成外圈杂点
+function detectSubBg(d, SW, SH, tol) {
+  const edge = [];
+  for (let x = 0; x < SW; x++) { edge.push(x); if (SH > 1) edge.push((SH - 1) * SW + x); }
+  for (let y = 1; y < SH - 1; y++) { edge.push(y * SW); if (SW > 1) edge.push(y * SW + SW - 1); }
+  let best = null;
+  for (const shift of [0, 8]) {
+    const cnt = new Map();
+    for (const idx of edge) {
+      const p = idx * 4; if (d[p + 3] < 128) continue;
+      const k = `${Math.min(255, d[p] + shift) >> 4},${Math.min(255, d[p + 1] + shift) >> 4},${Math.min(255, d[p + 2] + shift) >> 4}`;
+      let bk = cnt.get(k); if (!bk) { bk = [0, 0, 0, 0]; cnt.set(k, bk); }
+      bk[0] += d[p]; bk[1] += d[p + 1]; bk[2] += d[p + 2]; bk[3]++;
+    }
+    for (const bk of cnt.values()) if (!best || bk[3] > best[3]) best = bk;
+  }
+  if (!best || best[3] <= edge.length * 0.35) return null;
+  const mr = best[0] / best[3], mg = best[1] / best[3], mb = best[2] / best[3];
+  const ref = lab([mr, mg, mb]);
+  const T2 = Math.max(tol + 4, 16) ** 2;
+  const fastR2 = Math.min(40, tol * 2 + 8) ** 2;
+  const isBg = idx => {
+    const p = idx * 4;
+    if (d[p + 3] < 128) return true;
+    const dr = d[p] - mr, dg = d[p + 1] - mg, db = d[p + 2] - mb;
+    const r2 = dr * dr + dg * dg + db * db;
+    if (r2 < fastR2) return true;
+    if (r2 > 22500) return false;
+    return d2(labI(d[p], d[p + 1], d[p + 2]), ref) < T2;
+  };
+  const N = SW * SH, subBg = new Uint8Array(N), q = new Int32Array(N);
+  let head = 0, tail = 0;
+  for (const idx of edge) if (!subBg[idx] && isBg(idx)) { subBg[idx] = 1; q[tail++] = idx; }
+  while (head < tail) {
+    const i = q[head++], x = i % SW, y = (i / SW) | 0;
+    if (x > 0) { const j = i - 1; if (!subBg[j] && isBg(j)) { subBg[j] = 1; q[tail++] = j; } }
+    if (x + 1 < SW) { const j = i + 1; if (!subBg[j] && isBg(j)) { subBg[j] = 1; q[tail++] = j; } }
+    if (y > 0) { const j = i - SW; if (!subBg[j] && isBg(j)) { subBg[j] = 1; q[tail++] = j; } }
+    if (y + 1 < SH) { const j = i + SW; if (!subBg[j] && isBg(j)) { subBg[j] = 1; q[tail++] = j; } }
+  }
+  // 标记紧贴背景的 1~2px 抗锯齿过渡圈（2 / 3），求前景均值时优先跳过它们
+  for (let ring = 1; ring <= 2; ring++) {
+    for (let y = 0; y < SH; y++) {
+      const row = y * SW;
+      for (let x = 0; x < SW; x++) {
+        const i = row + x; if (subBg[i]) continue;
+        if ((x > 0 && subBg[i - 1] === ring) || (x + 1 < SW && subBg[i + 1] === ring) ||
+            (y > 0 && subBg[i - SW] === ring) || (y + 1 < SH && subBg[i + SW] === ring)) {
+          subBg[i] = ring + 1;
+        }
+      }
+    }
+  }
+  return subBg;
+}
+
 function basePix(W, H) {
   const c = cropBox(), det = +$('det').value / 100;
   const bri = +$('bri').value, con = +$('con').value, sat = +$('sat').value;
-  const key = [W, H, S.imgId, JSON.stringify(S.crop), det, bri, con, sat, S.flipX, S.rot].join('|');
+  const useBg = $('bg').checked, tol = useBg ? +$('tol').value : 0, lineart = $('lineart').checked;
+  const key = [W, H, S.imgId, JSON.stringify(S.crop), det, bri, con, sat, S.flipX, S.rot, useBg, tol, lineart].join('|');
   if (S.baseKey === key) return S.base;
   const k = Math.max(4, Math.min(10, Math.floor(Math.sqrt(1.6e6 / (W * H))))), SW = W * k, SH = H * k;
   const cv = document.createElement('canvas'); cv.width = SW; cv.height = SH;
@@ -316,18 +373,39 @@ function basePix(W, H) {
   drawTransformedSource(g, c, SW, SH);
   const imgData = g.getImageData(0, 0, SW, SH), d = imgData.data;
   applyToneAdjust(d, bri, con, sat);
-  const N = W * H, mean = new Array(N), al = new Float32Array(N), kk = k * k;
+  const subBg = useBg ? detectSubBg(d, SW, SH, tol) : null;
+  const N = W * H, mean = new Array(N), al = new Float32Array(N), cellBg = new Uint8Array(N), kk = k * k;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let r = 0, gg = 0, b = 0, a = 0;
+    let fr = 0, fg = 0, fb = 0, fn = 0, pr = 0, pg = 0, pb = 0, pn = 0, br = 0, bgc = 0, bb = 0, bn = 0;
     for (let v = 0; v < k; v++) {
-      let idx = ((y * k + v) * SW + x * k) * 4;
-      for (let u = 0; u < k; u++, idx += 4) {
+      let sIdx = (y * k + v) * SW + x * k, idx = sIdx * 4;
+      for (let u = 0; u < k; u++, sIdx++, idx += 4) {
         const A = d[idx + 3]; r += d[idx] * A; gg += d[idx + 1] * A; b += d[idx + 2] * A; a += A;
+        if (subBg && A >= 128) {
+          const sb = subBg[sIdx];
+          if (sb === 1) { br += d[idx]; bgc += d[idx + 1]; bb += d[idx + 2]; bn++; }
+          else {
+            fr += d[idx]; fg += d[idx + 1]; fb += d[idx + 2]; fn++;
+            if (sb === 0) { pr += d[idx]; pg += d[idx + 1]; pb += d[idx + 2]; pn++; }
+          }
+        }
       }
     }
     const i = y * W + x;
-    mean[i] = a > 0 ? [r / a, gg / a, b / a] : [0, 0, 0];
     al[i] = a / kk;
+    if (subBg && bn > 0) {
+      if (fn < kk * 0.42) {
+        // 背景占比过半：取背景色，交由 pixelate 干净去背（同时保留恢复笔颜色）
+        mean[i] = [br / bn, bgc / bn, bb / bn]; cellBg[i] = 1;
+      } else if (pn >= 3) {
+        mean[i] = [pr / pn, pg / pn, pb / pn];
+      } else {
+        mean[i] = [fr / fn, fg / fn, fb / fn];
+      }
+    } else {
+      mean[i] = a > 0 ? [r / a, gg / a, b / a] : [0, 0, 0];
+    }
   }
   const ml = mean.map(lab), px = new Array(N);
   const nbAvg = (arr, x, y, out) => {
@@ -337,7 +415,7 @@ function basePix(W, H) {
       for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue;
         const X = x + dx; if (X < 0 || X >= W) continue;
-        const j = Y * W + X; if (!al[j]) continue;
+        const j = Y * W + X; if (!al[j] || cellBg[j]) continue;
         const l = arr[j]; s0 += l[0]; s1 += l[1]; s2 += l[2]; n++;
       }
     }
@@ -352,18 +430,26 @@ function basePix(W, H) {
     const i = y * W + x;
     if (!al[i]) { px[i] = { rgb: [0, 0, 0], a: 0 }; continue; }
     let rgb = mean[i];
-    if (det > 0) {
+    if (det > 0 && !cellBg[i]) {
       const bg = nbAvg(ml, x, y, bgBuf) ? bgBuf : ml[i];
       let sn = 0;
-      for (let v = 0; v < k; v++) {
-        let q = ((y * k + v) * SW + x * k) * 4;
-        for (let u = 0; u < k; u++, q += 4) {
-          if (d[q + 3] >= 128) {
+      const collect = skipFringe => {
+        sn = 0;
+        for (let v = 0; v < k; v++) {
+          let sIdx = (y * k + v) * SW + x * k, q = sIdx * 4;
+          for (let u = 0; u < k; u++, sIdx++, q += 4) {
+            if (d[q + 3] < 128) continue;
+            if (subBg) {
+              const sb = subBg[sIdx];
+              if (sb === 1 || (skipFringe && sb > 1)) continue;
+            }
             const l = labI(d[q], d[q + 1], d[q + 2]);
             subL[sn] = l[0]; subA[sn] = l[1]; subB[sn] = l[2]; subQ[sn] = q; sn++;
           }
         }
-      }
+      };
+      collect(true);
+      if (subBg && sn <= 3) collect(false);
       if (sn > 3) {
         const m0 = ml[i][0], m1 = ml[i][1], m2 = ml[i][2];
         let aIdx = 0, maxD = -1;
@@ -398,8 +484,10 @@ function basePix(W, H) {
         if (abL * abL + abA * abA + abB * abB > 225) {
           const scA = Math.hypot(AL - bg[0], AA - bg[1], AB - bg[2]) + 0.42 * Math.max(0, bg[0] - AL);
           const scB = Math.hypot(BL - bg[0], BA - bg[1], BB - bg[2]) + 0.42 * Math.max(0, bg[0] - BL);
-          const pickG = scA >= scB ? 0 : 1, pickCnt = pickG === 0 ? ca : cb;
-          if (pickCnt / sn >= fmin && pickCnt > 0) {
+          const pickG = scA >= scB ? 0 : 1, pickCnt = pickG === 0 ? ca : cb, pickL = pickG === 0 ? AL : BL;
+          // 细线稿增强：亮底上的极细黑线（ΔL > 30）哪怕只占 8% 面积也保住轮廓
+          const effFmin = (lineart && (bg[0] - pickL) > 30) ? Math.min(fmin, 0.08) : fmin;
+          if (pickCnt / sn >= effFmin && pickCnt > 0) {
             let sr = 0, sg = 0, sb = 0;
             for (let s = 0; s < sn; s++) if (grp[s] === pickG) { const q = subQ[s]; sr += d[q]; sg += d[q + 1]; sb += d[q + 2]; }
             rgb = [sr / pickCnt, sg / pickCnt, sb / pickCnt];
@@ -412,7 +500,7 @@ function basePix(W, H) {
   const pl = px.map(p => lab(p.rgb)), sal = new Float32Array(N);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
-    sal[i] = (al[i] && nbAvg(pl, x, y, bgBuf)) ? Math.sqrt(d2(pl[i], bgBuf)) : 0;
+    sal[i] = (al[i] && !cellBg[i] && nbAvg(pl, x, y, bgBuf)) ? Math.sqrt(d2(pl[i], bgBuf)) : 0;
   }
   S.baseKey = key; S.base = { px, sal, pl };
   return S.base;
@@ -676,28 +764,45 @@ const nearest = (l, set) => {
   return [b, bd];
 };
 function mapLab(P, candPool) {
-  if (!$('gamut').checked) return P.pl;
+  const useGamut = $('gamut').checked, useSep = $('sepTone').checked;
+  if (!useGamut && !useSep) return P.pl;
   const fgL = [];
   for (let i = 0; i < P.pl.length; i++) if (!P.empty[i]) fgL.push(P.pl[i][0]);
   if (fgL.length < 12) return P.pl;
   const roads = candPool.filter(p => p.kind !== 'grass');
   if (roads.length < 2) return P.pl;
   fgL.sort((a, b) => a - b);
-  const lo = fgL[Math.floor(fgL.length * 0.02)], hi = fgL[Math.floor(fgL.length * 0.98)];
+  const nL = fgL.length, lo = fgL[Math.floor(nL * 0.02)], hi = fgL[Math.floor(nL * 0.98)];
   const span = hi - lo;
-  if (span < 12) return P.pl;
+  if (span < 6) return P.pl;
   let tLo = 100, tHi = 0;
   for (const p of roads) { if (p.lab[0] < tLo) tLo = p.lab[0]; if (p.lab[0] > tHi) tHi = p.lab[0]; }
   const mLo = Math.max(0, tLo - 3), mHi = Math.min(100, tHi + 3), mSpan = mHi - mLo;
+  const rankOf = v => {
+    let a = 0, b = nL;
+    while (a < b) { const m = (a + b) >> 1; if (fgL[m] < v) a = m + 1; else b = m; }
+    const loI = a; b = nL;
+    while (a < b) { const m = (a + b) >> 1; if (fgL[m] <= v) a = m + 1; else b = m; }
+    return (loI + a - 1) * 0.5 / Math.max(1, nL - 1);
+  };
   const out = new Array(P.pl.length);
   for (let i = 0; i < P.pl.length; i++) {
     const l = P.pl[i];
     if (P.empty[i]) { out[i] = l; continue; }
-    const t = Math.max(0, Math.min(1, (l[0] - lo) / span));
-    const Lm = l[0] * 0.25 + (mLo + t * mSpan) * 0.75;
-    // 保留浅粉/浅蓝/肤色的色度不掉灰，仅对超高饱和色做温和收敛
+    const tLin = Math.max(0, Math.min(1, (l[0] - lo) / span));
+    const rank = useSep ? rankOf(l[0]) : tLin;
+    let Lm;
+    if (useGamut) {
+      // 近似色拉开：混入 40% 亮度分位排名（CDF），给像素密集的相近浅色区分配更多色阶
+      const t = useSep ? (tLin * 0.6 + rank * 0.4) : tLin;
+      Lm = l[0] * 0.25 + (mLo + t * mSpan) * 0.75;
+    } else {
+      Lm = l[0] * 0.72 + (lo + rank * span) * 0.28;
+    }
     const C = Math.hypot(l[1], l[2]);
-    const scC = C <= 32 ? 1 : (0.82 + 0.18 * (32 / C));
+    let scC;
+    if (useSep && C < 24) scC = 1.15;
+    else scC = C <= 32 ? 1 : (0.82 + 0.18 * (32 / C));
     out[i] = [Lm, l[1] * scC, l[2] * scC];
   }
   return out;
@@ -1360,7 +1465,8 @@ $('saveProj').onclick = () => {
     w: S.pix.W, h: S.pix.H, k: +$('k').value, det: +$('det').value,
     bri: +$('bri').value, con: +$('con').value, sat: +$('sat').value,
     flipX: S.flipX, rot: S.rot,
-    gamut: $('gamut').checked, clean: $('clean').checked, clear: $('clear').checked,
+    gamut: $('gamut').checked, sepTone: $('sepTone').checked, lineart: $('lineart').checked,
+    clean: $('clean').checked, clear: $('clear').checked,
     dither: $('dither').checked, grass: $('grass').checked,
     bg: $('bg').checked, tol: +$('tol').value,
     on: [...S.on], mask: rleEnc(S.mask), over: rleEnc(S.over)
@@ -1389,6 +1495,8 @@ $('projFile').onchange = async e => {
     S.rot = [0, 90, 180, 270].includes(proj.rot) ? proj.rot : 0;
     $('rot90').textContent = S.rot ? `旋转 ${S.rot}°` : '旋转 90°';
     $('gamut').checked = proj.gamut !== false;
+    $('sepTone').checked = proj.sepTone !== false;
+    $('lineart').checked = proj.lineart !== false;
     $('clean').checked = proj.clean !== false;
     $('clear').checked = !!proj.clear;
     $('dither').checked = !!proj.dither;

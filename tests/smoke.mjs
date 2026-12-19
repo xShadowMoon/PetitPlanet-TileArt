@@ -90,9 +90,11 @@ try {
   await click('#resetAdj');
   assert.equal(await b.ev(`return document.getElementById('bri').value`), '0'); ok('画面微调与翻转旋转');
 
-  // 抖动、色域适配、杂点清理、快捷尺寸、紧贴裁剪、网格线、材料高亮、主题切换
+  // 抖动、色域适配、近似色拉开、细线稿增强、杂点清理、快捷尺寸、紧贴裁剪、网格线、材料高亮、主题切换
   await click('#gamut'); assert.ok(await laid() > 0); await click('#gamut');
-  await click('#clean'); assert.ok(await laid() > 0); await click('#clean'); ok('色域适配与杂点清理');
+  await click('#sepTone'); assert.ok(await laid() > 0); await click('#sepTone');
+  await click('#lineart'); assert.ok(await laid() > 0); await click('#lineart');
+  await click('#clean'); assert.ok(await laid() > 0); await click('#clean'); ok('色域适配、近似色拉开、细线稿增强与杂点清理');
   await click('[data-sz="64"]');
   assert.equal(await b.ev(`return document.getElementById('w').value`), '64');
   await set('w', 32);
