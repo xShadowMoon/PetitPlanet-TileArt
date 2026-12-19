@@ -54,11 +54,14 @@ const onTexLoad = () => {
   texTimer = setTimeout(draw, 30);
 };
 PAL.forEach(p => { const i = new Image(); i.onload = onTexLoad; i.src = p.tex; TEX[p.id] = i; });
+// 会「整片外圈长一条边」的路面（柏油路、花径砖路……）：格子中间铺 inner，外圈从 tex 上取边
+const INNER = {};
+PAL.forEach(p => { if (!p.inner) return; const i = new Image(); i.onload = onTexLoad; i.src = p.inner; INNER[p.id] = i; });
 
 // ---- 路面选择 ----
 function drawPal() {
   const order = [...PAL.filter(p => p.kind === 'road' && !p.gacha), ...PAL.filter(p => p.gacha), ...PAL.filter(p => p.kind === 'print')];
-  $('pal').innerHTML = order.map(p => `<label class="${S.on.has(p.id) ? 'sel' : ''}" title="${p.name}${p.gacha ? '（要抽卡）' : ''}"><input type="checkbox" data-id="${p.id}" ${S.on.has(p.id) ? 'checked' : ''}>${p.gacha ? '<em class="tag">抽卡</em>' : ''}<img src="${p.tex}" alt="">${p.name.replace(/路$|印花$/, '')}</label>`).join('');
+  $('pal').innerHTML = order.map(p => `<label class="${S.on.has(p.id) ? 'sel' : ''}" title="${p.name}${p.gacha ? '（要抽卡）' : ''}${p.edge ? '（连成片时游戏会在外圈自动加一圈边）' : ''}"><input type="checkbox" data-id="${p.id}" ${S.on.has(p.id) ? 'checked' : ''}>${p.gacha ? '<em class="tag">抽卡</em>' : ''}${p.edge ? '<em class="tag edge">边框</em>' : ''}<img src="${p.tex}" alt="">${p.name.replace(/路$|印花$/, '')}</label>`).join('');
 }
 $('pal').addEventListener('change', e => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? S.on.add(id) : S.on.delete(id); savePal(); drawPal(); run(); });
 $('allRoad').onclick = () => { S.on = freeRoads(); savePal(); drawPal(); run(); };
@@ -246,7 +249,7 @@ $('sizePresets').onclick = e => {
   run();
 };
 $('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
-['bg', 'dither', 'grass', 'gamut', 'clean'].forEach(id => $(id).onchange = run);
+['bg', 'dither', 'grass', 'gamut', 'clean', 'clear'].forEach(id => $(id).onchange = run);
 $('grid').onchange = () => S.img && draw();
 $('mini').onchange = () => S.img && drawMinimap();
 $('cropSubject').onclick = () => {
@@ -566,7 +569,7 @@ $('stage').addEventListener('wheel', e => {
   if (!S.img || S.view === 'orig' || !e.ctrlKey) return;
   e.preventDefault();
   const zm = $('zm'), next = Math.max(1, Math.min(24, +zm.value + (e.deltaY < 0 ? 1 : -1)));
-  if (next !== +zm.value) { zm.value = next; draw(); }
+  if (next !== +zm.value) { zm.value = next; if ($('gameView').checked) { $('gameView').checked = false; syncGameView(); } draw(); }
 }, { passive: false });
 
 // ---- 画笔用的路面 ----
@@ -659,6 +662,14 @@ function paint(i, prev) {
 
 // ---- 第二步：换成游戏路面（色域适配 + CIEDE2000 + 增量贪心删色 + 去噪）----
 const GRASS = PAL.find(p => p.kind === 'grass');
+// 近看也清楚：花纹乱的路面（棋格的大圆圈、星石……）在游戏里很抢眼，颜色差不多时优先用素一点的
+const BUSY_PEN = 12;
+const clearDist = (l, p) => { const d = Math.sqrt(de2000sq(l, p.lab)) + BUSY_PEN * (p.busy || 0); return d * d; };
+const nearestClear = (l, set) => {
+  let b = 0, bd = 1e18;
+  for (let j = 0; j < set.length; j++) { const e = clearDist(l, set[j]); if (e < bd) { bd = e; b = j; } }
+  return [b, bd];
+};
 const nearest = (l, set) => {
   let b = 0, bd = 1e18;
   for (let j = 0; j < set.length; j++) { const e = de2000sq(l, set[j].lab); if (e < bd) { bd = e; b = j; } }
@@ -690,9 +701,13 @@ function mapLab(P, candPool) {
   }
   return out;
 }
+// 「近看也清楚」：选出的路面之间色差至少要有这么大，避免一堆相近的棕色在游戏里糊成一片
+const CLEAR_SEP = 10;
 function choosePool(P, L, pool) {
-  const K = +$('k').value;
-  if (pool.length <= K) return pool;
+  const K = +$('k').value, clear = $('clear').checked;
+  const sep = (a, b) => Math.sqrt(de2000sq(a.lab, b.lab));
+  const tooClose = set => { for (let a = 0; a < set.length; a++) for (let b = a + 1; b < set.length; b++) if (sep(set[a], set[b]) < CLEAR_SEP) return true; return false; };
+  if (pool.length <= K && !(clear && pool.length > 2 && tooClose(pool))) return pool;
   const det = +$('det').value / 100;
   let idx = [];
   P.px.forEach((p, i) => { if (!P.empty[i]) idx.push(i); });
@@ -704,7 +719,7 @@ function choosePool(P, L, pool) {
   const dist = new Float32Array(N * M);
   for (let n = 0; n < N; n++) {
     const ln = L[idx[n]], base = n * M;
-    for (let j = 0; j < M; j++) dist[base + j] = de2000sq(ln, pool[j].lab);
+    for (let j = 0; j < M; j++) dist[base + j] = clear ? clearDist(ln, pool[j]) : de2000sq(ln, pool[j].lab);
   }
   const alive = new Uint8Array(M).fill(1);
   const b1 = new Int16Array(N), b2 = new Int16Array(N);
@@ -723,19 +738,33 @@ function choosePool(P, L, pool) {
   for (let n = 0; n < N; n++) updatePix(n);
   let aliveCount = M;
   const use = new Int32Array(M), delta = new Float64Array(M);
-  while (aliveCount > K) {
+  // 近看也清楚：花纹乱的路面（棋格、星石……）删起来代价打折，更容易被删掉
+  const keepW = pool.map(p => clear ? 1 - 0.6 * (p.busy || 0) : 1);
+  const closestPair = () => {
+    let pa = -1, pb = -1, pd = 1e9;
+    for (let a = 0; a < M; a++) if (alive[a]) for (let b = a + 1; b < M; b++) if (alive[b]) { const d = sep(pool[a], pool[b]); if (d < pd) { pd = d; pa = a; pb = b; } }
+    return [pa, pb, pd];
+  };
+  while (aliveCount > 1) {
+    let pair = null;
+    if (aliveCount <= K) {
+      if (!clear || aliveCount <= 2) break;
+      pair = closestPair();
+      if (pair[2] >= CLEAR_SEP) break;
+    }
     use.fill(0); delta.fill(0);
     for (let n = 0; n < N; n++) {
       const j = b1[n]; use[j]++; delta[j] += w[n] * (d2v[n] - d1[n]);
     }
     let best = -1, bestCost = 1e18;
-    for (let j = 0; j < M; j++) {
+    const cands = pair ? [pair[0], pair[1]] : [...Array(M).keys()];
+    for (const j of cands) {
       if (!alive[j]) continue;
       if (use[j] === 0) { best = j; break; }
-      if (delta[j] < bestCost) { bestCost = delta[j]; best = j; }
+      const cost = delta[j] * keepW[j];
+      if (cost < bestCost) { bestCost = cost; best = j; }
     }
     alive[best] = 0; aliveCount--;
-    if (aliveCount <= K) break;
     for (let n = 0; n < N; n++) if (b1[n] === best || b2[n] === best) updatePix(n);
   }
   return pool.filter((_, j) => alive[j]);
@@ -748,7 +777,8 @@ function toTiles(P, keepPool) {
   if (!keepPool || !S.pool) S.pool = choosePool(P, L, cand);
   const pool = S.pool, grass = GRASS, N = P.W * P.H;
   const out = new Array(N).fill(null);
-  if ($('dither').checked) {
+  const clear = $('clear').checked;
+  if ($('dither').checked && !clear) {
     const E = L.map(l => l.slice());
     const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
     for (let y = 0; y < P.H; y++) {
@@ -771,10 +801,11 @@ function toTiles(P, keepPool) {
       }
     }
   } else {
-    for (let i = 0; i < N; i++) if (!P.empty[i]) out[i] = pool[nearest(L[i], pool)[0]];
+    const near = clear ? nearestClear : nearest;
+    for (let i = 0; i < N; i++) if (!P.empty[i]) out[i] = pool[near(L[i], pool)[0]];
   }
   P.empty.forEach((e, i) => { if (e) out[i] = grass; });
-  if ($('clean').checked && !$('dither').checked) {
+  if ($('clean').checked && (clear || !$('dither').checked)) {
     const snapOut = out.slice(), W = P.W, H = P.H;
     for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
       const i = y * W + x;
@@ -787,8 +818,45 @@ function toTiles(P, keepPool) {
       if (maj && maj !== grass) out[i] = maj;
     }
   }
+  if (clear) mergeSmallBlocks(out, P);
   S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
   return out;
+}
+// 近看也清楚：孤零零的单格并进旁边最多的那种路面。
+// 游戏里每块碎片外圈都会长边，碎块一多满屏都是线；并掉之后色块更大，近看也认得出。
+function mergeSmallBlocks(out, P) {
+  const { W, H } = P, N = W * H, comp = new Int32Array(N).fill(-1);
+  const comps = [];
+  for (let i = 0; i < N; i++) {
+    if (comp[i] >= 0 || P.empty[i]) continue;
+    const cells = [i]; comp[i] = comps.length;
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k], x = c % W, y = (c / W) | 0;
+      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const q = ny * W + nx;
+        if (comp[q] < 0 && !P.empty[q] && out[q] === out[i]) { comp[q] = comps.length; cells.push(q); }
+      }
+    }
+    comps.push(cells);
+  }
+  const snap = out.slice();
+  for (const cells of comps) {
+    if (cells.length > 1) continue;
+    const id = comp[cells[0]], cnt = new Map();
+    for (const c of cells) {
+      const x = c % W, y = (c / W) | 0;
+      for (const [nx, ny] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const q = ny * W + nx;
+        if (comp[q] === id) continue;
+        cnt.set(snap[q], (cnt.get(snap[q]) || 0) + 1);
+      }
+    }
+    let best = null, bn = 0;
+    for (const [p, n] of cnt) if (n > bn) { bn = n; best = p; }
+    if (best) for (const c of cells) out[c] = best;
+  }
 }
 
 // ---- 互动施工打卡进度（按成品哈希自动持久化）----
@@ -877,7 +945,12 @@ function run(fast) {
   S.pix = pixelate(); S.res = toTiles(S.pix, fast === true);
   if (S.hl && !S.res.some(p => p.id === S.hl)) S.hl = null;
   $('empty').hidden = true; cv.hidden = false;
-  $('sizeHint').textContent = Math.min(S.pix.W, S.pix.H) < 42
+  const gN = gameN();
+  $('sizeHint').textContent = $('gameView').checked && S.pix.W > gN
+    ? `游戏里一屏大约 ${gN} 格宽，这幅有 ${S.pix.W} 格宽，要拖着看才看得全。想一眼看全，宽度别超过 ${gN} 格，再打开「近看也清楚」。`
+    : $('gameView').checked && S.pix.W < gN * 0.35
+    ? `这幅在游戏里只占一屏宽的 ${Math.round(S.pix.W / gN * 100)}%，砖块本身的花纹会盖过画面。想更像，把宽度加大到 ${Math.round(gN / 2)} 格左右。`
+    : Math.min(S.pix.W, S.pix.H) < 42
     ? '当前格子偏少，细节多的人物建议点「中 64」或「大 96」，清晰度会大幅提升。'
     : '宽高跟着图片比例自动算，改一个另一个跟着变，画不会被压扁。';
   syncPlanProgress();
@@ -946,6 +1019,39 @@ function drawMinimap() {
   mg.drawImage(tmp, 0, 0, mw, mh);
 }
 
+// 游戏里大多数路面每格就是一块完整的图案（棋格路每格一个圆圈加一圈框）；
+// 少数路面（柏油路、花径砖路……）连成一片时只在整片外圈长一条边：中间铺 inner，哪一边挨着别的东西，就从图标上取那一边的边盖上去。
+const EDGE_F = 0.2;
+function drawTiles(g, W, H, ts) {
+  const res = S.res;
+  g.imageSmoothingEnabled = true;
+  res.forEach((p, i) => g.drawImage((p.edge && INNER[p.id]) || TEX[p.id], (i % W) * ts, ((i / W) | 0) * ts, ts, ts));
+  const db = ts * EDGE_F;
+  res.forEach((p, i) => {
+    if (!p.edge) return;
+    const ic = TEX[p.id];
+    if (!ic || !ic.complete || !ic.naturalWidth) return;
+    const x = i % W, y = (i / W) | 0, X = x * ts, Y = y * ts;
+    const s = ic.naturalWidth, sb = s * EDGE_F;
+    const same = (dx, dy) => { const nx = x + dx, ny = y + dy; return nx >= 0 && ny >= 0 && nx < W && ny < H && res[ny * W + nx] === p; };
+    const t = !same(0, -1), b = !same(0, 1), l = !same(-1, 0), r = !same(1, 0);
+    const piece = (sx, sy, sw, sh, dx, dy, dw, dh) => g.drawImage(ic, sx, sy, sw, sh, dx, dy, dw, dh);
+    if (t) piece(sb, 0, s - 2 * sb, sb, X + db, Y, ts - 2 * db, db);
+    if (b) piece(sb, s - sb, s - 2 * sb, sb, X + db, Y + ts - db, ts - 2 * db, db);
+    if (l) piece(0, sb, sb, s - 2 * sb, X, Y + db, db, ts - 2 * db);
+    if (r) piece(s - sb, sb, sb, s - 2 * sb, X + ts - db, Y + db, db, ts - 2 * db);
+    // 四个角：两边都是外圈用图标的角；只有一边是外圈就接那一边的边；都不是但斜对角不同，补一个小内角
+    for (const [cx, cy, v, h] of [[0, 0, t, l], [1, 0, t, r], [0, 1, b, l], [1, 1, b, r]]) {
+      const dx = X + cx * (ts - db), dy = Y + cy * (ts - db);
+      const sxCorner = cx * (s - sb), syCorner = cy * (s - sb);
+      if (v && h) piece(sxCorner, syCorner, sb, sb, dx, dy, db, db);
+      else if (v) piece(sb, syCorner, sb, sb, dx, dy, db, db);
+      else if (h) piece(sxCorner, sb, sb, sb, dx, dy, db, db);
+      else if (!same(cx ? 1 : -1, cy ? 1 : -1)) piece(sxCorner, syCorner, sb, sb, dx, dy, db, db);
+    }
+  });
+}
+
 function draw() {
   const z = +$('zm').value;
   if (S.view === 'orig') { $('zv').textContent = '原图'; drawMinimap(); drawOrig(); return; }
@@ -996,7 +1102,7 @@ function draw() {
     const ts = W * H > 12000 ? 16 : 32;
     cv.width = W * ts; cv.height = H * ts;
     const g = cv.getContext('2d');
-    S.res.forEach((p, i) => g.drawImage(TEX[p.id], (i % W) * ts, ((i / W) | 0) * ts, ts, ts));
+    drawTiles(g, W, H, ts);
     if (S.hl) {
       g.fillStyle = 'rgba(0,0,0,0.62)';
       S.res.forEach((p, i) => { if (p.id !== S.hl) g.fillRect((i % W) * ts, ((i / W) | 0) * ts, ts, ts); });
@@ -1005,7 +1111,12 @@ function draw() {
     }
     if (showGrid) drawGridLines(g, W, H, ts);
   }
-  cv.style.width = W * z + 'px'; cv.style.height = 'auto';
+  if (S.view === 'tile' && $('gameView').checked) {
+    const sw = $('stage').clientWidth || 800;
+    cv.style.width = Math.max(W, Math.round(sw * W / gameN())) + 'px';
+    $('zv').textContent = '';
+  } else cv.style.width = W * z + 'px';
+  cv.style.height = 'auto';
   drawMinimap();
 }
 
@@ -1179,7 +1290,27 @@ $('tabs').onclick = e => {
   updateStageClasses();
   if (S.img) { updatePlanBar(); draw(); }
 };
-$('zm').oninput = () => S.img && draw();
+$('zm').oninput = () => { if ($('gameView').checked) { $('gameView').checked = false; syncGameView(); } S.img && draw(); };
+
+// ---- 游戏视角：按游戏里拉到最远时一屏能看到的格数显示 ----
+const gameN = () => Math.max(10, Math.min(300, Math.round(+$('gvN').value) || 140));
+function syncGameView() {
+  $('gvBox').hidden = !$('gameView').checked;
+  lsSet('pt_gameView', $('gameView').checked ? '1' : null);
+}
+$('gvN').value = Math.max(10, Math.min(300, +lsGet('pt_gameN') || 140));
+$('gameView').checked = lsGet('pt_gameView') === '1';
+syncGameView();
+const setGameN = v => { $('gvN').value = Math.max(10, Math.min(300, v)); lsSet('pt_gameN', String(gameN())); if (S.img) run(true); };
+$('gvN').onchange = () => setGameN(gameN());
+$('gvMinus').onclick = () => setGameN(gameN() - 10);
+$('gvPlus').onclick = () => setGameN(gameN() + 10);
+$('gameView').onchange = () => {
+  syncGameView();
+  if ($('gameView').checked && S.view !== 'tile') $('tabs').querySelector('[data-v=tile]').click();
+  else if (S.img) run(true);
+};
+window.addEventListener('resize', () => { if (S.img && S.view === 'tile' && $('gameView').checked) draw(); });
 
 // ---- 保存、弹窗与工程导出/导入 ----
 let lastSaveUrl = null;
@@ -1198,7 +1329,7 @@ async function save(canvas, name) {
 }
 function tileCanvas(size) {
   const { W, H } = S.pix, c = document.createElement('canvas'); c.width = W * size; c.height = H * size;
-  const g = c.getContext('2d'); S.res.forEach((p, i) => g.drawImage(TEX[p.id], (i % W) * size, ((i / W) | 0) * size, size, size));
+  drawTiles(c.getContext('2d'), W, H, size);
   return c;
 }
 $('dlPlan').onclick = () => S.img && save(renderPlan(null, null), '地砖画施工图.png');

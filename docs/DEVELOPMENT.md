@@ -47,6 +47,9 @@ node tests/smoke.mjs             # 测试主要功能
 | `name` | 游戏里的名字 |
 | `rgb` | 平均颜色，例如 `[240, 160, 104]` |
 | `kind` | `road` 路面、`print` 印花、`grass` 草地 |
-| `tex` | 32×32 贴图的 data URI |
+| `tex` | 一格路面在游戏里的样子（32×32 或 40×40 贴图的 data URI，取自图鉴图标） |
+| `edge` | 可选，`true` 表示这种路面连成一片时只在整片外圈有一条边（如城市柏油路），这时还要给 `inner` |
+| `inner` | 可选，`edge` 路面中间部分的贴图 |
+| `busy` | 可选，0–1，纹理有多花，「近看也清楚」会少用花的路面 |
 
 要抽卡的路面，还要把 `id` 加进 `src/app.js` 里的 `GACHA`。改完运行 `python scripts/build.py` 重新生成网页。

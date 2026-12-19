@@ -46,6 +46,7 @@
   <p class="hint">越高越能保住眼睛、轮廓线这种小细节；调成 0 就是普通的求平均。太高的话边缘会有点毛。</p>
   <label class="chk"><input type="checkbox" id="gamut" checked>色域适配（拉开明暗层次，防止糊成一片）</label>
   <label class="chk"><input type="checkbox" id="clean" checked>清理孤立杂点（让色块更干净，不伤细线）</label>
+  <label class="chk"><input type="checkbox" id="clear" checked>近看也清楚（深浅拉开、色块更大，游戏里拉不远时用）</label>
   <label class="chk"><input type="checkbox" id="dither">抖动（颜色过渡更细腻，但更难铺）</label>
   <label class="chk"><input type="checkbox" id="grass" checked>草地也算一种颜色（不铺的格子）</label>
   <details class="fold" id="adjFold">
@@ -121,6 +122,8 @@
   <label for="zm">缩放</label><input type="range" id="zm" min="1" max="24" value="8"><span id="zv"></span>
   <label class="chk-sm"><input type="checkbox" id="grid">网格线</label>
   <label class="chk-sm"><input type="checkbox" id="mini" checked>远景缩略图</label>
+  <label class="chk-sm" title="按游戏里拉到最远时的大小显示，看看铺出来近看像不像"><input type="checkbox" id="gameView">游戏视角</label>
+  <span class="gv" id="gvBox">一屏约<button type="button" class="sm" id="gvMinus" aria-label="减少">−</button><input type="number" id="gvN" min="10" max="300" value="140" aria-label="游戏里一屏横向能看到几格"><button type="button" class="sm" id="gvPlus" aria-label="增加">＋</button>格宽</span>
   <button type="button" class="sm" id="cmp" title="按住对比原图">按住对比原图</button>
  </div>
  <div class="hov" id="hov" aria-live="polite"></div>

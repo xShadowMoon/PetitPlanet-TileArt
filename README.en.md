@@ -67,7 +67,7 @@ No. Everything runs in your browser.
 <details>
 <summary><b>Why do the colors differ from my picture?</b></summary>
 <br/>
-The game has a limited set of path colors, so each cell gets the closest one available. Colors were sampled from a map tool's top-down view and may differ slightly from the game.
+The game has a limited set of path colors, so each cell gets the closest one available. Colors are calibrated against the in-game item icons and may still differ slightly under in-game lighting.
 </details>
 
 ---

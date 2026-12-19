@@ -48,6 +48,7 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .pal img{width:40px;height:40px;border-radius:6px;image-rendering:pixelated}
 .pal input{position:absolute;opacity:0;pointer-events:none;width:0;height:0}
 .pal .tag{position:absolute;top:0;right:0;background:var(--acc);color:#fff;font-size:10px;font-style:normal;line-height:1.4;border-radius:4px;padding:0 3px}
+.pal .tag.edge{right:auto;left:0;background:var(--deep);color:var(--card)}
 .view{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
 .tabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center}
 .tabs button{border:0;background:transparent}
@@ -95,3 +96,7 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .cur{display:flex;gap:8px;align-items:center;font-size:14px;margin-top:8px}
 .cur img{width:32px;height:32px;border-radius:5px;image-rendering:pixelated}
 .hov{font-size:13px;color:var(--mut);padding:6px 14px 0;min-height:26px}
+.gv{display:inline-flex;gap:4px;align-items:center;font-size:13px;color:var(--ink);white-space:nowrap}
+.gv[hidden]{display:none}
+.gv input{width:56px;padding:4px;font-size:14px;text-align:center}
+.gv button{min-width:28px;padding:2px 6px}

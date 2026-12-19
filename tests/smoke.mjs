@@ -99,6 +99,30 @@ try {
   await click('#cropSubject'); assert.ok(await laid() > 0);
   await click('#resetCrop'); assert.equal(await b.ev(`return document.getElementById('h').value`), '32'); ok('快捷尺寸与紧贴主体裁剪');
   await click('#dither'); assert.ok(await laid() > 0); await click('#dither'); ok('抖动开关');
+
+  // 近看也清楚：路面种类只会更少，关掉后恢复
+  const kinds = () => b.ev(`return document.querySelectorAll('#list button').length`);
+  await click('[data-v=tile]');
+  assert.equal(await b.ev(`return document.getElementById('clear').checked`), true);
+  const k1 = await kinds();
+  await click('#clear'); assert.ok(await laid() > 0); const k0 = await kinds(); assert.ok(k1 <= k0);
+  await click('#clear'); assert.equal(await kinds(), k1); ok('近看也清楚（默认打开）');
+
+  // 游戏视角：按「一屏几格」放大画布，改格数跟着变，拖缩放条自动退出
+  const cssW = () => b.ev(`return parseFloat(document.getElementById('cv').style.width)`);
+  assert.equal(await b.ev(`return document.getElementById('gvBox').hidden`), true);
+  await click('#gameView');
+  assert.equal(await b.ev(`return document.getElementById('gvBox').hidden`), false);
+  const g40 = await cssW();
+  const stageW = await b.ev(`return document.getElementById('stage').clientWidth`);
+  assert.ok(Math.abs(g40 - stageW * 32 / 140) < 2);
+  await click('#gvPlus'); assert.ok(await cssW() < g40);
+  await click('#gvMinus'); assert.ok(Math.abs(await cssW() - g40) < 1);
+  await set('zm', 8); assert.equal(await b.ev(`return document.getElementById('gameView').checked`), false);
+  assert.equal(await cssW(), 32 * 8); ok('游戏视角');
+
+  // 有边框的路面在选路面里有标记
+  assert.ok(await b.ev(`return !!document.querySelector('#pal [data-id="path-floral-brick"]').closest('label').querySelector('.tag.edge')`)); ok('边框路面标记');
   await click('#grid'); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0); await click('#grid'); ok('网格线');
   await click('#list button');
   assert.equal(await b.ev(`return document.querySelectorAll('#list button.on').length`), 1);
