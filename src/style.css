@@ -139,6 +139,10 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .up-msg.ok{background:var(--drop-on);color:var(--deep);border-color:var(--grass)}
 .up-msg[hidden]{display:none}
 .hov.err{color:#c23b30;font-weight:600}
+.auto-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;background:var(--drop-on);border-bottom:1px solid var(--line);font-size:13px;color:var(--deep);line-height:1.4}
+.auto-bar[hidden]{display:none}
+.auto-bar button{min-height:24px;padding:0 7px;font-size:13px;background:transparent;border-color:transparent;color:var(--mut);flex:none}
+.auto-bar button:hover{color:var(--ink)}
 .mob-top{display:none}
 @media(max-width:860px){
  header{padding:14px 14px 12px}

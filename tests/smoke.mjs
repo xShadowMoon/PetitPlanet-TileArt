@@ -267,6 +267,55 @@ try {
   await b.wait(200);
   assert.equal(await b.ev(`return document.getElementById('modal').classList.contains('on')`), false); ok('保存弹窗与 Esc 关闭');
 
+  // 智能自动调优：过曝图自动关去背+降亮度，黑白线稿自动切线条画，关闭开关后保留用户设置，点「智能调优」可重新匹配
+  assert.equal(await b.ev(`return document.getElementById('autoTune').checked`), true);
+  assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), false);
+  await click('#autoBarClose');
+  assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), true);
+  await b.ev(`
+    const c = document.createElement('canvas'); c.width = 200; c.height = 150;
+    const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, 150);
+    gr.addColorStop(0, '#ffffff'); gr.addColorStop(0.5, '#fefefe'); gr.addColorStop(1, '#d2dec0');
+    g.fillStyle = gr; g.fillRect(0, 0, 200, 150);
+    for (let y = 75; y < 150; y += 2) for (let x = 0; x < 200; x += 2) {
+      g.fillStyle = 'rgb(' + Math.min(255, 200 + ((x * 23 + y * 11) % 35)) + ',' + Math.min(255, 205 + ((x + y) % 25)) + ',' + Math.min(255, 185 + ((x * 7) % 30)) + ')';
+      g.fillRect(x, y, 2, 2);
+    }
+    g.fillStyle = '#e89b82'; g.fillRect(30, 85, 50, 45);
+    g.fillStyle = '#9dbbe6'; g.fillRect(115, 80, 55, 50);
+    const bin = atob(c.toDataURL('image/png').split(',')[1]);
+    const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const dt = new DataTransfer(); dt.items.add(new File([u8], 'overexp.png', { type: 'image/png' }));
+    const inp = document.getElementById('file'); inp.files = dt.files; inp.dispatchEvent(new Event('change'));
+  `);
+  await b.wait(1000);
+  assert.equal(await b.ev(`return document.getElementById('bg').checked`), false, '过曝图应自动关闭自动去背景');
+  assert.ok(await b.ev(`return +document.getElementById('bri').value < 0`), '过曝图应自动微降亮度');
+  assert.ok((await b.ev(`return document.getElementById('autoBarTxt').textContent`)).includes('过曝'));
+  await b.ev(`
+    const c = document.createElement('canvas'); c.width = 200; c.height = 160;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 200, 160);
+    g.strokeStyle = '#141414'; g.lineWidth = 3;
+    g.beginPath(); g.arc(100, 85, 48, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(82, 78, 5, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(118, 78, 5, 0, Math.PI * 2); g.fill();
+    const bin = atob(c.toDataURL('image/png').split(',')[1]);
+    const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const dt = new DataTransfer(); dt.items.add(new File([u8], 'sketch.png', { type: 'image/png' }));
+    const inp = document.getElementById('file'); inp.files = dt.files; inp.dispatchEvent(new Event('change'));
+  `);
+  await b.wait(1000);
+  assert.equal(await b.ev(`return document.querySelector('#modeTabs button.on').dataset.m`), 'line', '黑白线稿应自动切到线条画模式');
+  await click('#autoTune');
+  await click('[data-m=color]');
+  await b.upload('#file', at('sample.png')); await b.wait(900);
+  assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), true, '关闭自动调优后上传不再覆盖提示条');
+  await click('#reTune');
+  assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), false, '点击智能调优可重新匹配参数');
+  await click('#autoTune'); ok('上传自动识别图片类型并匹配最优参数（过曝图/线稿/开关控制）');
+
   for (const v of ['orig', 'pix', 'tile', 'plan']) { await click(`[data-v=${v}]`); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0); }
   ok('四个视图');
   assert.deepEqual(b.errors, []); ok('没有脚本错误');

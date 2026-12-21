@@ -386,10 +386,11 @@ function detectSubjectCrop(im, forceTight) {
     }
     if (transp > n * 0.9 || op === 0) return true;
     const mr = sr / op, mg = sg / op, mb = sb / op;
+    const lim = forceTight ? 22 : 10;
     for (let t = a0; t < a1; t++) {
       const p = (isCol ? (t * sw + idx) : (idx * sw + t)) * 4;
       if (d[p + 3] < 128) continue;
-      if (Math.abs(d[p] - mr) > 22 || Math.abs(d[p + 1] - mg) > 22 || Math.abs(d[p + 2] - mb) > 22) return false;
+      if (Math.abs(d[p] - mr) > lim || Math.abs(d[p + 1] - mg) > lim || Math.abs(d[p + 2] - mb) > lim) return false;
     }
     return true;
   };
@@ -425,20 +426,34 @@ function detectSubjectCrop(im, forceTight) {
     for (const bk of buckets.values()) if (!top || bk[3] > top[3]) top = bk;
     if (top && top[3] > edge.length * 0.35) {
       const mr = top[0] / top[3], mg = top[1] / top[3], mb = top[2] / top[3];
-      const isBg = idx => {
-        const x = idx % bw, y = (idx / bw) | 0, p = ((y0 + y) * sw + (x0 + x)) * 4;
+      const dLim2 = forceTight ? 784 : 256;
+      const matchPx = (pxX, pxY) => {
+        const p = ((y0 + pxY) * sw + (x0 + pxX)) * 4;
         if (d[p + 3] < 128) return true;
         const dr = d[p] - mr, dg = d[p + 1] - mg, db = d[p + 2] - mb;
-        return dr * dr + dg * dg + db * db < 784;
+        return dr * dr + dg * dg + db * db < dLim2;
       };
-      const st = [];
-      for (const idx of edge) if (!bg[idx] && isBg(idx)) { bg[idx] = 1; st.push(idx); }
-      while (st.length) {
-        const i = st.pop(), cx = i % bw, cy = (i / bw) | 0;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue;
-          const j = ny * bw + nx; if (bg[j]) continue;
-          if (isBg(j)) { bg[j] = 1; st.push(j); }
+      // 非紧贴裁剪时，只对至少包住 3 个角（或左/上/右三边）的纯色底做主体泛洪，避免把风景照顶部的过曝天空裁掉
+      let allowFlood = !!forceTight;
+      if (!allowFlood) {
+        let cHit = 0;
+        for (const [cx, cy] of [[0, 0], [bw - 1, 0], [0, bh - 1], [bw - 1, bh - 1]]) if (matchPx(cx, cy)) cHit++;
+        let tHit = 0, lHit = 0, rHit = 0;
+        for (let x = 0; x < bw; x++) if (matchPx(x, 0)) tHit++;
+        for (let y = 0; y < bh; y++) { if (matchPx(0, y)) lHit++; if (matchPx(bw - 1, y)) rHit++; }
+        allowFlood = cHit >= 3 || (tHit / bw > 0.7 && lHit / bh > 0.55 && rHit / bh > 0.55);
+      }
+      if (allowFlood) {
+        const isBg = idx => matchPx(idx % bw, (idx / bw) | 0);
+        const st = [];
+        for (const idx of edge) if (!bg[idx] && isBg(idx)) { bg[idx] = 1; st.push(idx); }
+        while (st.length) {
+          const i = st.pop(), cx = i % bw, cy = (i / bw) | 0;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= bw || ny >= bh) continue;
+            const j = ny * bw + nx; if (bg[j]) continue;
+            if (isBg(j)) { bg[j] = 1; st.push(j); }
+          }
         }
       }
     }
@@ -457,9 +472,324 @@ function detectSubjectCrop(im, forceTight) {
   const fx1 = Math.min(sw, x0 + mxx + 1 + padX), fy1 = Math.min(sh, y0 + mxy + 1 + padY);
   const areaRatio = ((fx1 - fx0) * (fy1 - fy0)) / (sw * sh);
   if (!forceTight && !hadBars && areaRatio >= 0.72) return null;
+  // 非紧贴裁剪且仅单边被削（如照片顶部纯白天空），不误裁画面主体
+  const trimmedSides = (fx0 > 2 ? 1 : 0) + (sw - fx1 > 2 ? 1 : 0) + (fy0 > 2 ? 1 : 0) + (sh - fy1 > 2 ? 1 : 0);
+  if (!forceTight && !hadBars && trimmedSides <= 1) return null;
   if (forceTight && areaRatio >= 0.96) return null;
   const rx = Math.floor(fx0 / sc), ry = Math.floor(fy0 / sc);
   return { x: rx, y: ry, w: Math.min(W - rx, Math.ceil((fx1 - fx0) / sc)), h: Math.min(H - ry, Math.ceil((fy1 - fy0) / sc)) };
+}
+
+// ---- 智能图片识别与自动匹配最优参数（纯本地 ~15ms）----
+function analyzeImage(im) {
+  const c = cropBox() || { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
+  const sc = Math.min(1, 128 / Math.max(1, c.w, c.h));
+  const sw = Math.max(8, Math.round(c.w * sc)), sh = Math.max(8, Math.round(c.h * sc));
+  const cvA = document.createElement('canvas'); cvA.width = sw; cvA.height = sh;
+  const g = cvA.getContext('2d', { willReadFrequently: true });
+  g.drawImage(im, c.x, c.y, c.w, c.h, 0, 0, sw, sh);
+  const d = g.getImageData(0, 0, sw, sh).data;
+  const N = sw * sh;
+
+  // 1. 边缘透明与纯色背景检测
+  const edge = [];
+  for (let x = 0; x < sw; x++) { edge.push(x); if (sh > 1) edge.push((sh - 1) * sw + x); }
+  for (let y = 1; y < sh - 1; y++) { edge.push(y * sw); if (sw > 1) edge.push(y * sw + sw - 1); }
+  let edgeTransp = 0;
+  for (const idx of edge) if (d[idx * 4 + 3] < 128) edgeTransp++;
+  const isTranspPng = edgeTransp / edge.length > 0.35;
+
+  let hasCleanSolidBg = false, bgRefLab = null;
+  if (!isTranspPng) {
+    let best = null;
+    for (const shift of [0, 8]) {
+      const cnt = new Map();
+      for (const idx of edge) {
+        const p = idx * 4; if (d[p + 3] < 128) continue;
+        const k = `${Math.min(255, d[p] + shift) >> 4},${Math.min(255, d[p + 1] + shift) >> 4},${Math.min(255, d[p + 2] + shift) >> 4}`;
+        let bk = cnt.get(k); if (!bk) { bk = [0, 0, 0, 0]; cnt.set(k, bk); }
+        bk[0] += d[p]; bk[1] += d[p + 1]; bk[2] += d[p + 2]; bk[3]++;
+      }
+      for (const bk of cnt.values()) if (!best || bk[3] > best[3]) best = bk;
+    }
+    if (best && best[3] > edge.length * 0.35) {
+      const mr = best[0] / best[3], mg = best[1] / best[3], mb = best[2] / best[3];
+      bgRefLab = lab([mr, mg, mb]);
+      const dist2 = idx => {
+        const p = idx * 4; if (d[p + 3] < 128) return 0;
+        const dr = d[p] - mr, dg = d[p + 1] - mg, db = d[p + 2] - mb;
+        return dr * dr + dg * dg + db * db;
+      };
+      let edgeTight = 0, edgeSmooth = 0;
+      for (let ei = 0; ei < edge.length; ei++) {
+        const idx = edge[ei];
+        if (dist2(idx) < 400) edgeTight++;
+        const nx = edge[(ei + 1) % edge.length], p1 = idx * 4, p2 = nx * 4;
+        if (Math.abs(d[p1] - d[p2]) + Math.abs(d[p1 + 1] - d[p2 + 1]) + Math.abs(d[p1 + 2] - d[p2 + 2]) <= 10) edgeSmooth++;
+      }
+      const cornerPatchOk = (x0, y0) => {
+        let sr = 0, sg = 0, sb = 0, n = 0;
+        for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) {
+          const x = Math.min(sw - 1, Math.max(0, x0 + dx)), y = Math.min(sh - 1, Math.max(0, y0 + dy));
+          const p = (y * sw + x) * 4; if (d[p + 3] < 128) continue;
+          sr += d[p]; sg += d[p + 1]; sb += d[p + 2]; n++;
+        }
+        if (!n) return true;
+        const dr = sr / n - mr, dg = sg / n - mg, db = sb / n - mb;
+        return dr * dr + dg * dg + db * db < 676;
+      };
+      let corners = 0;
+      if (cornerPatchOk(0, 0)) corners++;
+      if (cornerPatchOk(sw - 3, 0)) corners++;
+      if (cornerPatchOk(0, sh - 3)) corners++;
+      if (cornerPatchOk(sw - 3, sh - 3)) corners++;
+      let topM = 0, leftM = 0, rightM = 0;
+      for (let x = 0; x < sw; x++) if (dist2(x) < 676) topM++;
+      for (let y = 0; y < sh; y++) { if (dist2(y * sw) < 676) leftM++; if (dist2(y * sw + sw - 1) < 676) rightM++; }
+      const tightFrac = edgeTight / edge.length, smoothFrac = edgeSmooth / edge.length;
+      // 需要包住至少 3 个角或左/上/右三边，且边缘本身平滑（排除暗色噪点夜景和仅顶部过曝天空）
+      hasCleanSolidBg = smoothFrac >= 0.55 && (
+        (tightFrac >= 0.50 && corners >= 3) ||
+        (tightFrac >= 0.65 && topM / sw > 0.70 && leftM / sh > 0.55 && rightM / sh > 0.55)
+      );
+    }
+  }
+
+  // 2. 在 128px 上快速模拟去背泛洪，检测是否会吃进主体中心（如白发/白衣/过曝区）
+  const simFlood = tolVal => {
+    const T2 = tolVal * tolVal, bgM = new Uint8Array(N), q = new Int32Array(N);
+    let head = 0, tail = 0;
+    const match = idx => {
+      const p = idx * 4;
+      if (d[p + 3] < 128) return true;
+      return d2(labI(d[p], d[p + 1], d[p + 2]), bgRefLab) < T2;
+    };
+    for (const idx of edge) if (!bgM[idx] && match(idx)) { bgM[idx] = 1; q[tail++] = idx; }
+    while (head < tail) {
+      const i = q[head++], x = i % sw, y = (i / sw) | 0;
+      if (x > 0 && !bgM[i - 1] && match(i - 1)) { bgM[i - 1] = 1; q[tail++] = i - 1; }
+      if (x + 1 < sw && !bgM[i + 1] && match(i + 1)) { bgM[i + 1] = 1; q[tail++] = i + 1; }
+      if (y > 0 && !bgM[i - sw] && match(i - sw)) { bgM[i - sw] = 1; q[tail++] = i - sw; }
+      if (y + 1 < sh && !bgM[i + sw] && match(i + sw)) { bgM[i + sw] = 1; q[tail++] = i + sw; }
+    }
+    let cTot = 0, cEat = 0;
+    const cx0 = Math.floor(sw * 0.3), cx1 = Math.ceil(sw * 0.7);
+    const cy0 = Math.floor(sh * 0.3), cy1 = Math.ceil(sh * 0.7);
+    for (let y = cy0; y < cy1; y++) for (let x = cx0; x < cx1; x++) {
+      cTot++; if (bgM[y * sw + x]) cEat++;
+    }
+    return { bgM, floodRatio: tail / N, centerEaten: cTot ? cEat / cTot : 0 };
+  };
+
+  let bgMode = 'off', bgTol = 13, solidBgMask = null;
+  if (isTranspPng) {
+    bgMode = 'transp'; bgTol = 13;
+  } else if (hasCleanSolidBg && bgRefLab) {
+    const f13 = simFlood(13);
+    if (f13.floodRatio <= 0.76 && f13.centerEaten <= 0.45) {
+      bgMode = 'solid'; bgTol = 13; solidBgMask = f13.bgM;
+    } else {
+      const f7 = simFlood(7);
+      if (f7.floodRatio <= 0.74 && f7.centerEaten <= 0.25) {
+        bgMode = 'tight'; bgTol = 7; solidBgMask = f7.bgM;
+      } else {
+        bgMode = 'bleed';
+      }
+    }
+  }
+
+  // 3. 统计全图线稿特征与前景曝光/色彩/纹理特征
+  let opaqueN = 0, allChromaLow = 0, paperCnt = 0, inkCnt = 0, midGrayCnt = 0;
+  const fgMask = new Uint8Array(N);
+  let fgN = 0;
+  for (let i = 0; i < N; i++) {
+    const p = i * 4; if (d[p + 3] < 128) continue;
+    const r = d[p], gg = d[p + 1], b = d[p + 2];
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), ch = mx - mn;
+    const L = labI(r, gg, b)[0];
+    opaqueN++;
+    if (ch < 22) allChromaLow++;
+    if (L > 82 && ch < 22) paperCnt++;
+    else if (L < 55 && ch < 32) inkCnt++;
+    else if (L >= 55 && L <= 82 && ch < 22) midGrayCnt++;
+    if (!solidBgMask || !solidBgMask[i]) { fgMask[i] = 1; fgN++; }
+  }
+  if (fgN < N * 0.04) {
+    fgN = 0;
+    for (let i = 0; i < N; i++) if (d[i * 4 + 3] >= 128) { fgMask[i] = 1; fgN++; }
+  }
+  const safeOp = Math.max(1, opaqueN), safeFg = Math.max(1, fgN);
+
+  const lHist = new Int32Array(101);
+  const rgbBins = new Int32Array(512);
+  let sumL = 0, overexpCnt = 0, nearWhiteCnt = 0, underexpCnt = 0, satHighCnt = 0;
+  for (let i = 0; i < N; i++) {
+    if (!fgMask[i]) continue;
+    const p = i * 4, r = d[p], gg = d[p + 1], b = d[p + 2];
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    const L = labI(r, gg, b)[0];
+    sumL += L;
+    lHist[Math.max(0, Math.min(100, Math.round(L)))]++;
+    if ((r >= 240 && gg >= 240 && b >= 240) || L > 94) overexpCnt++;
+    if (L > 88) nearWhiteCnt++;
+    if (L < 14) underexpCnt++;
+    if (mx > 55 && (mx - mn) / mx > 0.32) satHighCnt++;
+    rgbBins[((r >> 5) << 6) | ((gg >> 5) << 3) | (b >> 5)]++;
+  }
+  const pctL = q => {
+    const target = safeFg * q; let acc = 0;
+    for (let v = 0; v <= 100; v++) { acc += lHist[v]; if (acc >= target) return v; }
+    return 100;
+  };
+  const meanL = sumL / safeFg, p95L = pctL(0.95);
+  const overexpFrac = overexpCnt / safeFg, nearWhiteFrac = nearWhiteCnt / safeFg, underexpFrac = underexpCnt / safeFg;
+  const satRatio = satHighCnt / safeFg;
+
+  const binThresh = Math.max(4, safeFg * 0.004);
+  let majorBins = 0;
+  const binCounts = [];
+  for (let i = 0; i < 512; i++) {
+    if (rgbBins[i] >= binThresh) majorBins++;
+    if (rgbBins[i] > 0) binCounts.push(rgbBins[i]);
+  }
+  binCounts.sort((a, b) => b - a);
+  let top6Sum = 0;
+  for (let i = 0; i < Math.min(6, binCounts.length); i++) top6Sum += binCounts[i];
+  const top6Cover = top6Sum / safeFg;
+
+  let flatCnt = 0, edgeCnt = 0, innerN = 0;
+  for (let y = 1; y < sh - 1; y++) {
+    for (let x = 1; x < sw - 1; x++) {
+      const i = y * sw + x;
+      if (!fgMask[i] || !fgMask[i - 1] || !fgMask[i + 1] || !fgMask[i - sw] || !fgMask[i + sw]) continue;
+      innerN++;
+      const p = i * 4, r = d[p], gg = d[p + 1], b = d[p + 2];
+      let md = 0;
+      for (const j of [i - 1, i + 1, i - sw, i + sw]) {
+        const q = j * 4;
+        const dd = Math.abs(r - d[q]) + Math.abs(gg - d[q + 1]) + Math.abs(b - d[q + 2]);
+        if (dd > md) md = dd;
+      }
+      if (md < 12) flatCnt++;
+      else if (md > 75) edgeCnt++;
+    }
+  }
+  const safeIn = Math.max(1, innerN);
+  const flatRatio = flatCnt / safeIn, edgeRatio = edgeCnt / safeIn;
+
+  // 4. 综合决策出最优推荐方案
+  const isLineArt = (allChromaLow / safeOp >= 0.88) && (paperCnt / safeOp >= 0.52) &&
+    (inkCnt / safeOp >= 0.012) && (inkCnt / safeOp <= 0.42) && (midGrayCnt / safeOp < 0.20);
+
+  if (isLineArt) {
+    return {
+      kind: 'lineart', label: '黑白线稿',
+      mode: 'line', lineSrc: 'ink', lineSens: 50, lineThick: 1,
+      size: (inkCnt / safeOp > 0.06 || edgeRatio > 0.12) ? 64 : 56,
+      bg: isTranspPng || hasCleanSolidBg, tol: 13,
+      bri: 0, con: 0, sat: 0,
+      reasons: ['切到线条画模式', '深色线稿提取']
+    };
+  }
+
+  const hasSolid = bgMode === 'solid' || bgMode === 'tight';
+  let style = 'photo', baseLabel = '实拍 / 场景图';
+  if ((isTranspPng || hasSolid) && majorBins <= 16 && top6Cover >= 0.72 && flatRatio >= 0.50) {
+    style = 'sticker'; baseLabel = '纯色简图 / 表情包';
+  } else if (flatRatio >= 0.34 || majorBins <= 24 || (satRatio >= 0.35 && flatRatio >= 0.24) || (hasSolid && edgeRatio >= 0.14)) {
+    style = 'anime'; baseLabel = '二次元 / 插画';
+  }
+
+  let k = 12, det = 55, size = 64, lineart = true;
+  if (style === 'sticker') {
+    k = Math.max(6, Math.min(10, majorBins + 1)); det = 55; size = 48; lineart = true;
+  } else if (style === 'anime') {
+    k = 12; det = 60; size = (edgeRatio > 0.16 || majorBins > 22) ? 72 : 64; lineart = true;
+  } else {
+    k = 14; det = 45; size = edgeRatio > 0.16 ? 80 : 64; lineart = false;
+  }
+
+  let bg = false, tol = 13;
+  if (isTranspPng) { bg = true; tol = 13; }
+  else if (hasSolid) { bg = true; tol = bgTol; }
+
+  let bri = 0, con = 0, label = baseLabel;
+  const reasons = [];
+  const isOverexp = style !== 'sticker' && majorBins >= 10 && (
+    (overexpFrac >= 0.15 && meanL >= 70 && p95L >= 94) ||
+    (overexpFrac >= 0.26 && nearWhiteFrac >= 0.38)
+  );
+  const isUnderexp = !isOverexp && style !== 'sticker' && meanL < 30 && underexpFrac >= 0.30 && p95L < 72;
+
+  if (isOverexp) {
+    if (!isTranspPng) bg = false;
+    bri = -Math.round(Math.min(24, Math.max(10, (meanL - 62) * 0.7 + overexpFrac * 22)));
+    con = Math.round(Math.min(16, Math.max(8, 6 + overexpFrac * 22)));
+    label = style === 'photo' ? '过曝实拍图' : '过曝插画';
+    if (!isTranspPng) reasons.push('关去背防误抠');
+    reasons.push(`亮度 ${bri} · 对比 +${con}`);
+  } else if (isUnderexp) {
+    bri = Math.round(Math.min(20, Math.max(10, (36 - meanL) * 0.85)));
+    con = 8;
+    label = style === 'photo' ? '偏暗场景图' : '偏暗插画';
+    reasons.push(`亮度 +${bri} · 对比 +${con}`);
+  } else {
+    if (bg) reasons.push(tol < 13 ? `去背(容差${tol}防误吃)` : '开启去背景');
+    else reasons.push('关闭自动去背');
+    reasons.push(`${k}色`);
+  }
+
+  return {
+    kind: style, label, mode: 'color', size, k, det, bg, tol,
+    gamut: true, sepTone: true, lineart, clean: true, dither: false, grass: false, clear: false,
+    bri, con, sat: 0, reasons
+  };
+}
+
+function showAutoBar(text) {
+  const bar = $('autoBar'), txt = $('autoBarTxt');
+  if (!bar || !txt) return;
+  if (!text) { bar.hidden = true; txt.textContent = ''; return; }
+  txt.textContent = text;
+  bar.hidden = false;
+}
+
+function applyAutoTune() {
+  if (!S.img) return null;
+  const p = analyzeImage(S.img);
+  resetAdjState();
+  $('bri').value = p.bri || 0; $('briv').textContent = String(p.bri || 0);
+  $('con').value = p.con || 0; $('conv').textContent = String(p.con || 0);
+  $('sat').value = p.sat || 0; $('satv').textContent = String(p.sat || 0);
+  $('bg').checked = !!p.bg;
+  $('tol').value = p.tol ?? 13; $('tolv').textContent = String($('tol').value);
+  $('grass').checked = false;
+  if (p.mode === 'line') {
+    S.mode = 'line';
+    S.lineStyle = 'road';
+    S.lineSrc = p.lineSrc || 'ink';
+    S.lineThick = p.lineThick || 1;
+    $('lineSens').value = p.lineSens ?? 50; $('lineSensV').textContent = String($('lineSens').value);
+    $('lineClean').checked = true;
+    syncLineUI();
+  } else {
+    S.mode = 'color';
+    $('k').value = p.k; $('kv').textContent = String(p.k);
+    $('det').value = p.det; $('detv').textContent = String(p.det);
+    $('clear').checked = !!p.clear;
+    $('gamut').checked = p.gamut !== false;
+    $('sepTone').checked = p.sepTone !== false;
+    $('lineart').checked = p.lineart !== false;
+    $('clean').checked = p.clean !== false;
+    $('dither').checked = !!p.dither;
+    syncLineUI();
+  }
+  const r = effRatio();
+  if (r <= 1) { $('w').value = p.size; sizeFromRatio('w'); }
+  else { $('h').value = p.size; sizeFromRatio('h'); }
+  const szTxt = `${$('w').value}×${$('h').value}`;
+  showAutoBar(`✨ 已按「${p.label}」自动调优：${p.reasons.join(' · ')} · ${szTxt} 格（可随时手动改）`);
+  return p;
 }
 
 // ---- 上传与示例图 ----
@@ -486,13 +816,18 @@ function loadImageUrl(url, revokeAfter, onDone, onFail) {
     showUpMsg('');
     S.img = im; S.imgId = Date.now(); S.crop = null; S.hl = null; S.editCache.clear();
     S.guideRow = -1; S.doneRows = new Set(); S.planKey = null;
-    if (onDone) onDone(im);
+    if (onDone) { showAutoBar(''); onDone(im); }
     else {
       resetAdjState();
       const auto = $('autoCrop').checked ? detectSubjectCrop(im, false) : null;
       S.crop = auto;
       $('cropHint').textContent = auto ? '已自动裁掉周围留白（点「不裁剪」恢复）' : '可在「原图」里拖框裁剪';
-      sizeFromRatio('w');
+      if ($('autoTune') && $('autoTune').checked) {
+        applyAutoTune();
+      } else {
+        showAutoBar('');
+        sizeFromRatio('w');
+      }
       // 手机竖屏首次加载自动适配缩放，确保整张效果图完整显示在首屏内
       if (window.innerWidth <= 860 && !$('gameView').checked) {
         const sw = Math.max(240, ($('stage').clientWidth || (window.innerWidth - 36)) - 20);
@@ -559,6 +894,12 @@ $('drop').addEventListener('drop', e => load(e.dataTransfer.files[0]));
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) load(f); });
 const loadSample = () => { if (SAMPLE_URI.startsWith('data:image/')) loadImageUrl(SAMPLE_URI, false); };
 $('trySample').onclick = $('trySampleEmpty').onclick = loadSample;
+if ($('autoTune')) {
+  $('autoTune').checked = lsGet('pt_autoTune') !== '0';
+  $('autoTune').onchange = () => lsSet('pt_autoTune', $('autoTune').checked ? null : '0');
+}
+if ($('reTune')) $('reTune').onclick = () => { if (S.img) { applyAutoTune(); run(); } };
+if ($('autoBarClose')) $('autoBarClose').onclick = () => showAutoBar('');
 
 // 移动端下滚调参数时显示「↑ 看效果图」快捷返回按钮
 function syncMobTop() {

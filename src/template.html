@@ -27,7 +27,8 @@
   <input type="file" id="file" accept="image/*" class="sr-file">
   <p class="up-msg" id="upMsg" hidden></p>
   <label class="chk" style="margin-top:6px"><input type="checkbox" id="autoCrop" checked>自动裁黑边 / 留白</label>
-  <div class="row" style="margin-top:6px"><button type="button" class="sm" id="trySample">示例图</button><button type="button" class="sm" id="cropSubject">紧贴裁剪</button><button type="button" class="sm" id="resetCrop">不裁剪</button></div>
+  <label class="chk"><input type="checkbox" id="autoTune" checked>上传时自动匹配最优参数</label>
+  <div class="row" style="margin-top:6px"><button type="button" class="sm" id="trySample">示例图</button><button type="button" class="sm" id="reTune" title="根据当前图片重新自动匹配参数">智能调优</button><button type="button" class="sm" id="cropSubject">紧贴裁剪</button><button type="button" class="sm" id="resetCrop">不裁剪</button></div>
   <p class="hint" id="cropHint">可在「原图」里拖框裁剪</p>
  </section>
  <section>
@@ -208,6 +209,10 @@
 <div class="view" id="viewBox">
  <div class="tabs" id="tabs">
   <button type="button" data-v="orig">原图</button><button type="button" data-v="pix">像素图</button><button type="button" data-v="tile" class="on">地砖效果</button><button type="button" data-v="plan">施工图</button>
+ </div>
+ <div class="auto-bar" id="autoBar" hidden>
+  <span id="autoBarTxt"></span>
+  <button type="button" class="sm" id="autoBarClose" aria-label="关闭提示">×</button>
  </div>
  <div class="planbar" id="planBar" hidden>
   <button type="button" class="sm" id="rowPrev" title="上一行（方向键 ↑）">↑ 上一行</button>
