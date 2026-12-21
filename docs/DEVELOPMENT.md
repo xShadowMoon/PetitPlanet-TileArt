@@ -53,3 +53,9 @@ node tests/smoke.mjs             # 测试主要功能
 | `busy` | 可选，0–1，纹理有多花，「近看也清楚」会少用花的路面 |
 
 要抽卡的路面，还要把 `id` 加进 `src/app.js` 里的 `GACHA`。改完运行 `python scripts/build.py` 重新生成网页。
+
+## 发布
+
+- `xbgd.shadowcary.com`：Cloudflare Workers 静态资源，配置在 `wrangler.jsonc`。Cloudflare 连着本仓库，推送到 `main` 后自动把根目录的 `index.html` 发布上去，大约半分钟生效；网页不会被浏览器长时间缓存，刷新就是新版。
+- GitHub Pages（`xshadowmoon.github.io/PetitPlanet-TileArt`）作为备用地址，照常从 `main` 发布。
+- 所以改了 `src/` 记得先运行 `python scripts/build.py` 再提交，CI 也会检查。

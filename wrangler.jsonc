@@ -1,0 +1,14 @@
+// Cloudflare Workers 静态资源部署（xbgd.shadowcary.com）。
+// 在 Cloudflare 后台把 Worker 连到本仓库后，推送到 main 会自动执行 `npx wrangler deploy`，
+// 先按 build.command 把构建好的 index.html 放进 dist/，只发布这一个文件。
+{
+  "name": "petitplanet-tileart",
+  "compatibility_date": "2026-12-01",
+  "build": {
+    "command": "rm -rf dist && mkdir dist && cp index.html dist/index.html"
+  },
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  }
+}

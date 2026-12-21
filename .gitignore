@@ -3,3 +3,5 @@
 /cmp_*.png
 node_modules/
 __pycache__/
+dist/
+.wrangler/
