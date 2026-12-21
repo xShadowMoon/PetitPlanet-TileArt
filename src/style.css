@@ -132,3 +132,35 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .cust-item button{min-height:24px;padding:0 7px;font-size:12px}
 .ground-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)}
 .ground-row .lbl{font-size:13px;color:var(--mut)}
+.drop{display:block}
+.sr-file{position:fixed;left:-9999px;width:1px;height:1px;opacity:0}
+.btn-pri{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:8px 18px;border-radius:10px;background:var(--grass);color:#fff;font-size:15px;font-weight:700;cursor:pointer;border:1px solid var(--grass)}
+.up-msg{font-size:13px;line-height:1.45;margin:8px 0 0;padding:7px 10px;border-radius:8px;background:rgba(232,102,90,.12);color:#c23b30;border:1px solid rgba(232,102,90,.35)}
+.up-msg.ok{background:var(--drop-on);color:var(--deep);border-color:var(--grass)}
+.up-msg[hidden]{display:none}
+.hov.err{color:#c23b30;font-weight:600}
+.mob-top{display:none}
+@media(max-width:860px){
+ header{padding:14px 14px 12px}
+ h1{font-size:22px;margin:0 0 3px}
+ header p{font-size:13px}
+ main{padding:12px 10px 68px;gap:12px}
+ .view{order:-1}
+ .stage{min-height:220px;max-height:46vh;padding:8px}
+ .empty{padding:24px 14px}
+ .tabs{padding:6px;gap:4px}
+ .tabs button{flex:1;min-height:38px;padding:6px 4px;font-size:14px}
+ .zoom{padding:8px 10px;gap:8px;font-size:13px}
+ .stats{padding:8px 10px;gap:12px;font-size:13px}
+ .stats strong{font-size:17px}
+ .list{grid-template-columns:repeat(auto-fill,minmax(145px,1fr));padding:8px 10px;max-height:140px}
+ .acts{padding:0 10px 10px;gap:6px}
+ .acts button{flex:1 1 auto;min-height:40px;padding:6px 10px;font-size:14px}
+ .minimap{right:8px;bottom:8px;padding:4px}
+ .minimap canvas{max-width:68px;max-height:68px}
+ section{padding:12px}
+ .pal{grid-template-columns:repeat(auto-fill,minmax(58px,1fr));max-height:240px}
+ .cust-add input[type=text]{font-size:16px}
+ .mob-top{display:inline-flex;align-items:center;justify-content:center;position:fixed;right:14px;bottom:14px;z-index:8;min-height:40px;padding:6px 14px;border-radius:999px;background:var(--deep);color:#fff;border:0;font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.28)}
+ .mob-top[hidden]{display:none}
+}

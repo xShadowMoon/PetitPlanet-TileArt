@@ -24,6 +24,24 @@ try {
 
   await b.upload('#file', at('sample.png')); await b.wait(1500);
   assert.ok(await laid() > 0); ok('上传后生成地砖画');
+  assert.equal(await b.ev(`return document.getElementById('grass').checked`), false); ok('草地默认不参与配色');
+
+  // 兼容安卓/内置浏览器 file.type 为空的图片上传，以及坏图报错提示
+  const emptyMimeOk = await b.ev(`
+    const uri = document.getElementById('sampleImg').textContent.trim();
+    const bin = atob(uri.split(',')[1]);
+    const u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const f = new File([u8], 'photo.jpg', { type: '' });
+    const dt = new DataTransfer(); dt.items.add(f);
+    const inp = document.getElementById('file');
+    inp.files = dt.files; inp.dispatchEvent(new Event('change'));
+    return true;
+  `);
+  assert.ok(emptyMimeOk); await b.wait(800);
+  assert.ok(await laid() > 0);
+  assert.equal(await b.ev(`return document.getElementById('upMsg').hidden`), true); ok('兼容空 MIME 图片上传');
+  await b.upload('#file', at('sample.png')); await b.wait(1000);
 
   await set('w', 32);
   assert.equal(await b.ev(`return document.getElementById('h').value`), '32'); ok('比例锁定');

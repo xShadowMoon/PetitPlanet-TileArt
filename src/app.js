@@ -202,8 +202,8 @@ function drawPal() {
   else order = [...customs, ...roads, ...flowers];
   $('pal').innerHTML = order.map(p => `<label class="${S.on.has(p.id) ? 'sel' : ''}" title="${palTip(p)}"><input type="checkbox" data-id="${p.id}" ${S.on.has(p.id) ? 'checked' : ''}>${palBadge(p)}<img src="${p.tex}" alt="">${p.kind === 'road' || p.kind === 'print' ? p.name.replace(/路$|印花$/, '') : p.name}</label>`).join('');
   $('palHint').textContent = S.matMode === 'flower'
-    ? '提示：商店白花 11 色即可覆盖全部主色系；鼠标悬停每朵花可查看来源与杂交配方。'
-    : '标「抽卡」的要抽卡才有（花野栖居），默认不用。没解锁的路面取消勾选就不会用到（会自动记住你的选择）。印花是贴在草地上的图案，底色偏绿，默认不用。';
+    ? '默认选 11 色商店白花；悬停花朵可看来源与配方'
+    : '抽卡路面与印花默认不选，按需勾选';
   drawCustomList();
 }
 function refreshPalettePickers() {
@@ -471,10 +471,19 @@ function resetAdjState() {
   $('flipX').classList.remove('on');
   $('rot90').textContent = '旋转 90°';
 }
-function loadImageUrl(url, revokeAfter, onDone) {
+function showUpMsg(text, ok) {
+  const el = $('upMsg'), hv = $('hov');
+  if (!text) { el.hidden = true; el.textContent = ''; el.classList.remove('ok'); hv.classList.remove('err'); return; }
+  el.textContent = text;
+  el.classList.toggle('ok', !!ok);
+  el.hidden = false;
+  if (!ok) { hv.textContent = text; hv.classList.add('err'); }
+}
+function loadImageUrl(url, revokeAfter, onDone, onFail) {
   const im = new Image();
   im.onload = () => {
     if (revokeAfter) URL.revokeObjectURL(url);
+    showUpMsg('');
     S.img = im; S.imgId = Date.now(); S.crop = null; S.hl = null; S.editCache.clear();
     S.guideRow = -1; S.doneRows = new Set(); S.planKey = null;
     if (onDone) onDone(im);
@@ -482,28 +491,86 @@ function loadImageUrl(url, revokeAfter, onDone) {
       resetAdjState();
       const auto = $('autoCrop').checked ? detectSubjectCrop(im, false) : null;
       S.crop = auto;
-      $('cropHint').textContent = auto
-        ? '已自动裁掉周围黑边/大留白，让主体占满格子；点「不裁剪」可恢复整图，或在「原图」里手动重框。'
-        : '上传后，在「原图」里拖一个框可以只用图片的一部分。';
-      sizeFromRatio('w'); run();
+      $('cropHint').textContent = auto ? '已自动裁掉周围留白（点「不裁剪」恢复）' : '可在「原图」里拖框裁剪';
+      sizeFromRatio('w');
+      // 手机竖屏首次加载自动适配缩放，确保整张效果图完整显示在首屏内
+      if (window.innerWidth <= 860 && !$('gameView').checked) {
+        const sw = Math.max(240, ($('stage').clientWidth || (window.innerWidth - 36)) - 20);
+        const W = Math.max(1, +$('w').value | 0 || 48);
+        $('zm').value = Math.max(2, Math.min(8, Math.floor(sw / W)));
+      }
+      run();
+      if (window.innerWidth <= 860 && window.scrollY > 120) {
+        $('viewBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   };
-  im.onerror = () => { if (revokeAfter) URL.revokeObjectURL(url); };
+  im.onerror = () => {
+    if (revokeAfter) URL.revokeObjectURL(url);
+    if (onFail) onFail();
+    else {
+      const msg = '无法读取该图片（苹果 HEIC 格式或 App 内置浏览器受限时常见）。建议把图截个图再上传，或点右上角用系统浏览器打开。';
+      showUpMsg(msg, false);
+      $('hov').textContent = msg;
+    }
+  };
   im.src = url;
 }
 function load(file) {
-  if (!file || !file.type.startsWith('image/')) return;
-  loadImageUrl(URL.createObjectURL(file), true);
+  if (!file) return;
+  const tp = (file.type || '').toLowerCase();
+  const nm = (file.name || '').toLowerCase();
+  // 兼容安卓相册/微信/B站内置浏览器 file.type 为空或 octet-stream 的情况，不静默拦截
+  if (tp && !tp.startsWith('image/') && tp !== 'application/octet-stream') {
+    showUpMsg('请选择图片文件（JPG / PNG / WebP 等）', false);
+    return;
+  }
+  const failMsg = () => {
+    const isHeic = /\.heic$|\.heif$/.test(nm) || tp.includes('heic') || tp.includes('heif');
+    const msg = isHeic
+      ? '暂不支持直接解析苹果 HEIC 原图：请把图片截个图再上传截屏即可！'
+      : '图片读取失败（可能是 HEIC 格式或 App 内置浏览器受限）。建议截个图再传，或点右上角「用浏览器打开」。';
+    showUpMsg(msg, false);
+    $('hov').textContent = msg;
+  };
+  const fallbackReader = () => {
+    try {
+      const fr = new FileReader();
+      fr.onload = () => typeof fr.result === 'string' ? loadImageUrl(fr.result, false, null, failMsg) : failMsg();
+      fr.onerror = failMsg;
+      fr.readAsDataURL(file);
+    } catch { failMsg(); }
+  };
+  try {
+    if (typeof URL !== 'undefined' && URL.createObjectURL) {
+      loadImageUrl(URL.createObjectURL(file), true, null, fallbackReader);
+    } else {
+      fallbackReader();
+    }
+  } catch {
+    fallbackReader();
+  }
 }
-$('drop').onclick = () => $('file').click();
 $('drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
-$('file').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
+$('file').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) load(f); e.target.value = ''; };
 ['dragover', 'dragenter'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('on'); }));
 ['dragleave', 'drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('on'); }));
 $('drop').addEventListener('drop', e => load(e.dataTransfer.files[0]));
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) load(f); });
 const loadSample = () => { if (SAMPLE_URI.startsWith('data:image/')) loadImageUrl(SAMPLE_URI, false); };
 $('trySample').onclick = $('trySampleEmpty').onclick = loadSample;
+
+// 移动端下滚调参数时显示「↑ 看效果图」快捷返回按钮
+function syncMobTop() {
+  const b = $('mobTop');
+  if (!b) return;
+  if (window.innerWidth > 860 || !S.img) { b.hidden = true; return; }
+  const rect = $('stage').getBoundingClientRect();
+  b.hidden = rect.bottom > 60;
+}
+addEventListener('scroll', syncMobTop, { passive: true });
+addEventListener('resize', syncMobTop, { passive: true });
+$('mobTop').onclick = () => $('viewBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
 
 // ---- 尺寸与画面微调 ----
 const cropBox = () => S.crop || (S.img ? { x: 0, y: 0, w: S.img.naturalWidth, h: S.img.naturalHeight } : null);
@@ -564,13 +631,13 @@ function syncLineUI() {
   $('lineTileWrap').hidden = isField;
   $('lineFillWrap').hidden = isField && S.fieldBase === 'color';
   $('lineStyleHint').textContent = isField
-    ? '用「绿茵场白线印花」自动拼接直线、圆弧、T字和十字白线，并可叠铺在任意底砖上方（像游戏里小猫地砖那样）。'
-    : '只用 1 种路面在草地上勾出轮廓线稿，省材料、铺得快，小尺寸也很清楚。';
+    ? '用绿茵白线印花自动拼直线/圆弧，可叠在任意底砖上'
+    : '1 种路面勾出单格线稿，省材料';
   $('lineFillHint').textContent = isField
     ? (S.fieldBase === 'color'
-      ? '底板按原图自动铺彩色地砖，上方叠一层绿茵场白线勾边（可在下方第 5 步选可用路面）。'
-      : '白线会直接叠铺在底板路面上方；换不同底砖就能配出不同颜色（选草地就是纯草地白线）。')
-    : '主体底色默认「草地（不铺）」（只用 1 种地砖）；换成浅色砖就是双色漫画风。';
+      ? '底下铺彩色地砖，上方叠绿茵白线勾边'
+      : '白线叠铺在底砖上方，换底砖即换背景色')
+    : '底色默认留空；换浅色砖即双色漫画风';
   const lp = PAL.find(p => p.id === S.lineTile) || PAL.find(p => p.kind === 'road');
   const floorId = isField ? S.fieldFloor : S.lineFill;
   const fp = PAL.find(p => p.id === floorId) || PAL.find(p => p.kind === 'grass');
@@ -1820,15 +1887,15 @@ function run(fast) {
   $('empty').hidden = true; cv.hidden = false;
   const gN = gameN();
   $('sizeHint').textContent = $('gameView').checked && S.pix.W > gN
-    ? `游戏里一屏大约 ${gN} 格宽，这幅有 ${S.pix.W} 格宽，要拖着看才看得全。想一眼看全，宽度别超过 ${gN} 格，再打开「近看也清楚」。`
+    ? `超过一屏宽（${gN} 格），游戏里需拖动看`
     : $('gameView').checked && S.pix.W < gN * 0.35
-    ? `这幅在游戏里只占一屏宽的 ${Math.round(S.pix.W / gN * 100)}%，砖块本身的花纹会盖过画面。想更像，把宽度加大到 ${Math.round(gN / 2)} 格左右。`
+    ? `占一屏约 ${Math.round(S.pix.W / gN * 100)}%，可适当加大格数`
     : Math.min(S.pix.W, S.pix.H) < 42
-    ? '当前格子偏少，细节多的人物建议点「中 64」或「大 96」，清晰度会大幅提升。'
-    : '宽高跟着图片比例自动算，改一个另一个跟着变，画不会被压扁。';
+    ? '格子偏少，细节多建议选「中 64」或「大 96」'
+    : '自动锁定比例';
   syncPlanProgress();
   updateStageClasses();
-  draw(); stats();
+  draw(); stats(); syncMobTop();
 }
 function codeFor(i) {
   const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -2411,7 +2478,7 @@ $('projFile').onchange = async e => {
     $('clean').checked = proj.clean !== false;
     $('clear').checked = !!proj.clear;
     $('dither').checked = !!proj.dither;
-    $('grass').checked = proj.grass !== false;
+    $('grass').checked = !!proj.grass;
     $('bg').checked = proj.bg !== false;
     if (Array.isArray(proj.on)) { S.on = new Set(proj.on.filter(isValidPalId)); savePal(); refreshPalettePickers(); }
     loadImageUrl(proj.img, false, () => {
