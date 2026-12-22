@@ -222,6 +222,10 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .list img{width:26px;height:26px;border-radius:5px;image-rendering:pixelated;flex:none}
 .list i{font-style:normal;font-weight:700;width:22px;text-align:center;flex:none}
 .acts{display:flex;gap:8px;flex-wrap:wrap;padding:6px 14px 14px;align-items:center}
+.pri-desk{background:linear-gradient(135deg,#2d9d63,#1e7e5b);border-color:#1e7e5b;color:#fff;font-weight:700;box-shadow:0 3px 10px rgba(30,126,91,.24)}
+.pri-desk:hover{filter:brightness(1.06)}
+.pri-desk[hidden],.hdr-desk[hidden]{display:none}
+.hdr-desk{background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.55);font-weight:700}
 .menu-wrap{position:relative}
 .pop-menu{position:absolute;bottom:calc(100% + 6px);left:0;min-width:190px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 8px 28px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:3px;z-index:12}
 .pop-menu[hidden]{display:none}

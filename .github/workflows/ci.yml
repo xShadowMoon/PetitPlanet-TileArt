@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -22,5 +21,12 @@ jobs:
           node-version: 22
       - name: Check that index.html is up to date
         run: python scripts/build.py --check
-      - name: Smoke test
+      - name: Smoke test (Web)
         run: node tests/smoke.mjs
+      - name: Test desktop UI (Overlay & Dock)
+        run: |
+          python desktop/scripts/prepare_dist.py
+          node tests/desktop_ui.mjs
+      - name: Test Rust blueprint-core
+        working-directory: desktop/blueprint-core
+        run: cargo test

@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>蓝图控制条</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --soft: #f5f9f2;
+    --ink: #1b2818;
+    --mut: #5c6b57;
+    --grass: #5ba437;
+    --deep: #2c6627;
+    --warn: #e07b1d;
+    --err: #d94136;
+    --line: #d6e3ce;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    overflow: hidden;
+    font: 13px/1.35 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    color: var(--ink);
+  }
+  .wrap {
+    padding: 4px 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.96);
+    border: 1.5px solid var(--line);
+    border-radius: 999px;
+    padding: 5px 10px 5px 8px;
+    box-shadow: 0 6px 22px rgba(24, 44, 18, 0.18);
+    flex-wrap: nowrap;
+  }
+  .grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 30px;
+    border-radius: 999px;
+    color: var(--mut);
+    font-weight: 700;
+    letter-spacing: -1px;
+    cursor: grab;
+    flex: none;
+  }
+  .grip:hover { background: var(--soft); color: var(--ink); }
+  .grip:active { cursor: grabbing; }
+  button, select {
+    font-family: inherit;
+    font-size: 12px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+    padding: 5px 10px;
+    min-height: 30px;
+    white-space: nowrap;
+    transition: all .12s;
+  }
+  button:hover { border-color: var(--grass); background: var(--soft); }
+  button.on {
+    background: var(--grass);
+    border-color: var(--grass);
+    color: #fff;
+    font-weight: 700;
+  }
+  .lock-btn {
+    font-weight: 700;
+    padding: 5px 12px;
+    color: #fff;
+    border: 0;
+  }
+  .lock-btn.aligning {
+    background: linear-gradient(135deg, #f09433, #d97318);
+    box-shadow: 0 2px 8px rgba(217, 115, 24, .32);
+  }
+  .lock-btn.locked {
+    background: linear-gradient(135deg, #5ba437, #3e8724);
+    box-shadow: 0 2px 8px rgba(62, 135, 36, .3);
+  }
+  .seg {
+    display: inline-flex;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    min-height: 26px;
+    padding: 3px 9px;
+  }
+  .seg button.on {
+    background: var(--grass);
+    color: #fff;
+  }
+  .op-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--mut);
+    padding: 0 4px;
+  }
+  .op-box input[type=range] {
+    width: 64px;
+    accent-color: var(--grass);
+    cursor: pointer;
+  }
+  .v-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    color: var(--deep);
+    white-space: nowrap;
+    flex: none;
+  }
+  .v-badge.has-err {
+    background: rgba(217, 65, 54, .12);
+    border-color: rgba(217, 65, 54, .45);
+    color: var(--err);
+  }
+  .v-badge[hidden] { display: none; }
+  .spacer { flex: 1; min-width: 2px; }
+  .btn-close {
+    width: 30px;
+    min-width: 30px;
+    padding: 0;
+    font-weight: 700;
+    color: var(--mut);
+    flex: none;
+  }
+  .btn-close:hover { background: rgba(217, 65, 54, .12); border-color: var(--err); color: var(--err); }
+
+  /* Contextual sub-panel (only appears when needed so zero wasted screen space) */
+  .sub {
+    background: rgba(255, 255, 255, 0.96);
+    border: 1.5px solid var(--line);
+    border-radius: 14px;
+    padding: 8px 12px;
+    box-shadow: 0 6px 20px rgba(24, 44, 18, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .sub[hidden] { display: none; }
+  .sub-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .sub-tip {
+    font-size: 12px;
+    color: var(--mut);
+  }
+  .chips {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    min-height: 28px;
+    border-radius: 999px;
+    border: 1.5px solid var(--line);
+    background: #fff;
+    font-size: 12px;
+    flex: none;
+  }
+  .chip.on {
+    border-color: var(--grass);
+    background: var(--soft);
+    font-weight: 700;
+    color: var(--deep);
+  }
+  .sw {
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border: 1px solid rgba(0, 0, 0, .18);
+    flex: none;
+  }
+  .err-msg {
+    font-size: 12px;
+    color: var(--err);
+    font-weight: 600;
+  }
+  .err-msg[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <div class="bar">
+    <span class="grip" data-tauri-drag-region title="按住拖动控制条位置">⋮⋮</span>
+    <button type="button" class="lock-btn aligning" id="lockBtn" title="切换对齐位置 / 锁定鼠标穿透（快捷键 F8）">✋ 对齐中 · 点此锁定 (F8)</button>
+
+    <div class="seg" id="filterSeg">
+      <button type="button" data-f="all" class="on">全图</button>
+      <button type="button" data-f="color">按砖色</button>
+      <button type="button" data-f="row">单排</button>
+    </div>
+
+    <label class="op-box" title="调节蓝图透明度">
+      透<input type="range" id="opRange" min="15" max="90" value="56"><span id="opVal">56%</span>
+    </label>
+
+    <button type="button" id="verifyBtn" title="开启后每秒自动对比游戏画面，铺对淡化、铺错红框报警（快捷键 F9）">🔍 检错</button>
+    <span class="v-badge" id="vBadge" hidden></span>
+
+    <button type="button" id="calibDrawerBtn" title="校准白天/黄昏光影、还原位置、编号开关">🎨 校准</button>
+
+    <span class="spacer"></span>
+    <button type="button" id="mainBtn" title="返回主工作台换图或调参数">主界面</button>
+    <button type="button" class="btn-close" id="closeBtn" title="关闭游戏蓝图">✕</button>
+  </div>
+
+  <!-- 单排控制区 -->
+  <div class="sub" id="rowSub" hidden>
+    <div class="sub-row">
+      <button type="button" id="prevRow">◀ 上一排</button>
+      <strong id="rowLabel">第 1 / 1 排</strong>
+      <button type="button" id="nextRow">下一排 ▶</button>
+      <span class="sub-tip">只亮当前这一排，铺完直接点下一排</span>
+    </div>
+  </div>
+
+  <!-- 按砖色分层区 -->
+  <div class="sub" id="colorSub" hidden>
+    <div class="chips" id="colorChips"></div>
+  </div>
+
+  <!-- 现场光影校准 & 快捷设置 -->
+  <div class="sub" id="calibSub" hidden>
+    <div class="sub-tip" id="calibTip">白天/黄昏/夜晚偏色时：先点「吸空地」点一下游戏草地，再选一块已铺好的砖点「吸该砖色」，识别更准。</div>
+    <div class="sub-row">
+      <button type="button" id="pickGroundBtn">🌱 吸空地颜色</button>
+      <select id="calibTileSel" aria-label="选择已铺好的地砖"></select>
+      <button type="button" id="pickTileBtn">🧱 吸该砖颜色</button>
+      <button type="button" id="resetCalibBtn">重置校准</button>
+    </div>
+    <div class="sub-row">
+      <button type="button" id="codesBtn" class="on">显示编号 ✓</button>
+      <button type="button" id="resetQuadBtn">还原居中矩形</button>
+      <label class="op-box" title="检错宽松度：偏左更严格，偏右更宽松防误报">
+        容差<input type="range" id="sensRange" min="65" max="140" value="100"><span id="sensVal">标准</span>
+      </label>
+      <span class="sub-tip">快捷键：F8 锁/解锁 · F9 检错 · F10 显/隐</span>
+    </div>
+    <div class="err-msg" id="errMsg" hidden></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const TAURI = window.__TAURI__ || null;
+  const INTERNALS = window.__TAURI_INTERNALS__ || null;
+  const invoke = (cmd, args) => {
+    if (TAURI && TAURI.core && TAURI.core.invoke) return TAURI.core.invoke(cmd, args || {});
+    if (INTERNALS && INTERNALS.invoke) return INTERNALS.invoke(cmd, args || {});
+    return Promise.resolve(null);
+  };
+  const listen = (evt, cb) => {
+    if (TAURI && TAURI.event && TAURI.event.listen) return TAURI.event.listen(evt, cb);
+    return Promise.resolve(() => {});
+  };
+
+  let bp = null;
+  let view = {
+    locked: false,
+    visible: true,
+    opacity: 0.56,
+    filter_mode: 'all',
+    active_row: 0,
+    active_color: -1,
+    show_codes: true,
+    verify_enabled: false,
+    sensitivity: 1.0,
+    calib_target: null
+  };
+  let calib = { has_ground: false, tile_count: 0, rgb_gain: [1, 1, 1] };
+  let verify = null;
+  let calibDrawerOpen = false;
+  let verifyTimer = null;
+  let verifyBusy = false;
+
+  function patchView(patch) {
+    return invoke('update_overlay_view', { patch }).catch(() => {});
+  }
+
+  function fitWindowHeight() {
+    requestAnimationFrame(() => {
+      const h = Math.ceil($('wrap').getBoundingClientRect().height) + 4;
+      const barW = Math.ceil(document.querySelector('.bar').scrollWidth) + 20;
+      const w = Math.max(820, Math.min(1040, barW));
+      invoke('resize_dock', { width: w, height: h }).catch(() => {});
+    });
+  }
+
+  function renderChips() {
+    const box = $('colorChips');
+    const sel = $('calibTileSel');
+    if (!bp || !bp.palette || !bp.palette.length) {
+      box.innerHTML = '<span class="sub-tip">暂无材料</span>';
+      sel.innerHTML = '';
+      return;
+    }
+    box.innerHTML = bp.palette.map((item, idx) => {
+      const on = view.active_color === idx ? ' on' : '';
+      const rgb = `rgb(${item.rgb[0]},${item.rgb[1]},${item.rgb[2]})`;
+      return `<button type="button" class="chip${on}" data-ci="${idx}"><i class="sw" style="background:${rgb}"></i><strong>${item.code}</strong><span>${item.name}</span><small>×${item.count}</small></button>`;
+    }).join('');
+    const prevSel = sel.value;
+    sel.innerHTML = bp.palette.map((item, idx) => `<option value="${idx}">${item.code} ${item.name}</option>`).join('');
+    if (prevSel && bp.palette[+prevSel]) sel.value = prevSel;
+  }
+
+  function renderUI() {
+    const lb = $('lockBtn');
+    if (view.locked) {
+      lb.className = 'lock-btn locked';
+      lb.textContent = '🔒 穿透施工 · 调位置 (F8)';
+    } else {
+      lb.className = 'lock-btn aligning';
+      lb.textContent = '✋ 对齐中 · 点此锁定 (F8)';
+    }
+
+    const fm = view.filter_mode || 'all';
+    [...$('filterSeg').children].forEach(b => b.classList.toggle('on', b.dataset.f === fm));
+
+    const opPct = Math.round((view.opacity || 0.56) * 100);
+    $('opRange').value = opPct;
+    $('opVal').textContent = opPct + '%';
+
+    $('verifyBtn').classList.toggle('on', !!view.verify_enabled);
+    $('calibDrawerBtn').classList.toggle('on', calibDrawerOpen || !!view.calib_target);
+
+    $('codesBtn').classList.toggle('on', !!view.show_codes);
+    $('codesBtn').textContent = view.show_codes ? '显示编号 ✓' : '显示编号';
+
+    const sens = Math.round((view.sensitivity || 1.0) * 100);
+    $('sensRange').value = sens;
+    $('sensVal').textContent = sens < 90 ? '较严' : sens > 112 ? '宽松' : '标准';
+
+    // Verification badge
+    const vb = $('vBadge');
+    if (view.verify_enabled && verify) {
+      vb.hidden = false;
+      if (verify.wrong_count > 0) {
+        vb.className = 'v-badge has-err';
+        vb.textContent = `✓${verify.correct_count}/${verify.total_required} · ⚠${verify.wrong_count}错`;
+      } else {
+        vb.className = 'v-badge';
+        vb.textContent = `✓ ${verify.correct_count}/${verify.total_required}`;
+      }
+    } else {
+      vb.hidden = true;
+    }
+
+    // Sub-panels
+    $('rowSub').hidden = fm !== 'row';
+    $('colorSub').hidden = fm !== 'color';
+    $('calibSub').hidden = !calibDrawerOpen;
+
+    if (bp) {
+      $('rowLabel').textContent = `第 ${(view.active_row || 0) + 1} / ${bp.h} 排`;
+      const parts = [];
+      if (calib.has_ground) parts.push('已校空地');
+      if (calib.tile_count > 0) parts.push(`已校 ${calib.tile_count} 种砖`);
+      $('calibTip').textContent = parts.length
+        ? `当前状态：${parts.join(' + ')}（可继续补采或点「重置校准」恢复默认）`
+        : '白天/黄昏/夜晚偏色时：先点「吸空地」点一下游戏草地，再选一块已铺好的砖点「吸该砖色」，识别更准。';
+    }
+
+    renderChips();
+    syncVerifyLoop();
+    fitWindowHeight();
+  }
+
+  function syncVerifyLoop() {
+    if (view.verify_enabled && !verifyTimer) {
+      const tick = async () => {
+        if (!view.verify_enabled || verifyBusy || view.calib_target) return;
+        verifyBusy = true;
+        try {
+          const res = await invoke('run_verify_once');
+          if (res) {
+            verify = res;
+            $('errMsg').hidden = true;
+            renderUI();
+          }
+        } catch (err) {
+          $('errMsg').textContent = String(err);
+          $('errMsg').hidden = false;
+          calibDrawerOpen = true;
+          fitWindowHeight();
+        } finally {
+          verifyBusy = false;
+        }
+      };
+      tick();
+      verifyTimer = setInterval(tick, 750);
+    } else if (!view.verify_enabled && verifyTimer) {
+      clearInterval(verifyTimer);
+      verifyTimer = null;
+      verify = null;
+    }
+  }
+
+  $('lockBtn').onclick = () => patchView({ locked: !view.locked, clear_calib_target: true });
+  $('filterSeg').onclick = e => {
+    const b = e.target.closest('button[data-f]');
+    if (!b) return;
+    const f = b.dataset.f;
+    const patch = { filter_mode: f };
+    if (f === 'color' && (view.active_color < 0) && bp && bp.palette.length) patch.active_color = 0;
+    patchView(patch);
+  };
+  $('opRange').oninput = e => {
+    const v = (+e.target.value) / 100;
+    $('opVal').textContent = e.target.value + '%';
+    patchView({ opacity: v });
+  };
+  $('verifyBtn').onclick = () => patchView({ verify_enabled: !view.verify_enabled });
+  $('calibDrawerBtn').onclick = () => { calibDrawerOpen = !calibDrawerOpen; renderUI(); };
+  $('mainBtn').onclick = () => invoke('show_main').catch(() => {});
+  $('closeBtn').onclick = () => invoke('close_overlay').catch(() => {});
+
+  $('prevRow').onclick = () => {
+    if (!bp) return;
+    patchView({ active_row: Math.max(0, (view.active_row || 0) - 1) });
+  };
+  $('nextRow').onclick = () => {
+    if (!bp) return;
+    patchView({ active_row: Math.min(bp.h - 1, (view.active_row || 0) + 1) });
+  };
+  $('colorChips').onclick = e => {
+    const b = e.target.closest('button[data-ci]');
+    if (!b) return;
+    patchView({ active_color: +b.dataset.ci });
+  };
+  $('pickGroundBtn').onclick = () => invoke('start_calibration', { target: { kind: 'ground' } }).catch(() => {});
+  $('pickTileBtn').onclick = () => {
+    const idx = +$('calibTileSel').value;
+    if (Number.isFinite(idx)) invoke('start_calibration', { target: { kind: 'tile', idx } }).catch(() => {});
+  };
+  $('resetCalibBtn').onclick = () => invoke('reset_calibration').catch(() => {});
+  $('codesBtn').onclick = () => patchView({ show_codes: !view.show_codes });
+  $('resetQuadBtn').onclick = () => invoke('reset_overlay_quad').catch(() => {});
+  $('sensRange').oninput = e => {
+    const v = (+e.target.value) / 100;
+    patchView({ sensitivity: v });
+  };
+
+  function applySnapshot(snap) {
+    if (!snap) return;
+    if (snap.blueprint) bp = snap.blueprint;
+    if (snap.view) view = snap.view;
+    if (snap.calib) calib = snap.calib;
+    renderUI();
+  }
+
+  window.__PP_DOCK_TEST = {
+    setSnapshot: applySnapshot,
+    setVerify: v => { verify = v; renderUI(); },
+    getState: () => ({ bp, view, calib, verify, calibDrawerOpen })
+  };
+
+  listen('bp-snapshot', e => applySnapshot(e.payload));
+  listen('bp-view', e => {
+    if (!e.payload) return;
+    if (e.payload.view) view = e.payload.view;
+    if (e.payload.calib) calib = e.payload.calib;
+    renderUI();
+  });
+  listen('bp-verify', e => {
+    verify = e.payload || null;
+    renderUI();
+  });
+
+  invoke('get_overlay_snapshot').then(applySnapshot).catch(() => {});
+})();
+</script>
+</body>
+</html>

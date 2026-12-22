@@ -5,3 +5,6 @@ node_modules/
 __pycache__/
 dist/
 .wrangler/
+desktop/dist/
+desktop/**/target/
+desktop/src-tauri/gen/

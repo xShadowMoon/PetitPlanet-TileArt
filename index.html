@@ -235,6 +235,10 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .list img{width:26px;height:26px;border-radius:5px;image-rendering:pixelated;flex:none}
 .list i{font-style:normal;font-weight:700;width:22px;text-align:center;flex:none}
 .acts{display:flex;gap:8px;flex-wrap:wrap;padding:6px 14px 14px;align-items:center}
+.pri-desk{background:linear-gradient(135deg,#2d9d63,#1e7e5b);border-color:#1e7e5b;color:#fff;font-weight:700;box-shadow:0 3px 10px rgba(30,126,91,.24)}
+.pri-desk:hover{filter:brightness(1.06)}
+.pri-desk[hidden],.hdr-desk[hidden]{display:none}
+.hdr-desk{background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.55);font-weight:700}
 .menu-wrap{position:relative}
 .pop-menu{position:absolute;bottom:calc(100% + 6px);left:0;min-width:190px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 8px 28px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:3px;z-index:12}
 .pop-menu[hidden]{display:none}
@@ -300,6 +304,7 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
    <span class="sub">传图 → 自动出图 → 逐排照铺</span>
   </div>
   <div class="hdr-acts">
+   <button type="button" class="hdr-btn hdr-desk" id="hdrOverlayBtn" hidden title="将当前作品投射为游戏内半透明蓝图悬浮窗">🪟 游戏蓝图</button>
    <button type="button" class="hdr-btn" id="hdrLoadProj" title="读取之前保存的 .json 工程">读取工程</button>
    <button type="button" class="hdr-btn" id="themeBtn" title="切换浅色/深色主题">主题：自动</button>
   </div>
@@ -690,6 +695,7 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
  <div class="list" id="list"></div>
 
  <div class="acts">
+  <button type="button" class="pri-desk" id="openOverlayBtn" hidden>🪟 开启游戏内蓝图</button>
   <button type="button" class="pri" id="dlPlan">保存施工图</button>
   <button type="button" id="copyList">复制清单</button>
   <div class="menu-wrap">
@@ -3603,6 +3609,7 @@ function run(fast) {
   syncPlanProgress();
   updateStageClasses();
   draw(); stats(); syncMobTop();
+  if (typeof syncDesktopBlueprint === 'function') syncDesktopBlueprint();
 }
 function codeFor(i) {
   const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -4139,7 +4146,8 @@ $('saveProj').onclick = () => {
     smallOpt: $('smallOpt') ? $('smallOpt').checked : true,
     dither: $('dither').checked, grass: $('grass').checked,
     bg: $('bg').checked, tol: +$('tol').value,
-    on: [...S.on], mask: rleEnc(S.mask), over: rleEnc(S.over)
+    on: [...S.on], mask: rleEnc(S.mask), over: rleEnc(S.over),
+    blueprint: buildBlueprintPayload()
   };
   const blob = new Blob([JSON.stringify(proj)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -4212,6 +4220,77 @@ $('projFile').onchange = async e => {
     $('hov').textContent = '工程文件读取失败，请确认选择了正确的 .json 文件';
   }
 };
+
+// ---- 桌面端（Tauri）游戏内蓝图悬浮窗桥接 ----
+function buildBlueprintPayload() {
+  if (!S.pix || !S.res) return null;
+  const { W, H } = S.pix;
+  const C = codes();
+  const used = C.filter(c => c.p.kind !== 'grass');
+  const idxMap = new Map();
+  const palette = used.map((c, idx) => {
+    idxMap.set(c.p, idx);
+    return {
+      id: c.p.id,
+      code: c.c,
+      name: c.p.name,
+      rgb: c.p.rgb.map(v => Math.round(v)),
+      kind: c.p.kind || 'road',
+      count: c.n
+    };
+  });
+  const cells = new Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const p = S.res[i];
+    cells[i] = p && p.kind !== 'grass' && idxMap.has(p) ? idxMap.get(p) : -1;
+  }
+  const stamps = S.overlay && S.overlay.some(Boolean)
+    ? S.overlay.map(o => o ? { code: idxMap.has(o.p) ? palette[idxMap.get(o.p)].code : '·', name: o.p.name, rot: o.rot || 0 } : null)
+    : null;
+  return {
+    v: 1,
+    w: W,
+    h: H,
+    ground_rgb: S.groundRgb.map(v => Math.round(v)),
+    palette,
+    cells,
+    stamps
+  };
+}
+window.__PP_BUILD_BLUEPRINT = buildBlueprintPayload;
+
+const IS_DESKTOP = !!(window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function');
+let desktopOverlayActive = false;
+function tauriInvoke(cmd, args) {
+  if (!IS_DESKTOP) return Promise.resolve(null);
+  return window.__TAURI_INTERNALS__.invoke(cmd, args || {});
+}
+function syncDesktopBlueprint() {
+  if (!IS_DESKTOP || !desktopOverlayActive) return;
+  const bp = buildBlueprintPayload();
+  if (bp) tauriInvoke('sync_overlay_blueprint', { blueprint: bp }).catch(() => {});
+}
+if (IS_DESKTOP) {
+  const openBtn = $('openOverlayBtn'), hdrBtn = $('hdrOverlayBtn');
+  if (openBtn) openBtn.hidden = false;
+  if (hdrBtn) hdrBtn.hidden = false;
+  const launch = async () => {
+    const bp = buildBlueprintPayload();
+    if (!bp) {
+      $('hov').textContent = '请先上传一张图片或点击「用示例图体验」后再开启游戏蓝图';
+      return;
+    }
+    try {
+      desktopOverlayActive = true;
+      await tauriInvoke('open_overlay', { blueprint: bp });
+    } catch (err) {
+      desktopOverlayActive = false;
+      $('hov').textContent = '打开游戏蓝图失败：' + (err && err.message ? err.message : String(err));
+    }
+  };
+  if (openBtn) openBtn.onclick = launch;
+  if (hdrBtn) hdrBtn.onclick = launch;
+}
 
 // 离开页面前若有手动修改则提醒
 const hasEdits = () => !!(S.mask && S.mask.some(Boolean)) || !!(S.over && S.over.some(v => v >= 0));

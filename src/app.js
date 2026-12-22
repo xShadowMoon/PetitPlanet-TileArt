@@ -2824,6 +2824,7 @@ function run(fast) {
   syncPlanProgress();
   updateStageClasses();
   draw(); stats(); syncMobTop();
+  if (typeof syncDesktopBlueprint === 'function') syncDesktopBlueprint();
 }
 function codeFor(i) {
   const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -3360,7 +3361,8 @@ $('saveProj').onclick = () => {
     smallOpt: $('smallOpt') ? $('smallOpt').checked : true,
     dither: $('dither').checked, grass: $('grass').checked,
     bg: $('bg').checked, tol: +$('tol').value,
-    on: [...S.on], mask: rleEnc(S.mask), over: rleEnc(S.over)
+    on: [...S.on], mask: rleEnc(S.mask), over: rleEnc(S.over),
+    blueprint: buildBlueprintPayload()
   };
   const blob = new Blob([JSON.stringify(proj)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -3434,6 +3436,78 @@ $('projFile').onchange = async e => {
   }
 };
 
+// ---- 桌面端（Tauri）游戏内蓝图悬浮窗桥接 ----
+function buildBlueprintPayload() {
+  if (!S.pix || !S.res) return null;
+  const { W, H } = S.pix;
+  const C = codes();
+  const used = C.filter(c => c.p.kind !== 'grass');
+  const idxMap = new Map();
+  const palette = used.map((c, idx) => {
+    idxMap.set(c.p, idx);
+    return {
+      id: c.p.id,
+      code: c.c,
+      name: c.p.name,
+      rgb: c.p.rgb.map(v => Math.round(v)),
+      kind: c.p.kind || 'road',
+      count: c.n
+    };
+  });
+  const cells = new Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const p = S.res[i];
+    cells[i] = p && p.kind !== 'grass' && idxMap.has(p) ? idxMap.get(p) : -1;
+  }
+  const stamps = S.overlay && S.overlay.some(Boolean)
+    ? S.overlay.map(o => o ? { code: idxMap.has(o.p) ? palette[idxMap.get(o.p)].code : '·', name: o.p.name, rot: o.rot || 0 } : null)
+    : null;
+  return {
+    v: 1,
+    w: W,
+    h: H,
+    ground_rgb: S.groundRgb.map(v => Math.round(v)),
+    palette,
+    cells,
+    stamps
+  };
+}
+window.__PP_BUILD_BLUEPRINT = buildBlueprintPayload;
+
+const IS_DESKTOP = !!(window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function');
+let desktopOverlayActive = false;
+function tauriInvoke(cmd, args) {
+  if (!IS_DESKTOP) return Promise.resolve(null);
+  return window.__TAURI_INTERNALS__.invoke(cmd, args || {});
+}
+function syncDesktopBlueprint() {
+  if (!IS_DESKTOP || !desktopOverlayActive) return;
+  const bp = buildBlueprintPayload();
+  if (bp) tauriInvoke('sync_overlay_blueprint', { blueprint: bp }).catch(() => {});
+}
+if (IS_DESKTOP) {
+  const openBtn = $('openOverlayBtn'), hdrBtn = $('hdrOverlayBtn');
+  if (openBtn) openBtn.hidden = false;
+  if (hdrBtn) hdrBtn.hidden = false;
+  const launch = async () => {
+    const bp = buildBlueprintPayload();
+    if (!bp) {
+      $('hov').textContent = '请先上传一张图片或点击「用示例图体验」后再开启游戏蓝图';
+      return;
+    }
+    try {
+      desktopOverlayActive = true;
+      await tauriInvoke('open_overlay', { blueprint: bp });
+    } catch (err) {
+      desktopOverlayActive = false;
+      $('hov').textContent = '打开游戏蓝图失败：' + (err && err.message ? err.message : String(err));
+    }
+  };
+  if (openBtn) openBtn.onclick = launch;
+  if (hdrBtn) hdrBtn.onclick = launch;
+}
+
 // 离开页面前若有手动修改则提醒
 const hasEdits = () => !!(S.mask && S.mask.some(Boolean)) || !!(S.over && S.over.some(v => v >= 0));
 addEventListener('beforeunload', e => { if (S.img && hasEdits()) { e.preventDefault(); e.returnValue = ''; } });
+

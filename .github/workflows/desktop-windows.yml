@@ -1,0 +1,67 @@
+name: Build Windows Desktop
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'desktop/**'
+      - '.github/workflows/desktop-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/blueprint-core -> target
+            desktop/src-tauri -> target
+
+      - name: Test pure-Rust blueprint-core
+        working-directory: desktop/blueprint-core
+        run: cargo test
+
+      - name: Prepare desktop frontend dist
+        run: python desktop/scripts/prepare_dist.py
+
+      - name: Build Tauri Windows binary and NSIS installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop/src-tauri
+
+      - name: Stage portable exe and installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path desktop_artifacts | Out-Null
+          $exe = "desktop/src-tauri/target/release/petit-planet-blueprint.exe"
+          if (Test-Path $exe) {
+            Copy-Item $exe "desktop_artifacts/PetitPlanet-TileArt-Desktop-Portable.exe"
+          }
+          Get-ChildItem "desktop/src-tauri/target/release/bundle/nsis/*.exe" -ErrorAction SilentlyContinue |
+            ForEach-Object { Copy-Item $_.FullName "desktop_artifacts/" }
+          Get-ChildItem desktop_artifacts
+
+      - name: Upload Windows Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PetitPlanet-TileArt-Windows-x64
+          path: desktop_artifacts/*
+          if-no-files-found: error
