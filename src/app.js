@@ -122,7 +122,9 @@ const S = {
   pix: null, res: null, tool: null, hist: [], redo: [],
   hl: null, comparing: false, editCache: new Map(),
   flipX: false, rot: 0, brushSize: 1,
+  panelTab: 'gen',
   guideRow: -1, doneRows: new Set(), planKey: null, planGeo: null,
+  planMode: 'full', focusDir: 'ltr', focusOrder: 'top', focusSegDone: new Set(), focusHlSeg: -1, focusGeo: null,
   mode: 'color', lineSrc: 'auto', lineThick: 1,
   lineStyle: 'road', fieldCorner: 'arc', fieldBase: 'solid',
   lineTile: 'path-urban-asphalt', lineFill: 'grass', fieldFloor: 'path-urban-asphalt',
@@ -184,7 +186,8 @@ function palTip(p) {
   return `${p.name}${p.gacha ? '（要抽卡）' : ''}${p.edge ? '（连成片时游戏会在外圈自动加一圈边）' : ''}`;
 }
 function drawCustomList() {
-  const el = $('custList');
+  const el = $('custList'), bd = $('custBadge');
+  if (bd) { bd.textContent = String(CUSTOM.length); bd.hidden = !CUSTOM.length; }
   if (!CUSTOM.length) { el.innerHTML = ''; return; }
   el.innerHTML = CUSTOM.map(c => `<div class="cust-item" data-cid="${c.id}"><input type="color" value="${rgbHex(c.rgb)}" aria-label="修改 ${c.name} 颜色"><span>${c.name}</span><button type="button" class="sm" data-del="${c.id}" title="删除">×</button></div>`).join('');
 }
@@ -762,7 +765,10 @@ function applyAutoTune() {
   $('con').value = p.con || 0; $('conv').textContent = String(p.con || 0);
   $('sat').value = p.sat || 0; $('satv').textContent = String(p.sat || 0);
   $('bg').checked = !!p.bg;
-  $('tol').value = p.tol ?? 13; $('tolv').textContent = String($('tol').value);
+  const tolV = p.tol ?? 13;
+  $('tol').value = tolV; $('tolv').textContent = String(tolV);
+  if ($('wandTol')) { $('wandTol').value = tolV; $('wandTolV').textContent = String(tolV); }
+  syncBgTolUI();
   $('grass').checked = false;
   if (p.mode === 'line') {
     S.mode = 'line';
@@ -792,6 +798,31 @@ function applyAutoTune() {
   return p;
 }
 
+// ---- 左侧 3 标签检查器与条件显隐 ----
+function syncBgTolUI() {
+  if ($('tolBox')) $('tolBox').hidden = !$('bg').checked;
+}
+syncBgTolUI();
+function setPanelTab(tab) {
+  S.panelTab = tab;
+  if ($('panelTabs')) {
+    [...$('panelTabs').children].forEach(b => {
+      const on = b.dataset.pt === tab;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+  }
+  $('paneGen').hidden = tab !== 'gen';
+  $('paneMat').hidden = tab !== 'mat';
+  $('paneEdit').hidden = tab !== 'edit';
+}
+if ($('panelTabs')) {
+  $('panelTabs').onclick = e => {
+    const b = e.target.closest('button[data-pt]');
+    if (b) setPanelTab(b.dataset.pt);
+  };
+}
+
 // ---- 上传与示例图 ----
 function resetAdjState() {
   $('bri').value = 0; $('briv').textContent = '0';
@@ -802,11 +833,13 @@ function resetAdjState() {
   $('rot90').textContent = '旋转 90°';
 }
 function showUpMsg(text, ok) {
-  const el = $('upMsg'), hv = $('hov');
-  if (!text) { el.hidden = true; el.textContent = ''; el.classList.remove('ok'); hv.classList.remove('err'); return; }
-  el.textContent = text;
-  el.classList.toggle('ok', !!ok);
-  el.hidden = false;
+  const els = [$('upMsg'), $('upMsgSide')].filter(Boolean), hv = $('hov');
+  if (!text) {
+    els.forEach(el => { el.hidden = true; el.textContent = ''; el.classList.remove('ok'); });
+    hv.classList.remove('err');
+    return;
+  }
+  els.forEach(el => { el.textContent = text; el.classList.toggle('ok', !!ok); el.hidden = false; });
   if (!ok) { hv.textContent = text; hv.classList.add('err'); }
 }
 function loadImageUrl(url, revokeAfter, onDone, onFail) {
@@ -815,13 +848,14 @@ function loadImageUrl(url, revokeAfter, onDone, onFail) {
     if (revokeAfter) URL.revokeObjectURL(url);
     showUpMsg('');
     S.img = im; S.imgId = Date.now(); S.crop = null; S.hl = null; S.editCache.clear();
-    S.guideRow = -1; S.doneRows = new Set(); S.planKey = null;
+    S.guideRow = -1; S.doneRows = new Set(); S.planKey = null; S.focusSegDone = new Set(); S.focusHlSeg = -1;
+    $('workspace').classList.remove('is-empty');
     if (onDone) { showAutoBar(''); onDone(im); }
     else {
       resetAdjState();
       const auto = $('autoCrop').checked ? detectSubjectCrop(im, false) : null;
       S.crop = auto;
-      $('cropHint').textContent = auto ? '已自动裁掉周围留白（点「不裁剪」恢复）' : '可在「原图」里拖框裁剪';
+      $('cropHint').textContent = auto ? '已自动裁掉周围留白（点「不裁剪」恢复）' : '可在「原图」里拖框手动裁剪';
       if ($('autoTune') && $('autoTune').checked) {
         applyAutoTune();
       } else {
@@ -887,13 +921,23 @@ function load(file) {
   }
 }
 $('drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
+if ($('changeImgBtn')) $('changeImgBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
 $('file').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) load(f); e.target.value = ''; };
 ['dragover', 'dragenter'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('on'); }));
 ['dragleave', 'drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('on'); }));
 $('drop').addEventListener('drop', e => load(e.dataTransfer.files[0]));
+// 进入工作台后也可拖拽图片到任意位置直接替换
+addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+addEventListener('drop', e => {
+  if (e.target.closest('#drop')) return;
+  const f = e.dataTransfer?.files?.[0];
+  if (f) { e.preventDefault(); load(f); }
+});
 addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) load(f); });
 const loadSample = () => { if (SAMPLE_URI.startsWith('data:image/')) loadImageUrl(SAMPLE_URI, false); };
 $('trySample').onclick = $('trySampleEmpty').onclick = loadSample;
+if ($('hdrLoadProj')) $('hdrLoadProj').onclick = () => $('projFile').click();
+if ($('loadProjEmpty')) $('loadProjEmpty').onclick = () => $('projFile').click();
 if ($('autoTune')) {
   $('autoTune').checked = lsGet('pt_autoTune') !== '0';
   $('autoTune').onchange = () => lsSet('pt_autoTune', $('autoTune').checked ? null : '0');
@@ -901,12 +945,30 @@ if ($('autoTune')) {
 if ($('reTune')) $('reTune').onclick = () => { if (S.img) { applyAutoTune(); run(); } };
 if ($('autoBarClose')) $('autoBarClose').onclick = () => showAutoBar('');
 
+// 底部「更多保存 / 工程」弹出菜单
+function closeExportMenu() {
+  if (!$('moreExportMenu')) return;
+  $('moreExportMenu').hidden = true;
+  $('moreExportBtn').setAttribute('aria-expanded', 'false');
+}
+if ($('moreExportBtn')) {
+  $('moreExportBtn').onclick = e => {
+    e.stopPropagation();
+    const open = $('moreExportMenu').hidden;
+    $('moreExportMenu').hidden = !open;
+    $('moreExportBtn').setAttribute('aria-expanded', String(open));
+  };
+  $('moreExportMenu').onclick = e => { if (e.target.closest('button')) closeExportMenu(); };
+  addEventListener('click', e => { if (!e.target.closest('.menu-wrap')) closeExportMenu(); });
+}
+
 // 移动端下滚调参数时显示「↑ 看效果图」快捷返回按钮
 function syncMobTop() {
   const b = $('mobTop');
   if (!b) return;
   if (window.innerWidth > 860 || !S.img) { b.hidden = true; return; }
-  const rect = $('stage').getBoundingClientRect();
+  const target = (S.view === 'plan' && S.planMode === 'focus') ? $('focusStage') : $('stage');
+  const rect = target.getBoundingClientRect();
   b.hidden = rect.bottom > 60;
 }
 addEventListener('scroll', syncMobTop, { passive: true });
@@ -954,7 +1016,8 @@ $('sizePresets').onclick = e => {
   run();
 };
 $('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
-['bg', 'dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear', 'lineClean'].forEach(id => $(id).onchange = run);
+$('bg').onchange = () => { syncBgTolUI(); run(); };
+['dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear', 'lineClean'].forEach(id => $(id).onchange = run);
 $('lineSens').oninput = () => { $('lineSensV').textContent = $('lineSens').value; later(run); };
 function syncLineUI() {
   const isField = S.lineStyle === 'field';
@@ -1367,14 +1430,39 @@ const TOOL_TIP = {
   bucket: '区域填充：点一个格子，把连在一起的同种格子换成画笔',
   fill: '同类全换：点一个格子，把全图所有同种路面都换成画笔'
 };
+function syncEditContext() {
+  const t = S.tool;
+  if ($('editBrushOpts')) $('editBrushOpts').hidden = !['brush', 'erase', 'restore'].includes(t);
+  if ($('editTolOpts')) $('editTolOpts').hidden = t !== 'wand';
+  if ($('editPalOpts')) $('editPalOpts').hidden = !!t && !['brush', 'bucket', 'fill'].includes(t);
+}
 function updateStageClasses() {
+  const inPlan = !!(S.img && S.view === 'plan');
+  const inFocus = inPlan && S.planMode === 'focus';
+  $('stage').hidden = inFocus;
+  if ($('focusStage')) $('focusStage').hidden = !inFocus;
   $('stage').classList.toggle('paint', !!S.tool && (S.view === 'tile' || (S.view === 'pix' && !TILE_TOOLS.has(S.tool))));
   $('stage').classList.toggle('crop', S.view === 'orig');
-  $('planBar').hidden = !(S.img && S.view === 'plan');
+  $('planBar').hidden = !inPlan;
+  if ($('planFullBar')) $('planFullBar').hidden = inFocus;
+  if ($('planFocusBar')) $('planFocusBar').hidden = !inFocus;
+  if ($('planModeTabs')) {
+    [...$('planModeTabs').children].forEach(b => b.classList.toggle('on', b.dataset.pm === S.planMode));
+  }
+  if ($('zoomBar')) {
+    $('zoomBar').hidden = !S.img || S.view === 'orig';
+    const hideTileCtrls = S.view === 'plan';
+    if ($('gridWrap')) $('gridWrap').hidden = hideTileCtrls;
+    if ($('miniWrap')) $('miniWrap').hidden = hideTileCtrls;
+    if ($('gvWrap')) $('gvWrap').hidden = hideTileCtrls;
+    if ($('cmp')) $('cmp').hidden = hideTileCtrls;
+    if ($('gvBox')) $('gvBox').hidden = hideTileCtrls || !$('gameView').checked;
+  }
 }
 function setTool(t) {
   S.tool = S.tool === t ? null : t;
   document.querySelectorAll('.tools button').forEach(b => b.classList.toggle('on', b.dataset.t === S.tool));
+  syncEditContext();
   if (S.tool) {
     if (TILE_TOOLS.has(S.tool) && S.view !== 'tile') $('tabs').querySelector('[data-v=tile]').click();
     else if (!TILE_TOOLS.has(S.tool) && S.view !== 'pix' && S.view !== 'tile') $('tabs').querySelector('[data-v=pix]').click();
@@ -1382,19 +1470,29 @@ function setTool(t) {
   updateStageClasses();
   $('hov').textContent = S.tool ? TOOL_TIP[S.tool] : (S.hl ? hlTip() : '');
 }
+syncEditContext();
 document.querySelectorAll('.tools').forEach(el => el.onclick = e => { const t = e.target.closest('button')?.dataset.t; if (t) setTool(t); });
 $('brushSizes').onclick = e => {
   const b = e.target.closest('button[data-bs]'); if (!b) return;
   S.brushSize = +b.dataset.bs;
   [...$('brushSizes').children].forEach(el => el.classList.toggle('on', +el.dataset.bs === S.brushSize));
 };
-$('tol').oninput = () => { $('tolv').textContent = $('tol').value; later(run); };
+const syncTolValue = v => {
+  $('tol').value = v; $('tolv').textContent = String(v);
+  if ($('wandTol')) { $('wandTol').value = v; $('wandTolV').textContent = String(v); }
+};
+$('tol').oninput = () => { syncTolValue($('tol').value); later(run); };
+if ($('wandTol')) $('wandTol').oninput = () => { syncTolValue($('wandTol').value); later(run); };
 $('det').oninput = () => { $('detv').textContent = $('det').value; later(run); };
 
 function updateUndoUI() {
   const noU = !S.hist.length, noR = !S.redo.length;
-  $('undo').disabled = $('undo2').disabled = noU;
-  $('redo').disabled = $('redo2').disabled = noR;
+  $('undo').disabled = noU;
+  $('redo').disabled = noR;
+  if ($('clearEdits')) {
+    const has = (S.mask && S.mask.some(Boolean)) || (S.over && S.over.some(v => v >= 0));
+    $('clearEdits').disabled = !has;
+  }
 }
 updateUndoUI();
 const snap = () => {
@@ -1414,24 +1512,42 @@ const redo = () => {
   S.hist.push({ m: S.mask.slice(), o: S.over.slice() });
   S.mask = h.m; S.over = h.o; updateUndoUI(); run(true);
 };
-$('undo').onclick = $('undo2').onclick = undo;
-$('redo').onclick = $('redo2').onclick = redo;
-$('clearMask').onclick = () => { if (!S.mask || !S.mask.some(Boolean)) return; snap(); S.mask.fill(0); run(); };
-$('clearOver').onclick = () => { if (!S.over || !S.over.some(v => v >= 0)) return; snap(); S.over.fill(-1); run(true); };
+$('undo').onclick = undo;
+$('redo').onclick = redo;
+if ($('clearEdits')) {
+  $('clearEdits').onclick = () => {
+    const hasM = S.mask && S.mask.some(Boolean), hasO = S.over && S.over.some(v => v >= 0);
+    if (!hasM && !hasO) return;
+    snap();
+    if (S.mask) S.mask.fill(0);
+    if (S.over) S.over.fill(-1);
+    updateUndoUI();
+    run(!hasM);
+  };
+}
 
 // ---- 画布拖拽平移（空格 / 中键）& 键盘快捷键 ----
 let spaceDown = false, panState = null;
 addEventListener('keydown', e => {
-  if (e.key === 'Escape' && $('modal').classList.contains('on')) { closeModal(); return; }
+  if (e.key === 'Escape') {
+    closeExportMenu();
+    if ($('modal').classList.contains('on')) { closeModal(); return; }
+  }
   const tag = e.target.tagName, tp = e.target.type;
-  const isTextInput = tag === 'TEXTAREA' || (tag === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'submit', 'file'].includes(tp));
+  const isTextInput = tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && !['checkbox', 'radio', 'range', 'button', 'submit', 'file'].includes(tp));
   if (isTextInput) return;
+  if (S.view === 'plan' && S.pix && !e.ctrlKey && !e.metaKey) {
+    if (S.planMode === 'focus') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); stepFocusRow(1); return; }
+      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); stepFocusRow(-1); return; }
+      if ((e.key === 'Enter' || e.code === 'Space') && tag !== 'BUTTON') { e.preventDefault(); markFocusRowDoneAndNext(); return; }
+    } else {
+      if (e.key === 'ArrowDown') { e.preventDefault(); stepGuideRow(1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); stepGuideRow(-1); return; }
+    }
+  }
   if (e.code === 'Space' && !e.repeat && tag !== 'BUTTON' && !e.target.classList.contains('drop')) {
     spaceDown = true; $('stage').classList.add('pan-ready'); e.preventDefault(); return;
-  }
-  if (S.view === 'plan' && S.pix && !e.ctrlKey && !e.metaKey) {
-    if (e.key === 'ArrowDown') { e.preventDefault(); stepGuideRow(1); return; }
-    if (e.key === 'ArrowUp') { e.preventDefault(); stepGuideRow(-1); return; }
   }
   if (!(e.ctrlKey || e.metaKey)) return;
   const k = e.key.toLowerCase();
@@ -1534,6 +1650,7 @@ function paint(i, prev) {
     if (prev >= 0 && prev !== i) lineCells(prev, i, S.pix.W).forEach(applyStrokeCell);
     else applyStrokeCell(i);
   }
+  updateUndoUI();
   run(true);
 }
 
@@ -2185,16 +2302,365 @@ function rowSummary(y) {
   const parts = [...cnt.entries()].sort((a, b) => b[1] - a[1]).map(([p, n]) => `${codeMap.get(p)} ${p.name}×${n}`);
   return `第 ${y + 1} 行（${doneTxt}）：${parts.join('、')}`;
 }
+function isRowEmpty(y) {
+  if (!S.pix || !S.res || y < 0 || y >= S.pix.H) return true;
+  const { W } = S.pix;
+  for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (S.res[i].kind !== 'grass' || (S.overlay && S.overlay[i])) return false;
+  }
+  return true;
+}
+function effectiveRowDir(y) {
+  if (S.focusDir === 'ltr' || S.focusDir === 'rtl') return S.focusDir;
+  const H = S.pix ? S.pix.H : 1;
+  const idx = S.focusOrder === 'bot' ? (H - 1 - y) : y;
+  return idx % 2 === 0 ? 'ltr' : 'rtl';
+}
+function ensureFocusRow() {
+  if (!S.pix) return;
+  const H = S.pix.H;
+  if (S.guideRow >= 0 && S.guideRow < H) return;
+  const skip = $('focusSkipEmpty') ? $('focusSkipEmpty').checked : true;
+  if (S.focusOrder === 'bot') {
+    for (let y = H - 1; y >= 0; y--) if (!skip || !isRowEmpty(y)) { S.guideRow = y; return; }
+    S.guideRow = H - 1;
+  } else {
+    for (let y = 0; y < H; y++) if (!skip || !isRowEmpty(y)) { S.guideRow = y; return; }
+    S.guideRow = 0;
+  }
+}
+function rowSegments(y, dir) {
+  const { W } = S.pix, C = codes(), codeMap = new Map(C.map(c => [c.p, c.c]));
+  const segs = [];
+  const step = dir === 'rtl' ? -1 : 1;
+  const startX = dir === 'rtl' ? W - 1 : 0;
+  for (let k = 0; k < W; k++) {
+    const x = startX + k * step, i = y * W + x;
+    const p = S.res[i], ov = S.overlay && S.overlay[i];
+    const isEmpty = p.kind === 'grass' && !ov;
+    const key = isEmpty ? '__empty__' : `${p.id}|${ov ? ov.p.id + ':' + ov.desc : ''}`;
+    const last = segs[segs.length - 1];
+    if (last && last.key === key) {
+      last.count++;
+      last.endCol = x + 1;
+      last.xMin = Math.min(last.xMin, x);
+      last.xMax = Math.max(last.xMax, x);
+    } else {
+      segs.push({
+        key, p, ov, isEmpty,
+        code: isEmpty ? '·' : (ov ? codeMap.get(ov.p) : codeMap.get(p)),
+        count: 1, startCol: x + 1, endCol: x + 1, xMin: x, xMax: x
+      });
+    }
+  }
+  return segs;
+}
+function drawFocusCanvas() {
+  const fcv = $('fcv');
+  if (!fcv || !S.pix || !S.res) return;
+  ensureFocusRow();
+  const { W, H } = S.pix, y = S.guideRow;
+  const dir = effectiveRowDir(y);
+  const C = codes(), codeMap = new Map(C.map(c => [c.p, c.c]));
+  const segs = rowSegments(y, dir);
+  const cs = Math.max(24, Math.min(64, Math.round((+$('zm').value || 8) * 5.2)));
+  const showGhost = $('focusGhost') && $('focusGhost').checked;
+  const prevY = S.focusOrder === 'bot' ? y + 1 : y - 1;
+  const hasGhost = showGhost && prevY >= 0 && prevY < H;
+  const padX = 30, hdrH = 24, ghostH = hasGhost ? Math.round(cs * 0.56) : 0, botH = 14;
+  const rowY = hdrH + (hasGhost && S.focusOrder !== 'bot' ? ghostH + 4 : 0);
+  const ghostY = S.focusOrder === 'bot' ? (rowY + cs + 4) : hdrH;
+
+  fcv.width = W * cs + padX * 2;
+  fcv.height = hdrH + cs + (hasGhost ? ghostH + 4 : 0) + botH;
+  fcv.style.width = fcv.width + 'px';
+  fcv.style.height = 'auto';
+  S.focusGeo = { padX, rowY, cs, W, y };
+
+  const g = fcv.getContext('2d');
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, fcv.width, fcv.height);
+
+  // 顶部列号刻度（每 5 列加粗突出）
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let x = 0; x < W; x++) {
+    const col = x + 1, is5 = col === 1 || col % 5 === 0;
+    g.font = `${is5 ? 'bold 12px' : '11px'} sans-serif`;
+    g.fillStyle = is5 ? '#2c6627' : '#7b8777';
+    g.fillText(String(col), padX + x * cs + cs / 2, hdrH / 2 + 1);
+  }
+
+  // 可选：淡显上一排对齐参考（默认关闭，保持其他排完全隐藏）
+  if (hasGhost) {
+    g.save();
+    g.globalAlpha = 0.24;
+    for (let x = 0; x < W; x++) {
+      const i = prevY * W + x, p = S.res[i], ov = S.overlay && S.overlay[i];
+      const gx = padX + x * cs;
+      if (TEX[p.id] && TEX[p.id].complete && TEX[p.id].naturalWidth) g.drawImage(TEX[p.id], gx, ghostY, cs, ghostH);
+      else { g.fillStyle = `rgb(${p.rgb})`; g.fillRect(gx, ghostY, cs, ghostH); }
+      if (ov) drawFieldStroke(g, gx, ghostY, Math.min(cs, ghostH), ov, true);
+    }
+    g.restore();
+    g.font = 'bold 10px sans-serif'; g.fillStyle = '#7b8777'; g.textAlign = 'center';
+    g.fillText(`R${prevY + 1}`, padX / 2, ghostY + ghostH / 2);
+  }
+
+  // 标记已勾选的分段区间，方便在格子上打勾提示
+  const doneCell = new Uint8Array(W);
+  segs.forEach((sg, si) => {
+    if (S.focusSegDone.has(`${y}:${si}`)) {
+      for (let x = sg.xMin; x <= sg.xMax; x++) doneCell[x] = 1;
+    }
+  });
+
+  // 仅绘制当前这一排（超大高清格子 + 真实砖纹 + 清晰字母编号）
+  for (let x = 0; x < W; x++) {
+    const i = y * W + x, p = S.res[i], ov = S.overlay && S.overlay[i];
+    const gx = padX + x * cs;
+    if (p.kind === 'grass') {
+      g.fillStyle = `rgb(${p.rgb})`;
+      g.fillRect(gx, rowY, cs, cs);
+      g.fillStyle = 'rgba(255,255,255,0.45)';
+      g.fillRect(gx, rowY, cs, cs);
+    } else if (TEX[p.id] && TEX[p.id].complete && TEX[p.id].naturalWidth) {
+      g.drawImage(TEX[p.id], gx, rowY, cs, cs);
+    } else {
+      g.fillStyle = `rgb(${p.rgb})`;
+      g.fillRect(gx, rowY, cs, cs);
+    }
+
+    const matchHl = !S.hl || p.id === S.hl || (ov && ov.p.id === S.hl);
+    if (!matchHl) {
+      g.fillStyle = 'rgba(255,255,255,0.78)';
+      g.fillRect(gx, rowY, cs, cs);
+    }
+    if (ov) {
+      drawFieldStroke(g, gx, rowY, cs, ov, true);
+      if (!matchHl) { g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(gx, rowY, cs, cs); }
+    }
+
+    // 中央高对比编号徽标
+    if (p.kind !== 'grass' && !ov) {
+      const sym = codeMap.get(p);
+      const pill = Math.max(15, Math.round(cs * 0.52));
+      g.fillStyle = matchHl ? 'rgba(20,30,18,0.72)' : 'rgba(20,30,18,0.18)';
+      g.fillRect(gx + (cs - pill) / 2, rowY + (cs - pill) / 2, pill, pill);
+      g.fillStyle = matchHl ? '#ffffff' : 'rgba(255,255,255,0.65)';
+      g.font = `bold ${Math.max(10, Math.floor(cs * (sym.length > 1 ? 0.32 : 0.42)))}px sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(sym, gx + cs / 2, rowY + cs / 2 + 0.5);
+    } else if (p.kind !== 'grass' && ov) {
+      const sym = codeMap.get(p);
+      g.fillStyle = 'rgba(20,30,18,0.72)';
+      g.fillRect(gx + 2, rowY + 2, 15, 13);
+      g.fillStyle = '#fff';
+      g.font = 'bold 9px sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+      g.fillText(sym, gx + 4, rowY + 3);
+    }
+
+    if (doneCell[x]) {
+      g.fillStyle = 'rgba(111,178,66,0.34)';
+      g.fillRect(gx, rowY, cs, cs);
+      g.fillStyle = '#1f5c1a';
+      g.font = `bold ${Math.max(11, Math.floor(cs * 0.32))}px sans-serif`;
+      g.textAlign = 'right'; g.textBaseline = 'top';
+      g.fillText('✓', gx + cs - 2, rowY + 2);
+    }
+    if (S.hl && matchHl) {
+      g.strokeStyle = '#ffbf00'; g.lineWidth = 2.5;
+      g.strokeRect(gx + 1.5, rowY + 1.5, cs - 3, cs - 3);
+    }
+  }
+
+  // 每格细线 + 每 5 列粗标线 + 当前排醒目边框
+  for (let x = 0; x <= W; x++) {
+    const is5 = x % 5 === 0;
+    g.strokeStyle = is5 ? 'rgba(27,40,24,0.78)' : 'rgba(27,40,24,0.22)';
+    g.lineWidth = is5 ? 2 : 1;
+    g.beginPath(); g.moveTo(padX + x * cs + 0.5, rowY); g.lineTo(padX + x * cs + 0.5, rowY + cs); g.stroke();
+  }
+  g.strokeStyle = '#e55d51'; g.lineWidth = 2.5;
+  g.strokeRect(padX, rowY, W * cs, cs);
+
+  // 悬停某分段胶囊时在单排画布上精准框出那一段
+  if (S.focusHlSeg >= 0 && segs[S.focusHlSeg]) {
+    const sg = segs[S.focusHlSeg];
+    g.strokeStyle = '#ff6b00'; g.lineWidth = 3.5;
+    g.strokeRect(padX + sg.xMin * cs + 1, rowY + 1, (sg.xMax - sg.xMin + 1) * cs - 2, cs - 2);
+  }
+
+  // 左右端行号与起始方向箭头
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 13px sans-serif'; g.fillStyle = '#e55d51';
+  g.fillText(dir === 'rtl' ? String(y + 1) : '→', padX / 2, rowY + cs / 2);
+  g.fillText(dir === 'rtl' ? '←' : String(y + 1), padX + W * cs + padX / 2, rowY + cs / 2);
+}
+function renderFocusMode() {
+  if (!S.pix || !S.res || S.view !== 'plan' || S.planMode !== 'focus') return;
+  ensureFocusRow();
+  const { H } = S.pix, y = S.guideRow;
+  const dir = effectiveRowDir(y);
+  const done = S.doneRows.has(y);
+  $('focusTitle').textContent = `第 ${y + 1} / ${H} 排${done ? '（已铺 ✓）' : ''}`;
+  const dirTxt = dir === 'rtl' ? '← 从右往左' : '从左往右 →';
+  $('focusDirBadge').textContent = S.focusDir === 'snake' ? `蛇形 · ${dirTxt}` : dirTxt;
+  if ($('focusJump')) { $('focusJump').value = String(y + 1); $('focusJump').max = String(H); }
+
+  // 迷你总进度位置条（点击任意刻度直接跳排）
+  const mapEl = $('focusMap');
+  if (mapEl) {
+    let html = '';
+    for (let r = 0; r < H; r++) {
+      const cls = [r === y ? 'cur-r' : '', S.doneRows.has(r) ? 'done-r' : '', isRowEmpty(r) ? 'empty-r' : ''].filter(Boolean).join(' ');
+      html += `<span data-r="${r}" class="${cls}" title="第 ${r + 1} 排"></span>`;
+    }
+    mapEl.innerHTML = html;
+  }
+
+  // 渲染本排自动分组计数胶囊
+  const segs = rowSegments(y, dir);
+  const segsEl = $('focusSegs');
+  if (segsEl) {
+    if (segs.length === 1 && segs[0].isEmpty) {
+      segsEl.innerHTML = '<span class="hint">本排全为空地（无需铺砖），可直接点「下一排」跳过。</span>';
+    } else {
+      segsEl.innerHTML = segs.map((sg, idx) => {
+        const isDone = S.focusSegDone.has(`${y}:${idx}`);
+        const isHl = !sg.isEmpty && S.hl && (sg.p.id === S.hl || (sg.ov && sg.ov.p.id === S.hl));
+        const colTxt = sg.startCol === sg.endCol ? `第${sg.startCol}列` : `${sg.startCol}-${sg.endCol}列`;
+        const cls = ['seg-chip', sg.isEmpty ? 'is-empty' : '', isDone ? 'is-done' : '', isHl ? 'is-hl' : ''].filter(Boolean).join(' ');
+        if (sg.isEmpty) {
+          return `<button type="button" class="${cls}" data-si="${idx}"><span>空地</span><span class="sc-cnt">×${sg.count}</span><span class="sc-col">${colTxt}</span></button>`;
+        }
+        const label = sg.ov ? `${sg.ov.p.name}(${sg.ov.desc})` : sg.p.name.replace(/路$/, '');
+        const texSrc = sg.ov ? sg.ov.p.tex : sg.p.tex;
+        return `<button type="button" class="${cls}" data-si="${idx}"><span class="sc-code">${sg.code}</span><img src="${texSrc}" alt=""><span>${label}</span><span class="sc-cnt">×${sg.count}</span><span class="sc-col">${colTxt}</span></button>`;
+      }).join('');
+    }
+  }
+
+  // 底部大按钮状态
+  const doneBtn = $('fDoneNext');
+  if (doneBtn) {
+    doneBtn.textContent = done ? '取消本排已铺标记' : '✓ 铺完，下一排 →';
+    doneBtn.classList.toggle('is-undo', done);
+  }
+  drawFocusCanvas();
+  $('zv').textContent = Math.round((+$('zm').value || 8) / 8 * 100) + '%';
+  $('hov').textContent = rowSummary(y);
+}
+function stepFocusRow(stepDir) {
+  if (!S.pix) return;
+  ensureFocusRow();
+  const H = S.pix.H;
+  const dy = (S.focusOrder === 'bot' ? -1 : 1) * stepDir;
+  const skip = $('focusSkipEmpty') ? $('focusSkipEmpty').checked : true;
+  let ny = S.guideRow + dy;
+  while (ny >= 0 && ny < H && skip && isRowEmpty(ny)) ny += dy;
+  if (ny < 0 || ny >= H) return;
+  S.guideRow = ny;
+  S.focusHlSeg = -1;
+  savePlanProgress(); updatePlanBar(); draw();
+}
+function markFocusRowDoneAndNext() {
+  if (!S.pix) return;
+  ensureFocusRow();
+  const H = S.pix.H, y = S.guideRow;
+  if (S.doneRows.has(y)) {
+    S.doneRows.delete(y);
+  } else {
+    S.doneRows.add(y);
+    const dy = S.focusOrder === 'bot' ? -1 : 1;
+    const skip = $('focusSkipEmpty') ? $('focusSkipEmpty').checked : true;
+    for (let ny = y + dy; ny >= 0 && ny < H; ny += dy) {
+      if (!S.doneRows.has(ny) && (!skip || !isRowEmpty(ny))) { S.guideRow = ny; break; }
+    }
+  }
+  S.focusHlSeg = -1;
+  savePlanProgress(); updatePlanBar(); draw();
+}
+function setPlanMode(pm) {
+  S.planMode = pm === 'focus' ? 'focus' : 'full';
+  if (S.planMode === 'focus' && S.pix) ensureFocusRow();
+  updateStageClasses();
+  updatePlanBar();
+  if (S.img) draw();
+}
+if ($('planModeTabs')) {
+  $('planModeTabs').onclick = e => {
+    const b = e.target.closest('button[data-pm]');
+    if (b) setPlanMode(b.dataset.pm);
+  };
+}
+if ($('focusDir')) $('focusDir').onchange = () => { S.focusDir = $('focusDir').value; S.focusSegDone.clear(); draw(); };
+if ($('focusOrder')) $('focusOrder').onchange = () => { S.focusOrder = $('focusOrder').value; draw(); };
+if ($('focusGhost')) $('focusGhost').onchange = () => draw();
+if ($('focusSkipEmpty')) $('focusSkipEmpty').onchange = () => draw();
+if ($('focusJump')) {
+  $('focusJump').onchange = () => {
+    if (!S.pix) return;
+    const v = Math.max(1, Math.min(S.pix.H, Math.round(+$('focusJump').value) || 1));
+    S.guideRow = v - 1; S.focusHlSeg = -1;
+    savePlanProgress(); updatePlanBar(); draw();
+  };
+}
+if ($('focusMap')) {
+  $('focusMap').onclick = e => {
+    const sp = e.target.closest('span[data-r]');
+    if (!sp || !S.pix) return;
+    S.guideRow = +sp.dataset.r; S.focusHlSeg = -1;
+    savePlanProgress(); updatePlanBar(); draw();
+  };
+}
+if ($('focusSegs')) {
+  $('focusSegs').onclick = e => {
+    const b = e.target.closest('button[data-si]');
+    if (!b || !S.pix) return;
+    const key = `${S.guideRow}:${b.dataset.si}`;
+    if (S.focusSegDone.has(key)) S.focusSegDone.delete(key); else S.focusSegDone.add(key);
+    renderFocusMode();
+  };
+  $('focusSegs').addEventListener('pointerover', e => {
+    const b = e.target.closest('button[data-si]');
+    const idx = b ? +b.dataset.si : -1;
+    if (idx !== S.focusHlSeg) { S.focusHlSeg = idx; drawFocusCanvas(); }
+  });
+  $('focusSegs').addEventListener('pointerleave', () => {
+    if (S.focusHlSeg !== -1) { S.focusHlSeg = -1; drawFocusCanvas(); }
+  });
+}
+if ($('fcv')) {
+  $('fcv').onclick = e => {
+    if (!S.focusGeo || !S.pix) return;
+    const g = S.focusGeo, r = $('fcv').getBoundingClientRect();
+    const cx = (e.clientX - r.left) * $('fcv').width / r.width;
+    const x = Math.floor((cx - g.padX) / g.cs);
+    if (x < 0 || x >= g.W) return;
+    const i = g.y * g.W + x, p = S.res[i], ov = S.overlay && S.overlay[i];
+    const targetId = ov ? ov.p.id : (p.kind !== 'grass' ? p.id : null);
+    if (!targetId) return;
+    S.hl = S.hl === targetId ? null : targetId;
+    [...$('list').children].forEach(el => el.classList.toggle('on', el.dataset.hl === S.hl));
+    draw();
+  };
+}
+if ($('fPrev')) $('fPrev').onclick = () => stepFocusRow(-1);
+if ($('fNext')) $('fNext').onclick = () => stepFocusRow(1);
+if ($('fDoneNext')) $('fDoneNext').onclick = markFocusRowDoneAndNext;
+
 function updatePlanBar() {
   if (!S.pix) return;
   const H = S.pix.H, done = S.doneRows.size, pct = Math.round(done / H * 100);
   $('planProg').textContent = S.guideRow >= 0
-    ? `当前第 ${S.guideRow + 1}/${H} 行 · 已铺 ${done}/${H} 行 (${pct}%)`
-    : `已铺 ${done}/${H} 行 (${pct}%)`;
-  $('rowDone').textContent = S.guideRow >= 0 && S.doneRows.has(S.guideRow) ? '取消本行打卡' : '✓ 标记本行已铺';
+    ? `当前第 ${S.guideRow + 1}/${H} 排 · 已铺 ${done}/${H} 排 (${pct}%)`
+    : `已铺 ${done}/${H} 排 (${pct}%)`;
+  if ($('progFill')) $('progFill').style.width = pct + '%';
+  $('rowDone').textContent = S.guideRow >= 0 && S.doneRows.has(S.guideRow) ? '取消本排打卡' : '✓ 标记已铺';
   $('rowDone').disabled = S.guideRow < 0;
   $('rowClear').disabled = S.guideRow < 0;
-  $('planReset').disabled = done === 0 && S.guideRow < 0;
+  $('planReset').disabled = done === 0 && S.guideRow < 0 && !S.focusSegDone.size;
   if (S.view === 'plan' && S.guideRow >= 0) $('hov').textContent = rowSummary(S.guideRow);
 }
 function stepGuideRow(delta) {
@@ -2217,7 +2683,12 @@ $('rowDone').onclick = () => {
   savePlanProgress(); updatePlanBar(); draw();
 };
 $('rowClear').onclick = () => { S.guideRow = -1; savePlanProgress(); updatePlanBar(); $('hov').textContent = ''; draw(); };
-$('planReset').onclick = () => { S.doneRows.clear(); S.guideRow = -1; savePlanProgress(); updatePlanBar(); $('hov').textContent = ''; draw(); };
+$('planReset').onclick = () => {
+  S.doneRows.clear(); S.focusSegDone.clear(); S.focusHlSeg = -1;
+  S.guideRow = S.planMode === 'focus' ? -1 : -1;
+  if (S.planMode === 'focus' && S.pix) ensureFocusRow();
+  savePlanProgress(); updatePlanBar(); $('hov').textContent = ''; draw();
+};
 
 // ---- 画与统计 ----
 const cv = $('cv');
@@ -2225,6 +2696,7 @@ function run(fast) {
   if (!S.img) return;
   S.pix = pixelate(); S.res = toTiles(S.pix, fast === true);
   if (S.hl && !S.res.some(p => p.id === S.hl) && !(S.overlay && S.overlay.some(o => o && o.p.id === S.hl))) S.hl = null;
+  $('workspace').classList.remove('is-empty');
   $('empty').hidden = true; cv.hidden = false;
   const gN = gameN();
   $('sizeHint').textContent = $('gameView').checked && S.pix.W > gN
@@ -2402,6 +2874,11 @@ function draw() {
     return;
   }
   if (S.view === 'plan') {
+    if (S.planMode === 'focus') {
+      drawMinimap();
+      renderFocusMode();
+      return;
+    }
     const c = renderPlan(S.hl, { guideRow: S.guideRow, doneRows: S.doneRows });
     cv.width = c.width; cv.height = c.height;
     cv.getContext('2d').drawImage(c, 0, 0);
@@ -2654,6 +3131,7 @@ $('tabs').onclick = e => {
   const v = b.dataset.v; S.view = v;
   [...$('tabs').children].forEach(el => el.classList.toggle('on', el.dataset.v === v));
   updateStageClasses();
+  if (v !== 'plan') $('hov').textContent = S.tool ? TOOL_TIP[S.tool] : (S.hl ? hlTip() : '');
   if (S.img) { updatePlanBar(); draw(); }
 };
 $('zm').oninput = () => { if ($('gameView').checked) { $('gameView').checked = false; syncGameView(); } S.img && draw(); };
@@ -2783,7 +3261,7 @@ $('projFile').onchange = async e => {
     $('h').value = Math.max(1, Math.min(MAX_DIM, proj.h | 0 || 48));
     $('k').value = proj.k ?? 10; $('kv').textContent = $('k').value;
     $('det').value = proj.det ?? 50; $('detv').textContent = $('det').value;
-    $('tol').value = proj.tol ?? 13; $('tolv').textContent = $('tol').value;
+    syncTolValue(proj.tol ?? 13);
     $('bri').value = proj.bri ?? 0; $('briv').textContent = $('bri').value;
     $('con').value = proj.con ?? 0; $('conv').textContent = $('con').value;
     $('sat').value = proj.sat ?? 0; $('satv').textContent = $('sat').value;
@@ -2821,6 +3299,7 @@ $('projFile').onchange = async e => {
     $('dither').checked = !!proj.dither;
     $('grass').checked = !!proj.grass;
     $('bg').checked = proj.bg !== false;
+    syncBgTolUI();
     if (Array.isArray(proj.on)) { S.on = new Set(proj.on.filter(isValidPalId)); savePal(); refreshPalettePickers(); }
     loadImageUrl(proj.img, false, () => {
       S.crop = proj.crop || null;

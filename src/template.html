@@ -4,96 +4,145 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>星布谷地地砖画生成器</title>
-<meta name="description" content="把任意图片变成《星布谷地》里用路面铺出来的地砖画的工具。上传图片后先缩成像素图，再把每一格换成游戏里颜色最接近的路面，预览铺好的样子并导出逐格施工图和材料清单。类似拼豆图纸、像素画生成器。">
+<meta name="description" content="把任意图片变成《星布谷地》里用路面或花海铺出来的像素画工具。上传图片后自动智能调优，支持彩色像素画、线条画、绿茵白线印花、93种花海、专注单排施工模式与材料清单导出。">
 <style>
 /*__STYLE__*/
 </style>
 </head>
 <body>
 <header><div class="in">
-<div class="top">
- <div>
-  <h1>星布谷地地砖画生成器</h1>
-  <p>上传图片 → 自动转地砖 / 花海 / 线稿 → 照着施工图铺</p>
+ <div class="top">
+  <div class="brand">
+   <h1>星布谷地地砖画生成器</h1>
+   <span class="sub">传图 → 自动出图 → 逐排照铺</span>
+  </div>
+  <div class="hdr-acts">
+   <button type="button" class="hdr-btn" id="hdrLoadProj" title="读取之前保存的 .json 工程">读取工程</button>
+   <button type="button" class="hdr-btn" id="themeBtn" title="切换浅色/深色主题">主题：自动</button>
+  </div>
  </div>
- <button type="button" class="theme-btn" id="themeBtn" title="切换浅色/深色主题">主题：自动</button>
-</div>
 </div></header>
-<main>
-<div class="panel">
- <section>
-  <h2><b>1</b>上传图片</h2>
-  <label class="drop" id="drop" for="file" tabindex="0" role="button" aria-label="上传图片">点这里选图片，或拖进来 / 粘贴</label>
-  <input type="file" id="file" accept="image/*" class="sr-file">
+
+<main id="workspace" class="is-empty">
+<input type="file" id="file" accept="image/*" class="sr-file">
+<input type="file" id="projFile" accept=".json,application/json" class="sr-file">
+
+<!-- 未上传图片时的极简引导态 -->
+<div class="hero" id="empty">
+ <div class="hero-card">
+  <h2>上传图片，一键生成地砖 / 花海 / 线稿图纸</h2>
+  <div class="hero-steps">
+   <span><b>1</b>选图自动调优</span>
+   <em>→</em>
+   <span><b>2</b>按需换砖微调</span>
+   <em>→</em>
+   <span><b>3</b>专注单排照铺</span>
+  </div>
+  <label class="drop hero-drop" id="drop" for="file" tabindex="0" role="button" aria-label="上传图片">
+   <span class="hero-cta">选择图片</span>
+   <small>也可直接拖拽图片到这里，或按 Ctrl+V 粘贴</small>
+  </label>
   <p class="up-msg" id="upMsg" hidden></p>
-  <label class="chk" style="margin-top:6px"><input type="checkbox" id="autoCrop" checked>自动裁黑边 / 留白</label>
-  <label class="chk"><input type="checkbox" id="autoTune" checked>上传时自动匹配最优参数</label>
-  <div class="row" style="margin-top:6px"><button type="button" class="sm" id="trySample">示例图</button><button type="button" class="sm" id="reTune" title="根据当前图片重新自动匹配参数">智能调优</button><button type="button" class="sm" id="cropSubject">紧贴裁剪</button><button type="button" class="sm" id="resetCrop">不裁剪</button></div>
-  <p class="hint" id="cropHint">可在「原图」里拖框裁剪</p>
- </section>
- <section>
-  <h2><b>2</b>大小</h2>
-  <div class="row"><label for="w">宽</label><input type="number" id="w" min="8" max="240" value="48"><span>×</span><label for="h">高</label><input type="number" id="h" min="8" max="240" value="48"><span>格</span></div>
-  <div class="row" id="sizePresets" style="margin-top:8px">
-   <button type="button" class="sm" data-sz="40">小 40</button><button type="button" class="sm" data-sz="64">中 64</button><button type="button" class="sm" data-sz="96">大 96</button><button type="button" class="sm" data-sz="128">精细 128</button>
+  <div class="hero-links">
+   <button type="button" class="sm" id="trySampleEmpty">用示例图体验</button>
+   <button type="button" class="sm" id="loadProjEmpty">读取工程文件</button>
   </div>
-  <p class="hint" id="sizeHint">自动锁定比例</p>
- </section>
- <section>
-  <h2><b>3</b>生成方式</h2>
-  <div class="mode-tabs" id="modeTabs">
-   <button type="button" data-m="color" class="on">彩色像素画</button><button type="button" data-m="line">线条画 / 线稿</button>
+ </div>
+</div>
+
+<!-- 左侧 3 标签紧凑工作台 -->
+<aside class="panel" id="panel">
+ <div class="panel-top">
+  <label for="file" class="btn-chip pri-soft" tabindex="0" role="button" id="changeImgBtn">更换图片</label>
+  <button type="button" class="sm" id="reTune" title="根据当前图片重新自动匹配最优参数">✨ 智能调优</button>
+  <button type="button" class="sm" id="trySample">示例图</button>
+ </div>
+ <p class="up-msg" id="upMsgSide" hidden></p>
+
+ <div class="panel-tabs" id="panelTabs" role="tablist">
+  <button type="button" role="tab" data-pt="gen" class="on" aria-selected="true">生成</button>
+  <button type="button" role="tab" data-pt="mat" aria-selected="false">材料</button>
+  <button type="button" role="tab" data-pt="edit" aria-selected="false">修图</button>
+ </div>
+
+ <!-- Tab 1: 生成 -->
+ <div class="pane" id="paneGen">
+  <div class="grp">
+   <div class="grp-hd">生成方式</div>
+   <div class="mode-tabs" id="modeTabs">
+    <button type="button" data-m="color" class="on">彩色像素画</button>
+    <button type="button" data-m="line">线条画 / 线稿</button>
+   </div>
   </div>
-  <div id="colorOpts">
-   <label for="k">最多用几种：<span id="kv">10</span> 种</label>
+
+  <div class="grp">
+   <div class="grp-hd">大小 <span class="hint-inline" id="sizeHint">自动锁定比例</span></div>
+   <div class="row" id="sizePresets" style="gap:5px;margin-bottom:8px">
+    <button type="button" class="sm" data-sz="40">小 40</button>
+    <button type="button" class="sm" data-sz="64">中 64</button>
+    <button type="button" class="sm" data-sz="96">大 96</button>
+    <button type="button" class="sm" data-sz="128">精细 128</button>
+   </div>
+   <div class="row size-inputs">
+    <label for="w">宽</label><input type="number" id="w" min="8" max="240" value="48">
+    <span>×</span>
+    <label for="h">高</label><input type="number" id="h" min="8" max="240" value="48">
+    <span>格</span>
+   </div>
+  </div>
+
+  <div class="grp" id="colorOpts">
+   <div class="grp-hd">色彩与去背</div>
+   <label class="slider-lbl" for="k">最多用几种 <strong><span id="kv">10</span> 种</strong></label>
    <div class="row"><input type="range" id="k" min="2" max="24" value="10"></div>
-   <label for="det">细节保留：<span id="detv">50</span></label>
-   <div class="row"><input type="range" id="det" min="0" max="100" value="50"></div>
+   <label class="chk" title="画面缺块或过曝变空时可取消勾选"><input type="checkbox" id="bg" checked>自动去背景</label>
+   <div class="sub-ctrl" id="tolBox">
+    <label class="slider-lbl" for="tol">去背容差 <strong><span id="tolv">13</span></strong></label>
+    <div class="row"><input type="range" id="tol" min="3" max="40" value="13"></div>
+   </div>
    <label class="chk"><input type="checkbox" id="clear">近看也清楚（色块更整洁）</label>
-   <label class="chk"><input type="checkbox" id="grass">草地也算一种颜色</label>
-   <details class="fold" id="advFold">
-    <summary>进阶画质微调（默认已调优）</summary>
-    <div class="fold-body">
-     <label class="chk"><input type="checkbox" id="gamut" checked>色域适配（拉开明暗）</label>
-     <label class="chk"><input type="checkbox" id="sepTone" checked>近似色拉开（区分发色/肤色）</label>
-     <label class="chk"><input type="checkbox" id="lineart" checked>细线稿增强（保住五官黑线）</label>
-     <label class="chk"><input type="checkbox" id="clean" checked>清理孤立杂点</label>
-     <label class="chk"><input type="checkbox" id="dither">抖动（过渡细腻但更难铺）</label>
-    </div>
-   </details>
   </div>
-  <div id="lineOpts" hidden>
+
+  <div class="grp" id="lineOpts" hidden>
+   <div class="grp-hd">线条设置</div>
    <div class="line-row">
     <span class="lbl">线条样式</span>
     <div class="row" id="lineStyleBtns" style="gap:4px">
-     <button type="button" class="sm on" data-lstyle="road">路面块线条</button><button type="button" class="sm" data-lstyle="field">绿茵白线印花</button>
+     <button type="button" class="sm on" data-lstyle="road">路面块线条</button>
+     <button type="button" class="sm" data-lstyle="field">绿茵白线印花</button>
     </div>
    </div>
    <p class="hint" id="lineStyleHint" style="margin:0 0 6px">1 种路面勾出单格线稿，省材料</p>
    <div class="line-row">
     <span class="lbl">提取方式</span>
     <div class="row" id="lineSrcBtns" style="gap:4px">
-     <button type="button" class="sm on" data-ls="auto">智能</button><button type="button" class="sm" data-ls="ink">深色线稿</button><button type="button" class="sm" data-ls="edge">纯轮廓</button>
+     <button type="button" class="sm on" data-ls="auto">智能</button>
+     <button type="button" class="sm" data-ls="ink">深色线稿</button>
+     <button type="button" class="sm" data-ls="edge">纯轮廓</button>
     </div>
    </div>
-   <label for="lineSens">灵敏度：<span id="lineSensV">50</span></label>
+   <label class="slider-lbl" for="lineSens">灵敏度 <strong><span id="lineSensV">50</span></strong></label>
    <div class="row"><input type="range" id="lineSens" min="10" max="90" value="50"></div>
    <div class="line-row" id="roadThickRow">
     <span class="lbl">线条粗细</span>
     <div class="row" id="lineThickBtns" style="gap:4px">
-     <button type="button" class="sm on" data-lt="1">细线</button><button type="button" class="sm" data-lt="2">标准</button><button type="button" class="sm" data-lt="3">加粗</button>
+     <button type="button" class="sm on" data-lt="1">细线</button>
+     <button type="button" class="sm" data-lt="2">标准</button>
+     <button type="button" class="sm" data-lt="3">加粗</button>
     </div>
    </div>
    <div class="line-row" id="fieldCornerRow" hidden>
     <span class="lbl">转角风格</span>
     <div class="row" id="fieldCornerBtns" style="gap:4px">
-     <button type="button" class="sm on" data-fc="arc">圆弧</button><button type="button" class="sm" data-fc="corner">直角</button>
+     <button type="button" class="sm on" data-fc="arc">圆弧</button>
+     <button type="button" class="sm" data-fc="corner">直角</button>
     </div>
    </div>
    <div class="line-row" id="fieldBaseRow" hidden>
     <span class="lbl">底板铺法</span>
     <div class="row" id="fieldBaseBtns" style="gap:4px">
-     <button type="button" class="sm on" data-fb="solid">纯色底砖</button><button type="button" class="sm" data-fb="color">彩色原图</button>
+     <button type="button" class="sm on" data-fb="solid">纯色底砖</button>
+     <button type="button" class="sm" data-fb="color">彩色原图</button>
     </div>
    </div>
    <label class="chk"><input type="checkbox" id="lineClean" checked>清理孤立散点</label>
@@ -107,38 +156,54 @@
    </div>
    <p class="hint" id="lineFillHint">底色默认留空；换浅色砖即双色漫画风</p>
   </div>
+
   <details class="fold" id="adjFold">
-   <summary>亮度 / 对比度 / 翻转</summary>
+   <summary>画面调整（裁剪 · 亮暗 · 翻转）</summary>
    <div class="fold-body">
+    <div class="row" style="gap:5px">
+     <button type="button" class="sm" id="cropSubject">紧贴裁剪</button>
+     <button type="button" class="sm" id="resetCrop">不裁剪</button>
+     <button type="button" class="sm" id="flipX">水平翻转</button>
+     <button type="button" class="sm" id="rot90">旋转 90°</button>
+    </div>
+    <p class="hint" id="cropHint" style="margin:0">可在「原图」里拖框手动裁剪</p>
     <div class="adj-row"><label for="bri">亮度</label><input type="range" id="bri" min="-40" max="40" value="0"><span id="briv">0</span></div>
     <div class="adj-row"><label for="con">对比度</label><input type="range" id="con" min="-40" max="40" value="0"><span id="conv">0</span></div>
     <div class="adj-row"><label for="sat">饱和度</label><input type="range" id="sat" min="-50" max="50" value="0"><span id="satv">0</span></div>
-    <div class="row">
-     <button type="button" class="sm" id="flipX">水平翻转</button>
-     <button type="button" class="sm" id="rot90">旋转 90°</button>
-     <button type="button" class="sm" id="resetAdj">重置</button>
-    </div>
+    <div class="row"><button type="button" class="sm" id="resetAdj">重置画面微调</button></div>
    </div>
   </details>
- </section>
- <section>
-  <h2><b>4</b>去背景</h2>
-  <label class="chk"><input type="checkbox" id="bg" checked>自动去背景</label>
-  <label for="tol">容差：<span id="tolv">13</span></label>
-  <div class="row"><input type="range" id="tol" min="3" max="40" value="13"></div>
-  <div class="tools" id="tools">
-   <button type="button" data-t="wand">魔棒</button><button type="button" data-t="erase">橡皮擦</button><button type="button" data-t="restore">恢复笔</button>
-  </div>
-  <div class="row" style="margin-top:8px"><button type="button" class="sm" id="undo">撤销</button><button type="button" class="sm" id="redo">重做</button><button type="button" class="sm" id="clearMask">还原</button></div>
-  <p class="hint" id="toolHint">魔棒去一片 · 橡皮擦单格 · 恢复笔涂回</p>
- </section>
- <section>
-  <h2><b>5</b>材料色板</h2>
+
+  <details class="fold" id="advFold">
+   <summary>进阶算法（默认已调优）</summary>
+   <div class="fold-body">
+    <label class="slider-lbl" for="det">细节保留 <strong><span id="detv">50</span></strong></label>
+    <div class="row"><input type="range" id="det" min="0" max="100" value="50"></div>
+    <label class="chk"><input type="checkbox" id="grass">草地也算一种颜色</label>
+    <label class="chk"><input type="checkbox" id="gamut" checked>色域适配（拉开明暗）</label>
+    <label class="chk"><input type="checkbox" id="sepTone" checked>近似色拉开（区分发色/肤色）</label>
+    <label class="chk"><input type="checkbox" id="lineart" checked>细线稿增强（保住五官黑线）</label>
+    <label class="chk"><input type="checkbox" id="clean" checked>清理孤立杂点</label>
+    <label class="chk"><input type="checkbox" id="dither">抖动（过渡细腻但更难铺）</label>
+    <hr class="sep">
+    <label class="chk"><input type="checkbox" id="autoCrop" checked>上传自动裁黑边 / 留白</label>
+    <label class="chk"><input type="checkbox" id="autoTune" checked>上传自动匹配最优参数</label>
+   </div>
+  </details>
+ </div>
+
+ <!-- Tab 2: 材料 -->
+ <div class="pane" id="paneMat" hidden>
   <div class="mode-tabs cols3" id="matTabs">
-   <button type="button" data-mat="road" class="on">地砖路面</button><button type="button" data-mat="flower">种花花海</button><button type="button" data-mat="mix">全部混用</button>
+   <button type="button" data-mat="road" class="on">地砖路面</button>
+   <button type="button" data-mat="flower">种花花海</button>
+   <button type="button" data-mat="mix">全部混用</button>
   </div>
   <div class="row" id="roadBtns" style="margin-bottom:8px;gap:5px">
-   <button type="button" class="sm" id="allRoad">免费路面</button><button type="button" class="sm" id="addGacha">＋抽卡</button><button type="button" class="sm" id="withPrint">＋印花</button><button type="button" class="sm" id="noRoad">全不选</button>
+   <button type="button" class="sm" id="allRoad">免费路面</button>
+   <button type="button" class="sm" id="addGacha">＋抽卡</button>
+   <button type="button" class="sm" id="withPrint">＋印花</button>
+   <button type="button" class="sm" id="noRoad">全不选</button>
   </div>
   <div id="flowerTools" hidden>
    <div class="fl-tip">💡 花朵不在地图显示，进<strong>建筑上帝视角</strong>或走近看；默认选商店白花。</div>
@@ -162,7 +227,7 @@
   <div class="pal" id="pal"></div>
   <p class="hint" id="palHint">抽卡路面与印花默认不选，按需勾选</p>
   <details class="fold" id="customFold">
-   <summary>＋ 自定义颜色 / 花朵</summary>
+   <summary>＋ 自定义颜色 / 花朵 <span class="badge" id="custBadge" hidden>0</span></summary>
    <div class="fold-body">
     <div class="cust-add">
      <input type="color" id="custCol" value="#ff6b9d" aria-label="选择颜色">
@@ -187,72 +252,173 @@
     <input type="color" id="groundCol" value="#7fbf4d" title="自定义空地背景颜色" aria-label="自定义空地背景颜色">
    </div>
   </div>
- </section>
- <section>
-  <h2><b>6</b>手动改格子</h2>
-  <div class="tools grid2">
-   <button type="button" data-t="brush">画笔</button><button type="button" data-t="pick">吸管</button><button type="button" data-t="bucket">区域填充</button><button type="button" data-t="fill">同类全换</button>
-  </div>
-  <div class="brush-opts">
-   <span style="font-size:13px;color:var(--mut)">笔刷</span>
-   <div class="row" id="brushSizes" style="gap:4px">
-    <button type="button" class="sm on" data-bs="1">1×1</button><button type="button" class="sm" data-bs="2">2×2</button><button type="button" class="sm" data-bs="3">3×3</button>
+ </div>
+
+ <!-- Tab 3: 修图（画笔/填充 + 魔棒/橡皮 彻底合一） -->
+ <div class="pane" id="paneEdit" hidden>
+  <div class="grp">
+   <div class="grp-hd">改地砖 / 花朵</div>
+   <div class="tools grid2" id="tileTools">
+    <button type="button" data-t="brush">画笔</button>
+    <button type="button" data-t="pick">吸管</button>
+    <button type="button" data-t="bucket">区域填充</button>
+    <button type="button" data-t="fill">同类全换</button>
    </div>
-   <label class="chk-sm"><input type="checkbox" id="sym">左右对称</label>
   </div>
-  <div class="cur" id="cur"></div>
-  <div class="brush" id="brush"></div>
-  <div class="row" style="margin-top:8px"><button type="button" class="sm" id="undo2">撤销</button><button type="button" class="sm" id="redo2">重做</button><button type="button" class="sm" id="clearOver">清掉修改</button></div>
-  <p class="hint">选好材料，直接在效果图里点或拖</p>
- </section>
-</div>
+  <div class="grp">
+   <div class="grp-hd">改空地 / 去背景</div>
+   <div class="tools" id="bgTools">
+    <button type="button" data-t="wand">魔棒</button>
+    <button type="button" data-t="erase">橡皮擦</button>
+    <button type="button" data-t="restore">恢复笔</button>
+   </div>
+  </div>
+
+  <div class="row" style="gap:6px;margin-bottom:8px">
+   <button type="button" class="sm" id="undo">撤销</button>
+   <button type="button" class="sm" id="redo">重做</button>
+   <button type="button" class="sm" id="clearEdits" style="margin-left:auto">还原全部修图</button>
+  </div>
+
+  <div class="ctx-box" id="editBrushOpts" hidden>
+   <div class="brush-opts">
+    <span class="lbl">笔刷</span>
+    <div class="row" id="brushSizes" style="gap:4px">
+     <button type="button" class="sm on" data-bs="1">1×1</button>
+     <button type="button" class="sm" data-bs="2">2×2</button>
+     <button type="button" class="sm" data-bs="3">3×3</button>
+    </div>
+    <label class="chk-sm"><input type="checkbox" id="sym">左右对称</label>
+   </div>
+  </div>
+
+  <div class="ctx-box" id="editTolOpts" hidden>
+   <label class="slider-lbl" for="wandTol">魔棒容差 <strong><span id="wandTolV">13</span></strong></label>
+   <div class="row"><input type="range" id="wandTol" min="3" max="40" value="13"></div>
+  </div>
+
+  <div class="ctx-box" id="editPalOpts">
+   <div class="cur" id="cur"></div>
+   <div class="brush" id="brush"></div>
+  </div>
+  <p class="hint" id="toolHint">选好工具，直接在右侧效果图里点或拖即可修改</p>
+ </div>
+</aside>
+
+<!-- 右侧主舞台 -->
 <div class="view" id="viewBox">
  <div class="tabs" id="tabs">
-  <button type="button" data-v="orig">原图</button><button type="button" data-v="pix">像素图</button><button type="button" data-v="tile" class="on">地砖效果</button><button type="button" data-v="plan">施工图</button>
+  <button type="button" data-v="orig">原图</button>
+  <button type="button" data-v="pix">像素图</button>
+  <button type="button" data-v="tile" class="on">地砖效果</button>
+  <button type="button" data-v="plan">施工图</button>
  </div>
+
  <div class="auto-bar" id="autoBar" hidden>
   <span id="autoBarTxt"></span>
   <button type="button" class="sm" id="autoBarClose" aria-label="关闭提示">×</button>
  </div>
+
+ <!-- 施工图控制条（支持「全图总览」与「🎯 专注单排」无缝切换） -->
  <div class="planbar" id="planBar" hidden>
-  <button type="button" class="sm" id="rowPrev" title="上一行（方向键 ↑）">↑ 上一行</button>
-  <button type="button" class="sm" id="rowNext" title="下一行（方向键 ↓）">↓ 下一行</button>
-  <button type="button" class="sm" id="rowDone">✓ 标记已铺</button>
-  <button type="button" class="sm" id="rowClear">隐藏标尺</button>
-  <label class="chk-sm" title="开启后点击施工图某一行直接切换已铺状态"><input type="checkbox" id="planClickDone">点击打卡</label>
-  <span class="prog" id="planProg"></span>
-  <button type="button" class="sm" id="planReset">清空</button>
+  <div class="plan-top">
+   <div class="seg" id="planModeTabs">
+    <button type="button" data-pm="full" class="on">全图总览</button>
+    <button type="button" data-pm="focus">🎯 专注单排</button>
+   </div>
+   <span class="prog" id="planProg"></span>
+   <button type="button" class="sm" id="planReset">清空进度</button>
+  </div>
+  <div class="prog-track" id="progTrack"><i id="progFill" style="width:0%"></i></div>
+
+  <!-- 全图总览子工具条 -->
+  <div class="plan-sub" id="planFullBar">
+   <button type="button" class="sm" id="rowPrev" title="上一排（方向键 ↑）">↑ 上一排</button>
+   <button type="button" class="sm" id="rowNext" title="下一排（方向键 ↓）">↓ 下一排</button>
+   <button type="button" class="sm" id="rowDone">✓ 标记已铺</button>
+   <button type="button" class="sm" id="rowClear">隐藏标尺</button>
+   <label class="chk-sm" title="开启后点击施工图某一行直接切换已铺状态"><input type="checkbox" id="planClickDone">点击打卡</label>
+  </div>
+
+  <!-- 专注单排子工具条 -->
+  <div class="plan-sub" id="planFocusBar" hidden>
+   <label class="inline-sel">方向
+    <select id="focusDir" aria-label="单排铺设方向">
+     <option value="ltr">左 → 右</option>
+     <option value="rtl">右 → 左</option>
+     <option value="snake">蛇形往返</option>
+    </select>
+   </label>
+   <label class="inline-sel">顺序
+    <select id="focusOrder" aria-label="逐排推进顺序">
+     <option value="top">从上到下</option>
+     <option value="bot">从下到上</option>
+    </select>
+   </label>
+   <label class="chk-sm" title="在当前排上方淡淡显示上一排，方便对齐"><input type="checkbox" id="focusGhost">淡显上一排</label>
+   <label class="chk-sm" title="翻排时自动跳过全为空地的排"><input type="checkbox" id="focusSkipEmpty" checked>跳过空排</label>
+   <label class="inline-sel">跳至第<input type="number" id="focusJump" min="1" max="240" value="1" class="jump-inp" aria-label="跳转到指定排">排</label>
+  </div>
  </div>
+
+ <!-- 主画布 / 专注单排舞台 -->
  <div class="stage-wrap">
   <div class="stage" id="stage">
-   <div class="empty" id="empty">
-    <span>上传一张图片开始生成</span>
-    <div class="row" style="justify-content:center">
-     <label for="file" class="btn-pri">选择图片</label>
-     <button type="button" class="sm" id="trySampleEmpty">用示例图试试</button>
-    </div>
-   </div>
    <canvas id="cv" hidden></canvas>
   </div>
+
+  <!-- 🎯 专注单排视图（完全隐藏其他排） -->
+  <div class="focus-stage" id="focusStage" hidden>
+   <div class="focus-head">
+    <div class="focus-title" id="focusTitle">第 1 排</div>
+    <div class="focus-dir-badge" id="focusDirBadge">从左往右 →</div>
+   </div>
+   <div class="focus-map" id="focusMap" title="点击任意刻度跳转到对应排"></div>
+   <div class="focus-canvas-wrap" id="focusCanvasWrap">
+    <canvas id="fcv"></canvas>
+   </div>
+   <div class="focus-segs-hd">本排分段计数 <span>（铺完一段点一下打勾）</span></div>
+   <div class="focus-segs" id="focusSegs"></div>
+   <div class="focus-nav">
+    <button type="button" id="fPrev" title="上一排（↑ / ←）">← 上一排</button>
+    <button type="button" class="btn-done" id="fDoneNext" title="标记本排已铺并进入下一排（Enter / 空格）">✓ 铺完，下一排 →</button>
+    <button type="button" id="fNext" title="下一排（↓ / →）">下一排 →</button>
+   </div>
+  </div>
+
   <div class="minimap" id="minimap" hidden><canvas id="mcv"></canvas><span>远景</span></div>
  </div>
- <div class="zoom">
+
+ <div class="zoom" id="zoomBar">
   <label for="zm">缩放</label><input type="range" id="zm" min="1" max="24" value="8"><span id="zv"></span>
-  <label class="chk-sm"><input type="checkbox" id="grid">网格</label>
-  <label class="chk-sm"><input type="checkbox" id="mini" checked>缩略图</label>
-  <label class="chk-sm" title="按游戏里拉到最远时的大小显示"><input type="checkbox" id="gameView">游戏视角</label>
+  <label class="chk-sm" id="gridWrap"><input type="checkbox" id="grid">网格</label>
+  <label class="chk-sm" id="miniWrap"><input type="checkbox" id="mini" checked>缩略图</label>
+  <label class="chk-sm" id="gvWrap" title="按游戏里拉到最远时的大小显示"><input type="checkbox" id="gameView">游戏视角</label>
   <span class="gv" id="gvBox">一屏<button type="button" class="sm" id="gvMinus" aria-label="减少">−</button><input type="number" id="gvN" min="10" max="300" value="140" aria-label="一屏格数"><button type="button" class="sm" id="gvPlus" aria-label="增加">＋</button>格</span>
   <button type="button" class="sm" id="cmp" title="按住对比原图">对比原图</button>
  </div>
+
  <div class="hov" id="hov" aria-live="polite"></div>
  <div class="stats" id="stats"></div>
  <div class="list" id="list"></div>
+
  <div class="acts">
-  <button type="button" class="pri" id="dlPlan">保存施工图</button><button type="button" id="dlTile">保存效果图</button><button type="button" id="dlPix">保存像素图</button><button type="button" id="copyList">复制清单</button><button type="button" id="saveProj">保存工程</button><button type="button" id="loadProj">读取工程</button>
-  <input type="file" id="projFile" accept=".json,application/json" class="sr-file">
+  <button type="button" class="pri" id="dlPlan">保存施工图</button>
+  <button type="button" id="copyList">复制清单</button>
+  <div class="menu-wrap">
+   <button type="button" id="moreExportBtn" aria-expanded="false">更多保存 / 工程 ▾</button>
+   <div class="pop-menu" id="moreExportMenu" hidden>
+    <button type="button" id="dlTile">保存效果图 (.png)</button>
+    <button type="button" id="dlPix">保存像素图 (.png)</button>
+    <hr class="sep">
+    <button type="button" id="saveProj">保存工程 (.json)</button>
+    <button type="button" id="loadProj">读取工程 (.json)</button>
+   </div>
+  </div>
  </div>
 </div>
 </main>
+
 <button type="button" class="mob-top" id="mobTop" hidden>↑ 看效果图</button>
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle"><div class="box"><div class="mhead"><div><strong id="mtitle">长按或右键图片保存</strong><div class="hint" id="msub" style="margin:2px 0 0">已尝试自动下载；若未触发，可长按或右键下方图片保存</div></div><button type="button" id="mclose" class="sm">关闭</button></div><div class="mbody"><img id="mimg" alt="生成的图片"><pre id="mtxt" hidden></pre></div></div></div>
 <script type="application/json" id="palette">__PALETTE__</script>
