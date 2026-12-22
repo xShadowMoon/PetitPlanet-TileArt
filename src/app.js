@@ -1,4 +1,6 @@
 const $ = id => document.getElementById(id);
+const _ico = document.querySelector('link[rel="icon"][type="image/png"]')?.href;
+if (_ico) document.querySelectorAll('.site-logo,.hero-logo').forEach(img => { img.src = _ico; });
 const BASE_PAL = JSON.parse($('palette').textContent);
 const RAW_FLOWERS = JSON.parse($('flowers').textContent);
 const PAL = BASE_PAL.slice();

@@ -7,7 +7,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "PingFang SC",
 header{background:linear-gradient(180deg,#5ba437,#488a2a);color:#fff;padding:10px 16px}
 header .in,main{max-width:1280px;margin:0 auto}
 header .top{display:flex;justify-content:space-between;align-items:center;gap:12px}
-header .brand{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+header .brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.site-logo{width:34px;height:34px;border-radius:9px;border:1.5px solid rgba(255,255,255,.55);box-shadow:0 2px 6px rgba(0,0,0,.2);flex:none;display:block}
 h1{font-size:20px;line-height:1.2;margin:0;letter-spacing:-.2px}
 header .sub{font-size:13px;opacity:.88}
 .hdr-acts{display:flex;gap:8px;align-items:center;flex:none}
@@ -21,6 +22,7 @@ main.is-empty .panel,main.is-empty .view{display:none}
 .hero{display:none;width:100%;max-width:560px}
 main.is-empty .hero{display:block}
 .hero-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px 24px 24px;text-align:center;box-shadow:var(--shadow)}
+.hero-logo{width:76px;height:76px;border-radius:18px;margin:0 auto 12px;display:block;border:2px solid var(--line);box-shadow:0 4px 14px rgba(72,138,42,.2)}
 .hero-card h2{font-size:20px;margin:0 0 12px;justify-content:center}
 .hero-steps{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:18px;font-size:13px;color:var(--mut)}
 .hero-steps span{display:inline-flex;align-items:center;gap:5px;background:var(--bg);border:1px solid var(--line);padding:4px 10px;border-radius:999px;color:var(--ink)}
@@ -240,12 +242,17 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .mob-top{display:none}
 
 @media(max-width:860px){
- header{padding:9px 12px}
- h1{font-size:18px}
+ header{padding:8px 10px}
+ header .brand{gap:7px;flex-wrap:nowrap}
+ .site-logo{width:28px;height:28px;border-radius:7px}
+ h1{font-size:15px;white-space:nowrap}
  header .sub{display:none}
+ .hdr-acts{gap:5px}
+ .hdr-btn{padding:3px 8px;font-size:12px;min-height:30px}
  main{grid-template-columns:minmax(0,1fr);padding:10px 10px 72px;gap:12px}
  main.is-empty{min-height:calc(100vh - 54px);padding:16px 12px}
  .hero-card{padding:22px 16px 18px}
+ .hero-logo{width:68px;height:68px;border-radius:16px}
  .hero-card h2{font-size:17px}
  .view{order:-1}
  .stage{min-height:220px;max-height:46vh;padding:8px}

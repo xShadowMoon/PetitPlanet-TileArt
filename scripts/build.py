@@ -17,6 +17,8 @@ flowers = json.loads((SRC / 'flowers.json').read_text(encoding='utf-8'))
 flowers_json = json.dumps(flowers, ensure_ascii=False).replace('<', '\\u003c')
 sample_b64 = base64.b64encode((SRC / 'sample.jpg').read_bytes()).decode('ascii')
 sample_uri = f'data:image/jpeg;base64,{sample_b64}'
+icon_b64 = base64.b64encode((SRC / 'icon.png').read_bytes()).decode('ascii')
+icon_uri = f'data:image/png;base64,{icon_b64}'
 style = (SRC / 'style.css').read_text(encoding='utf-8').strip()
 color_js = (SRC / 'color.js').read_text(encoding='utf-8').strip()
 app_js = (SRC / 'app.js').read_text(encoding='utf-8').strip()
@@ -24,6 +26,7 @@ app_js = (SRC / 'app.js').read_text(encoding='utf-8').strip()
 html = (SRC / 'template.html').read_text(encoding='utf-8')
 for token, value in [
     ('/*__STYLE__*/', style),
+    ('__ICON__', icon_uri),
     ('__PALETTE__', palette_json),
     ('__FLOWERS__', flowers_json),
     ('__SAMPLE__', sample_uri),
@@ -32,7 +35,7 @@ for token, value in [
 ]:
     if token not in html:
         sys.exit(f'src/template.html 缺少占位符: {token}')
-    html = html.replace(token, value, 1)
+    html = html.replace(token, value)
 
 out = ROOT / 'index.html'
 
