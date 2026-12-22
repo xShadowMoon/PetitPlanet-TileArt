@@ -375,13 +375,29 @@ try {
   `);
   await b.wait(1000);
   assert.equal(await b.ev(`return document.querySelector('#modeTabs button.on').dataset.m`), 'line');
+  await b.ev(`
+    const c = document.createElement('canvas'); c.width = 200; c.height = 200;
+    const g = c.getContext('2d');
+    g.fillStyle = '#08080a'; g.fillRect(0, 0, 200, 200);
+    // 模拟黑底白发红衣半身 Q 版小人（底部衣服紧贴底边）
+    g.fillStyle = '#f2f4f8'; g.beginPath(); g.arc(100, 78, 52, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#fde0cc'; g.beginPath(); g.arc(100, 92, 34, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#c83a3a'; g.fillRect(58, 124, 84, 76);
+    g.fillStyle = '#1e1a22'; g.fillRect(76, 134, 48, 66);
+    const bin = atob(c.toDataURL('image/png').split(',')[1]);
+    const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const dt = new DataTransfer(); dt.items.add(new File([u8], 'black_chibi.png', { type: 'image/png' }));
+    const inp = document.getElementById('file'); inp.files = dt.files; inp.dispatchEvent(new Event('change'));
+  `);
+  await b.wait(1000);
+  assert.equal(await b.ev(`return document.getElementById('bg').checked`), true, '黑底半身二次元图应自动开启去背景，不铺满黑柏油路');
   await click('#autoTune');
   await click('[data-m=color]');
   await b.upload('#file', at('sample.png')); await b.wait(900);
   assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), true);
   await click('#reTune');
   assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), false);
-  await click('#autoTune'); ok('上传自动识别图片类型并匹配最优参数');
+  await click('#autoTune'); ok('上传自动识别图片类型并匹配最优参数（含黑底半身二次元去背）');
 
   for (const v of ['orig', 'pix', 'tile', 'plan']) { await click(`[data-v=${v}]`); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0); }
   ok('四个视图');

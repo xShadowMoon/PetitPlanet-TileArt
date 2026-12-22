@@ -494,10 +494,12 @@ function analyzeImage(im) {
   const d = g.getImageData(0, 0, sw, sh).data;
   const N = sw * sh;
 
-  // 1. 边缘透明与纯色背景检测
+  // 1. 边缘透明与纯色背景检测（按顺时针绕外圈顺序，保证相邻像素比较准确）
   const edge = [];
-  for (let x = 0; x < sw; x++) { edge.push(x); if (sh > 1) edge.push((sh - 1) * sw + x); }
-  for (let y = 1; y < sh - 1; y++) { edge.push(y * sw); if (sw > 1) edge.push(y * sw + sw - 1); }
+  for (let x = 0; x < sw; x++) edge.push(x);
+  for (let y = 1; y < sh; y++) edge.push(y * sw + sw - 1);
+  if (sh > 1) for (let x = sw - 2; x >= 0; x--) edge.push((sh - 1) * sw + x);
+  if (sw > 1) for (let y = sh - 2; y >= 1; y--) edge.push(y * sw);
   let edgeTransp = 0;
   for (const idx of edge) if (d[idx * 4 + 3] < 128) edgeTransp++;
   const isTranspPng = edgeTransp / edge.length > 0.35;
@@ -552,13 +554,13 @@ function analyzeImage(im) {
       const tightFrac = edgeTight / edge.length, smoothFrac = edgeSmooth / edge.length;
       // 需要包住至少 3 个角或左/上/右三边，且边缘本身平滑（排除暗色噪点夜景和仅顶部过曝天空）
       hasCleanSolidBg = smoothFrac >= 0.55 && (
-        (tightFrac >= 0.50 && corners >= 3) ||
-        (tightFrac >= 0.65 && topM / sw > 0.70 && leftM / sh > 0.55 && rightM / sh > 0.55)
+        (tightFrac >= 0.48 && corners >= 3) ||
+        (tightFrac >= 0.60 && topM / sw > 0.70 && leftM / sh > 0.52 && rightM / sh > 0.52)
       );
     }
   }
 
-  // 2. 在 128px 上快速模拟去背泛洪，检测是否会吃进主体中心（如白发/白衣/过曝区）
+  // 2. 在 128px 上快速模拟去背泛洪，检测是否会吃进主体中心（如白发/白衣/黑底黑衣）
   const simFlood = tolVal => {
     const T2 = tolVal * tolVal, bgM = new Uint8Array(N), q = new Int32Array(N);
     let head = 0, tail = 0;
@@ -593,8 +595,16 @@ function analyzeImage(im) {
       bgMode = 'solid'; bgTol = 13; solidBgMask = f13.bgM;
     } else {
       const f7 = simFlood(7);
-      if (f7.floodRatio <= 0.74 && f7.centerEaten <= 0.25) {
+      if (f7.floodRatio <= 0.74 && f7.centerEaten <= 0.28) {
         bgMode = 'tight'; bgTol = 7; solidBgMask = f7.bgM;
+      } else if (bgRefLab[0] < 14) {
+        // 常见于透明 PNG 存手机后变纯黑底，且角色穿深色衣服：用极小容差 5 只抠纯黑底
+        const f5 = simFlood(5);
+        if (f5.floodRatio <= 0.74 && f5.centerEaten <= 0.25) {
+          bgMode = 'tight'; bgTol = 5; solidBgMask = f5.bgM;
+        } else {
+          bgMode = 'bleed';
+        }
       } else {
         bgMode = 'bleed';
       }
@@ -1761,7 +1771,7 @@ function mapLab(P, candPool) {
   if (span < 6) return P.pl;
   let tLo = 100, tHi = 0;
   for (const p of roads) { if (p.lab[0] < tLo) tLo = p.lab[0]; if (p.lab[0] > tHi) tHi = p.lab[0]; }
-  const mLo = Math.max(0, tLo - 3), mHi = Math.min(100, tHi + 3), mSpan = mHi - mLo;
+  const mLo = Math.max(0, tLo - 1), mHi = Math.min(100, tHi + 4), mSpan = mHi - mLo;
   const rankOf = v => {
     let a = 0, b = nL;
     while (a < b) { const m = (a + b) >> 1; if (fgL[m] < v) a = m + 1; else b = m; }
@@ -1777,8 +1787,9 @@ function mapLab(P, candPool) {
     const rank = useSep ? rankOf(l[0]) : tLin;
     let Lm;
     if (useGamut) {
-      // 近似色拉开：混入 40% 亮度分位排名（CDF），给像素密集的相近浅色区分配更多色阶
-      const t = useSep ? (tLin * 0.6 + rank * 0.4) : tLin;
+      // 近似色拉开：混入亮度分位排名，并温和提亮中间调（t^0.92），防止浅肤色/亮发被地砖色域压灰压黑
+      const tMix = useSep ? (tLin * 0.65 + rank * 0.35) : tLin;
+      const t = Math.pow(tMix, 0.92);
       Lm = l[0] * 0.25 + (mLo + t * mSpan) * 0.75;
     } else {
       Lm = l[0] * 0.72 + (lo + rank * span) * 0.28;
@@ -3178,23 +3189,23 @@ function renderPlan(hlId, planState) {
     if (p.kind !== 'grass' && !ov) {
       const sym = code.get(p);
       const lum = .3 * p.rgb[0] + .59 * p.rgb[1] + .11 * p.rgb[2];
-      g.fillStyle = dimmed ? 'rgba(0,0,0,.22)' : (lum > 140 ? '#000a' : '#fffc');
-      const fz = Math.max(8, Math.floor(cs * (sym.length > 1 ? .42 : .55)));
+      g.fillStyle = dimmed ? 'rgba(0,0,0,.20)' : (lum > 140 ? 'rgba(20,30,18,0.68)' : 'rgba(255,255,255,0.92)');
+      const fz = Math.max(8, Math.floor(cs * (sym.length > 1 ? .42 : .54)));
       g.font = `bold ${fz}px sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(sym, x + cs / 2, y + cs / 2 + 0.5);
     } else if (p.kind !== 'grass' && ov && cs >= 20) {
       // 有白线叠加且格子够大时，在左上角标出底砖编号
       const sym = code.get(p);
       const lum = .3 * p.rgb[0] + .59 * p.rgb[1] + .11 * p.rgb[2];
-      g.fillStyle = dimmed ? 'rgba(0,0,0,.2)' : (lum > 140 ? '#0008' : '#fffb');
+      g.fillStyle = dimmed ? 'rgba(0,0,0,.2)' : (lum > 140 ? 'rgba(20,30,18,0.62)' : 'rgba(255,255,255,0.9)');
       g.font = `bold ${Math.max(7, Math.floor(cs * 0.32))}px sans-serif`;
       g.textAlign = 'left'; g.textBaseline = 'top';
       g.fillText(sym, x + 2, y + 1);
     }
   });
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (let i = 0; i <= W; i++) { g.strokeStyle = i % 5 ? '#0002' : '#000a'; g.lineWidth = i % 5 ? 1 : 2; g.beginPath(); g.moveTo(gx + i * cs, m); g.lineTo(gx + i * cs, m + H * cs); g.stroke(); }
-  for (let j = 0; j <= H; j++) { g.strokeStyle = j % 5 ? '#0002' : '#000a'; g.lineWidth = j % 5 ? 1 : 2; g.beginPath(); g.moveTo(gx, m + j * cs); g.lineTo(gx + gridW, m + j * cs); g.stroke(); }
+  for (let i = 0; i <= W; i++) { g.strokeStyle = i % 5 ? 'rgba(0,0,0,0.09)' : 'rgba(0,0,0,0.36)'; g.lineWidth = i % 5 ? 1 : 1.5; g.beginPath(); g.moveTo(gx + i * cs, m); g.lineTo(gx + i * cs, m + H * cs); g.stroke(); }
+  for (let j = 0; j <= H; j++) { g.strokeStyle = j % 5 ? 'rgba(0,0,0,0.09)' : 'rgba(0,0,0,0.36)'; g.lineWidth = j % 5 ? 1 : 1.5; g.beginPath(); g.moveTo(gx, m + j * cs); g.lineTo(gx + gridW, m + j * cs); g.stroke(); }
   g.font = `${Math.min(13, Math.max(9, cs * .6))}px sans-serif`;
   g.fillStyle = '#333';
   for (let i = 0; i < W; i++) if (cs >= 20 || (i + 1) % 5 === 0 || i === 0) { g.fillText(i + 1, gx + i * cs + cs / 2, m - 10); g.fillText(i + 1, gx + i * cs + cs / 2, m + H * cs + 12); }
