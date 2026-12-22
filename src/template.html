@@ -78,6 +78,7 @@
   <div class="grp">
    <div class="grp-hd">大小 <span class="hint-inline" id="sizeHint">自动锁定比例</span></div>
    <div class="row" id="sizePresets" style="gap:5px;margin-bottom:8px">
+    <button type="button" class="sm" data-sz="28">迷你 28</button>
     <button type="button" class="sm" data-sz="40">小 40</button>
     <button type="button" class="sm" data-sz="64">中 64</button>
     <button type="button" class="sm" data-sz="96">大 96</button>
@@ -101,6 +102,7 @@
     <div class="row"><input type="range" id="tol" min="3" max="40" value="13"></div>
    </div>
    <label class="chk"><input type="checkbox" id="clear">近看也清楚（色块更整洁）</label>
+   <label class="chk" title="在主体外圈空地上加 1 格深色轮廓，极小尺寸也能看清外形"><input type="checkbox" id="outline">加 1 格深色外描边</label>
   </div>
 
   <div class="grp" id="lineOpts" hidden>
@@ -179,6 +181,7 @@
    <div class="fold-body">
     <label class="slider-lbl" for="det">细节保留 <strong><span id="detv">50</span></strong></label>
     <div class="row"><input type="range" id="det" min="0" max="100" value="50"></div>
+    <label class="chk"><input type="checkbox" id="smallOpt" checked>小图清晰增强（≤36 格保边简化）</label>
     <label class="chk"><input type="checkbox" id="grass">草地也算一种颜色</label>
     <label class="chk"><input type="checkbox" id="gamut" checked>色域适配（拉开明暗）</label>
     <label class="chk"><input type="checkbox" id="sepTone" checked>近似色拉开（区分发色/肤色）</label>

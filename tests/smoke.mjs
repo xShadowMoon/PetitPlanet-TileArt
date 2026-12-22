@@ -146,6 +146,21 @@ try {
   await click('#clear'); assert.ok(await laid() > 0); const k1 = await kinds(); assert.ok(k1 <= k0);
   await click('#clear'); assert.equal(await kinds(), k0); ok('近看也清楚（默认关闭，可按需开启）');
 
+  // 小图清晰增强、迷你 28 预设与 1 格深色外描边
+  const beforeOutline = await laid();
+  await click('#outline');
+  assert.ok(await laid() > beforeOutline, '开启 1 格深色外描边应在主体外圈增加铺砖数');
+  await click('#outline');
+  assert.equal(await laid(), beforeOutline, '关闭外描边应完全恢复');
+  await click('[data-sz="28"]');
+  assert.equal(await b.ev(`return document.getElementById('w').value`), '28');
+  assert.ok(await b.ev(`return +document.getElementById('k').value <= 8`), '选迷你 28 应自动收紧颜色数');
+  assert.ok((await b.ev(`return document.getElementById('sizeHint').textContent`)).includes('小图清晰增强'));
+  await click('#smallOpt'); assert.ok(await laid() > 0); await click('#smallOpt');
+  await set('w', 32);
+  await set('k', 12);
+  assert.equal(await laid(), before); ok('小图清晰增强、迷你 28 预设与一键 1 格深色外描边');
+
   // 线条画 / 线稿模式（路面块线条 + 绿茵白线印花）
   await click('[data-m=line]');
   assert.equal(await b.ev(`return document.getElementById('lineOpts').hidden`), false);

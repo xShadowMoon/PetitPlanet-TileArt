@@ -1013,11 +1013,13 @@ $('sizePresets').onclick = e => {
   const sz = +b.dataset.sz, r = effRatio();
   if (r <= 1) { $('w').value = sz; sizeFromRatio('w'); }
   else { $('h').value = sz; sizeFromRatio('h'); }
+  // 选「迷你 28」时若颜色数过高，自动收紧到 8 色防画面碎成马赛克
+  if (sz <= 32 && +$('k').value > 8) { $('k').value = 8; $('kv').textContent = '8'; }
   run();
 };
 $('k').oninput = () => { $('kv').textContent = $('k').value; later(run); };
 $('bg').onchange = () => { syncBgTolUI(); run(); };
-['dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear', 'lineClean'].forEach(id => $(id).onchange = run);
+['dither', 'grass', 'gamut', 'sepTone', 'lineart', 'clean', 'clear', 'lineClean', 'outline', 'smallOpt'].forEach(id => { if ($(id)) $(id).onchange = run; });
 $('lineSens').oninput = () => { $('lineSensV').textContent = $('lineSens').value; later(run); };
 function syncLineUI() {
   const isField = S.lineStyle === 'field';
@@ -1212,11 +1214,82 @@ function detectSubBg(d, SW, SH, tol) {
   return subBg;
 }
 
+const isSmallGrid = (W, H) => ($('smallOpt') ? $('smallOpt').checked : true) && (Math.min(W, H) <= 36 || W * H <= 1400);
+
+// 小图清晰预处理：2 遍快速保边双边滤波（抹平碎纹与杂乱渐变，锁死五官与主轮廓）+ 轻微提对比/饱和
+function edgePreserveSmooth(d, SW, SH, subBg) {
+  const N = SW * SH;
+  const tmp = new Uint8ClampedArray(d.length);
+  const rad = 2, invSig = 1 / 1450;
+  for (let pass = 0; pass < 2; pass++) {
+    // 水平保边平滑
+    for (let y = 0; y < SH; y++) {
+      const row = y * SW;
+      for (let x = 0; x < SW; x++) {
+        const i = row + x, p = i * 4;
+        if (d[p + 3] < 128 || (subBg && subBg[i] === 1)) {
+          tmp[p] = d[p]; tmp[p + 1] = d[p + 1]; tmp[p + 2] = d[p + 2]; tmp[p + 3] = d[p + 3];
+          continue;
+        }
+        const r0 = d[p], g0 = d[p + 1], b0 = d[p + 2];
+        let sr = r0, sg = g0, sb = b0, sw = 1;
+        const x0 = Math.max(0, x - rad), x1 = Math.min(SW - 1, x + rad);
+        for (let nx = x0; nx <= x1; nx++) {
+          if (nx === x) continue;
+          const j = row + nx, q = j * 4;
+          if (d[q + 3] < 128 || (subBg && subBg[j] === 1)) continue;
+          const dr = d[q] - r0, dg = d[q + 1] - g0, db = d[q + 2] - b0;
+          const w = 1 / (1 + (dr * dr + dg * dg + db * db) * invSig);
+          sr += d[q] * w; sg += d[q + 1] * w; sb += d[q + 2] * w; sw += w;
+        }
+        tmp[p] = sr / sw; tmp[p + 1] = sg / sw; tmp[p + 2] = sb / sw; tmp[p + 3] = d[p + 3];
+      }
+    }
+    // 垂直保边平滑
+    for (let y = 0; y < SH; y++) {
+      const y0 = Math.max(0, y - rad), y1 = Math.min(SH - 1, y + rad);
+      for (let x = 0; x < SW; x++) {
+        const i = y * SW + x, p = i * 4;
+        if (tmp[p + 3] < 128 || (subBg && subBg[i] === 1)) {
+          d[p] = tmp[p]; d[p + 1] = tmp[p + 1]; d[p + 2] = tmp[p + 2]; d[p + 3] = tmp[p + 3];
+          continue;
+        }
+        const r0 = tmp[p], g0 = tmp[p + 1], b0 = tmp[p + 2];
+        let sr = r0, sg = g0, sb = b0, sw = 1;
+        for (let ny = y0; ny <= y1; ny++) {
+          if (ny === y) continue;
+          const j = ny * SW + x, q = j * 4;
+          if (tmp[q + 3] < 128 || (subBg && subBg[j] === 1)) continue;
+          const dr = tmp[q] - r0, dg = tmp[q + 1] - g0, db = tmp[q + 2] - b0;
+          const w = 1 / (1 + (dr * dr + dg * dg + db * db) * invSig);
+          sr += tmp[q] * w; sg += tmp[q + 1] * w; sb += tmp[q + 2] * w; sw += w;
+        }
+        d[p] = sr / sw; d[p + 1] = sg / sw; d[p + 2] = sb / sw; d[p + 3] = tmp[p + 3];
+      }
+    }
+  }
+  // 轻微拉高前景对比度与饱和度，让小图色块边界更果断
+  const clamp255 = v => v < 0 ? 0 : v > 255 ? 255 : v;
+  for (let i = 0; i < N; i++) {
+    const p = i * 4;
+    if (d[p + 3] < 128 || (subBg && subBg[i] === 1)) continue;
+    let r = (d[p] - 128) * 1.10 + 128;
+    let g = (d[p + 1] - 128) * 1.10 + 128;
+    let b = (d[p + 2] - 128) * 1.10 + 128;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = lum + (r - lum) * 1.12;
+    g = lum + (g - lum) * 1.12;
+    b = lum + (b - lum) * 1.12;
+    d[p] = clamp255(r); d[p + 1] = clamp255(g); d[p + 2] = clamp255(b);
+  }
+}
+
 function basePix(W, H) {
   const c = cropBox(), det = +$('det').value / 100;
   const bri = +$('bri').value, con = +$('con').value, sat = +$('sat').value;
   const useBg = $('bg').checked, tol = useBg ? +$('tol').value : 0, lineart = $('lineart').checked;
-  const key = [W, H, S.imgId, JSON.stringify(S.crop), det, bri, con, sat, S.flipX, S.rot, useBg, tol, lineart].join('|');
+  const smallMode = isSmallGrid(W, H);
+  const key = [W, H, S.imgId, JSON.stringify(S.crop), det, bri, con, sat, S.flipX, S.rot, useBg, tol, lineart, smallMode].join('|');
   if (S.baseKey === key) return S.base;
   const k = Math.max(4, Math.min(10, Math.floor(Math.sqrt(1.6e6 / (W * H))))), SW = W * k, SH = H * k;
   const cv = document.createElement('canvas'); cv.width = SW; cv.height = SH;
@@ -1225,6 +1298,7 @@ function basePix(W, H) {
   const imgData = g.getImageData(0, 0, SW, SH), d = imgData.data;
   applyToneAdjust(d, bri, con, sat);
   const subBg = useBg ? detectSubBg(d, SW, SH, tol) : null;
+  if (smallMode) edgePreserveSmooth(d, SW, SH, subBg);
   const N = W * H, mean = new Array(N), al = new Float32Array(N), cellBg = new Uint8Array(N), kk = k * k;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let r = 0, gg = 0, b = 0, a = 0;
@@ -1335,9 +1409,13 @@ function basePix(W, H) {
         if (abL * abL + abA * abA + abB * abB > 225) {
           const scA = Math.hypot(AL - bg[0], AA - bg[1], AB - bg[2]) + 0.42 * Math.max(0, bg[0] - AL);
           const scB = Math.hypot(BL - bg[0], BA - bg[1], BB - bg[2]) + 0.42 * Math.max(0, bg[0] - BL);
-          const pickG = scA >= scB ? 0 : 1, pickCnt = pickG === 0 ? ca : cb, pickL = pickG === 0 ? AL : BL;
-          // 细线稿增强：亮底上的极细黑线（ΔL > 30）哪怕只占 8% 面积也保住轮廓
-          const effFmin = (lineart && (bg[0] - pickL) > 30) ? Math.min(fmin, 0.08) : fmin;
+          const pickG = scA >= scB ? 0 : 1, pickCnt = pickG === 0 ? ca : cb;
+          const pickL = pickG === 0 ? AL : BL, pickA = pickG === 0 ? AA : BA, pickB = pickG === 0 ? AB : BB;
+          // 细线稿增强与小图五官保护：亮底上的极细黑线或高反差特征（如眼睛）哪怕面积小也保住
+          let effFmin = (lineart && (bg[0] - pickL) > 30) ? Math.min(fmin, 0.08) : fmin;
+          if (smallMode && (Math.abs(bg[0] - pickL) > 26 || Math.hypot(pickA - bg[1], pickB - bg[2]) > 32)) {
+            effFmin = Math.min(effFmin, 0.12);
+          }
           if (pickCnt / sn >= effFmin && pickCnt > 0) {
             let sr = 0, sg = 0, sb = 0;
             for (let s = 0; s < sn; s++) if (grp[s] === pickG) { const q = subQ[s]; sr += d[q]; sg += d[q + 1]; sb += d[q + 2]; }
@@ -1658,17 +1736,17 @@ function paint(i, prev) {
 const GRASS = PAL.find(p => p.kind === 'grass');
 // 近看也清楚：颜色非常接近时轻微优先选素一点的路面，不误杀蓝/粉等独有色相
 const BUSY_PEN = 3.5;
-const clearDist = (l, p) => { const d = Math.sqrt(de2000sq(l, p.lab)) + BUSY_PEN * (p.busy || 0); return d * d; };
-const nearestClear = (l, set) => {
+const tileDist = (l, p, pen) => {
+  if (!pen || !p.busy) return de2000sq(l, p.lab);
+  const d = Math.sqrt(de2000sq(l, p.lab)) + pen * p.busy;
+  return d * d;
+};
+const nearestWithPen = (l, set, pen) => {
   let b = 0, bd = 1e18;
-  for (let j = 0; j < set.length; j++) { const e = clearDist(l, set[j]); if (e < bd) { bd = e; b = j; } }
+  for (let j = 0; j < set.length; j++) { const e = tileDist(l, set[j], pen); if (e < bd) { bd = e; b = j; } }
   return [b, bd];
 };
-const nearest = (l, set) => {
-  let b = 0, bd = 1e18;
-  for (let j = 0; j < set.length; j++) { const e = de2000sq(l, set[j].lab); if (e < bd) { bd = e; b = j; } }
-  return [b, bd];
-};
+const nearest = (l, set) => nearestWithPen(l, set, 0);
 function mapLab(P, candPool) {
   const useGamut = $('gamut').checked, useSep = $('sepTone').checked;
   if (!useGamut && !useSep) return P.pl;
@@ -1716,7 +1794,8 @@ function mapLab(P, candPool) {
 // 「近看也清楚」：只合并几乎分不清的孪生近色，保留白发/灰影/浅肤色等必要层次
 const CLEAR_SEP = 5;
 function choosePool(P, L, pool) {
-  const K = +$('k').value, clear = $('clear').checked;
+  const K = +$('k').value, clear = $('clear').checked, smallMode = isSmallGrid(P.W, P.H);
+  const pen = clear ? (smallMode ? 5.0 : BUSY_PEN) : (smallMode ? 2.4 : 0);
   const sep = (a, b) => Math.sqrt(de2000sq(a.lab, b.lab));
   const tooClose = set => { for (let a = 0; a < set.length; a++) for (let b = a + 1; b < set.length; b++) if (sep(set[a], set[b]) < CLEAR_SEP) return true; return false; };
   if (pool.length <= K && !(clear && pool.length > 2 && tooClose(pool))) return pool;
@@ -1731,7 +1810,7 @@ function choosePool(P, L, pool) {
   const dist = new Float32Array(N * M);
   for (let n = 0; n < N; n++) {
     const ln = L[idx[n]], base = n * M;
-    for (let j = 0; j < M; j++) dist[base + j] = clear ? clearDist(ln, pool[j]) : de2000sq(ln, pool[j].lab);
+    for (let j = 0; j < M; j++) dist[base + j] = tileDist(ln, pool[j], pen);
   }
   const alive = new Uint8Array(M).fill(1);
   const b1 = new Int16Array(N), b2 = new Int16Array(N);
@@ -2177,7 +2256,8 @@ function toColorTiles(P, keepPool, applyOver = true) {
   if (!keepPool || !S.pool) S.pool = choosePool(P, L, cand);
   const pool = S.pool, grass = GRASS, N = P.W * P.H;
   const out = new Array(N).fill(null);
-  const clear = $('clear').checked;
+  const clear = $('clear').checked, smallMode = isSmallGrid(P.W, P.H);
+  const pen = clear ? (smallMode ? 5.0 : BUSY_PEN) : (smallMode ? 2.4 : 0);
   if ($('dither').checked && !clear) {
     const E = L.map(l => l.slice());
     const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
@@ -2201,8 +2281,7 @@ function toColorTiles(P, keepPool, applyOver = true) {
       }
     }
   } else {
-    const near = clear ? nearestClear : nearest;
-    for (let i = 0; i < N; i++) if (!P.empty[i]) out[i] = pool[near(L[i], pool)[0]];
+    for (let i = 0; i < N; i++) if (!P.empty[i]) out[i] = pool[nearestWithPen(L[i], pool, pen)[0]];
   }
   P.empty.forEach((e, i) => { if (e) out[i] = grass; });
   if ($('clean').checked && (clear || !$('dither').checked)) {
@@ -2215,10 +2294,33 @@ function toColorTiles(P, keepPool, applyOver = true) {
       let maj = null;
       if ((a === b && (a === c || a === d)) || (a === c && a === d)) maj = a;
       else if (b === c && b === d) maj = b;
-      if (maj && maj !== grass) out[i] = maj;
+      // 小图里保护高反差单格特征（如 1 格眼睛、瞳孔、鼻尖），避免被去噪抹平
+      if (maj && maj !== grass && !(smallMode && (P.sal[i] > 24 || de2000sq(cur.lab, maj.lab) > 160))) out[i] = maj;
     }
   }
   if (clear) mergeSmallBlocks(out, P);
+  // 一键 1 格深色外描边：只铺在主体紧邻的外圈空地上，绝不吃掉主体内部宝贵格数
+  if ($('outline') && $('outline').checked) {
+    let outlineP = null;
+    if (S.matMode === 'flower') {
+      const fls = cand.filter(p => p.kind !== 'grass');
+      const src = fls.length ? fls : FLOWERS;
+      outlineP = src.reduce((a, b) => (b.lab[0] < a.lab[0] ? b : a), src[0]);
+    } else {
+      outlineP = PAL.find(p => p.id === 'path-urban-asphalt') || cand.filter(p => p.kind !== 'grass').reduce((a, b) => (!a || b.lab[0] < a.lab[0] ? b : a), null);
+    }
+    if (outlineP && outlineP.kind !== 'grass') {
+      const snapO = out.slice(), W = P.W, H = P.H;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (snapO[i] !== grass || (S.mask && S.mask[i] === 1)) continue;
+        if ((x > 0 && snapO[i - 1] !== grass) || (x + 1 < W && snapO[i + 1] !== grass) ||
+            (y > 0 && snapO[i - W] !== grass) || (y + 1 < H && snapO[i + W] !== grass)) {
+          out[i] = outlineP;
+        }
+      }
+    }
+  }
   if (applyOver) S.over.forEach((o, i) => { if (o >= 0) out[i] = PAL[o]; });
   return out;
 }
@@ -2703,8 +2805,8 @@ function run(fast) {
     ? `超过一屏宽（${gN} 格），游戏里需拖动看`
     : $('gameView').checked && S.pix.W < gN * 0.35
     ? `占一屏约 ${Math.round(S.pix.W / gN * 100)}%，可适当加大格数`
-    : Math.min(S.pix.W, S.pix.H) < 42
-    ? '格子偏少，细节多建议选「中 64」或「大 96」'
+    : isSmallGrid(S.pix.W, S.pix.H)
+    ? '小图清晰增强已开启'
     : '自动锁定比例';
   syncPlanProgress();
   updateStageClasses();
@@ -3241,6 +3343,8 @@ $('saveProj').onclick = () => {
     groundKey: S.groundKey, groundRgb: S.groundRgb.slice(),
     gamut: $('gamut').checked, sepTone: $('sepTone').checked, lineart: $('lineart').checked,
     clean: $('clean').checked, clear: $('clear').checked,
+    outline: $('outline') ? $('outline').checked : false,
+    smallOpt: $('smallOpt') ? $('smallOpt').checked : true,
     dither: $('dither').checked, grass: $('grass').checked,
     bg: $('bg').checked, tol: +$('tol').value,
     on: [...S.on], mask: rleEnc(S.mask), over: rleEnc(S.over)
@@ -3296,6 +3400,8 @@ $('projFile').onchange = async e => {
     $('lineart').checked = proj.lineart !== false;
     $('clean').checked = proj.clean !== false;
     $('clear').checked = !!proj.clear;
+    if ($('outline')) $('outline').checked = !!proj.outline;
+    if ($('smallOpt')) $('smallOpt').checked = proj.smallOpt !== false;
     $('dither').checked = !!proj.dither;
     $('grass').checked = !!proj.grass;
     $('bg').checked = proj.bg !== false;
