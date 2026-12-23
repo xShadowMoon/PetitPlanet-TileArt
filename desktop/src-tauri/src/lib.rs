@@ -7,6 +7,7 @@ use blueprint_core::verify::{
 use blueprint_core::{Blueprint, Point2D, ScreenQuad, ScreenRect};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use tauri::window::Color;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
     State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -33,7 +34,7 @@ pub struct OverlayViewState {
     pub verify_enabled: bool,
     pub sensitivity: f32,
     pub calib_target: Option<CalibTarget>,
-    /// Logical coordinates inside the fullscreen overlay window
+    /// Logical coordinates inside the overlay window
     pub quad: Option<ScreenQuad>,
 }
 
@@ -113,8 +114,8 @@ fn calib_summary(c: &LightingCalibration) -> CalibSummary {
 fn default_quad_for_monitor(bp: &Blueprint, mon_w: f64, mon_h: f64) -> ScreenQuad {
     let bw = (bp.w.max(1)) as f64;
     let bh = (bp.h.max(1)) as f64;
-    let max_w = (mon_w * 0.50).max(260.0);
-    let max_h = (mon_h * 0.56).max(220.0);
+    let max_w = (mon_w * 0.48).max(260.0);
+    let max_h = (mon_h * 0.54).max(220.0);
     let scale = (max_w / bw).min(max_h / bh);
     let w = (bw * scale).max(160.0);
     let h = (bh * scale).max(120.0);
@@ -151,6 +152,19 @@ fn apply_overlay_interactivity(app: &AppHandle, view: &OverlayViewState) {
         } else {
             let _ = ov.hide();
         }
+        // Only request capture-exclusion once verification or calibration is actually active
+        if view.verify_enabled || view.calib_target.is_some() {
+            apply_exclude_capture(&ov);
+        }
+    }
+    // Always keep dock raised above overlay so user can never lose access to controls
+    if view.visible {
+        if let Some(dock) = app.get_webview_window("dock") {
+            let _ = dock.set_always_on_top(true);
+            if view.verify_enabled || view.calib_target.is_some() {
+                apply_exclude_capture(&dock);
+            }
+        }
     }
 }
 
@@ -178,85 +192,114 @@ fn emit_snapshot(app: &AppHandle, state: &AppState) {
     let _ = app.emit_to("dock", "bp-snapshot", &snap);
 }
 
-fn monitor_logical_bounds(app: &AppHandle) -> (PhysicalPosition<i32>, PhysicalSize<u32>, f64) {
-    if let Some(main_win) = app.get_webview_window("main") {
-        if let Ok(Some(m)) = main_win.current_monitor() {
-            return (*m.position(), *m.size(), m.scale_factor());
-        }
+/// Use monitor.work_area() (excludes Windows taskbar) so Windows DWM never mistakes
+/// our transparent overlay for an exclusive opaque fullscreen window AND the taskbar
+/// always stays clickable.
+fn monitor_work_area(app: &AppHandle) -> (PhysicalPosition<i32>, PhysicalSize<u32>, f64) {
+    let mon = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+
+    if let Some(m) = mon {
+        let wa = m.work_area();
+        let full = m.size();
+        // Guarantee height is strictly smaller than full monitor height (-2px fallback if auto-hide taskbar)
+        let safe_h = if wa.size.height >= full.height && full.height > 4 {
+            full.height - 2
+        } else {
+            wa.size.height
+        };
+        return (
+            wa.position,
+            PhysicalSize::new(wa.size.width, safe_h),
+            m.scale_factor(),
+        );
     }
-    if let Ok(Some(m)) = app.primary_monitor() {
-        return (*m.position(), *m.size(), m.scale_factor());
-    }
+
     (
         PhysicalPosition::new(0, 0),
-        PhysicalSize::new(1920, 1080),
+        PhysicalSize::new(1920, 1040),
         1.0,
     )
 }
 
 fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
-    let (pos, size, scale) = monitor_logical_bounds(app);
+    let (pos, size, scale) = monitor_work_area(app);
+    let log_x = (pos.x as f64) / scale;
+    let log_y = (pos.y as f64) / scale;
     let log_w = (size.width as f64) / scale;
     let log_h = (size.height as f64) / scale;
 
-    if let Some(ov) = app.get_webview_window("overlay") {
-        let _ = ov.set_position(pos);
-        let _ = ov.set_size(size);
-        let _ = ov.show();
-        apply_exclude_capture(&ov);
+    let ov = if let Some(existing) = app.get_webview_window("overlay") {
+        let _ = existing.set_position(pos);
+        let _ = existing.set_size(size);
+        existing
     } else {
-        let ov = WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
-            .title("星布谷地蓝图叠加层")
-            .transparent(true)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .shadow(false)
-            .resizable(false)
-            .inner_size(log_w, log_h)
-            .position((pos.x as f64) / scale, (pos.y as f64) / scale)
-            .build()
-            .map_err(|e| format!("创建蓝图悬浮窗失败：{e}"))?;
-        let _ = ov.set_position(pos);
-        let _ = ov.set_size(size);
-        apply_exclude_capture(&ov);
-    }
+        let created =
+            WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
+                .title("星布谷地蓝图叠加层")
+                .visible(false)
+                .transparent(true)
+                .background_color(Color(0, 0, 0, 0))
+                .decorations(false)
+                .shadow(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .inner_size(log_w, log_h)
+                .position(log_x, log_y)
+                .build()
+                .map_err(|e| format!("创建蓝图悬浮窗失败：{e}"))?;
+        let _ = created.set_position(pos);
+        let _ = created.set_size(size);
+        created
+    };
 
-    let dock_w = 860.0_f64.min(log_w - 24.0);
-    let dock_x = (pos.x as f64) / scale + (log_w - dock_w) * 0.5;
-    let dock_y = (pos.y as f64) / scale + 10.0;
+    let dock_w = 860.0_f64.min((log_w - 24.0).max(400.0));
+    let dock_x = log_x + (log_w - dock_w) * 0.5;
+    let dock_y = log_y + 10.0;
 
-    if let Some(dock) = app.get_webview_window("dock") {
-        let _ = dock.show();
-        let _ = dock.set_focus();
-        apply_exclude_capture(&dock);
+    let dock = if let Some(existing) = app.get_webview_window("dock") {
+        existing
     } else {
-        let dock = WebviewWindowBuilder::new(app, "dock", WebviewUrl::App("dock.html".into()))
+        WebviewWindowBuilder::new(app, "dock", WebviewUrl::App("dock.html".into()))
             .title("蓝图控制条")
+            .visible(false)
             .transparent(true)
+            .background_color(Color(0, 0, 0, 0))
             .decorations(false)
+            .shadow(false)
             .always_on_top(true)
             .skip_taskbar(true)
-            .shadow(false)
             .resizable(false)
             .inner_size(dock_w, 60.0)
             .position(dock_x, dock_y)
             .build()
-            .map_err(|e| format!("创建控制条失败：{e}"))?;
-        apply_exclude_capture(&dock);
-    }
+            .map_err(|e| format!("创建控制条失败：{e}"))?
+    };
+
+    // Show overlay first, then dock on top with focus so controls are guaranteed clickable
+    let _ = ov.show();
+    let _ = dock.show();
+    let _ = dock.set_always_on_top(true);
+    let _ = dock.set_focus();
 
     Ok((log_w, log_h))
 }
 
+/// MUST stay `async fn`: on Windows, calling `WebviewWindowBuilder::build()` from a
+/// synchronous Tauri command deadlocks the WebView2 COM STA main thread (wry#583),
+/// leaving a frozen blank window covering the screen.
 #[tauri::command]
-fn open_overlay(
-    app: AppHandle,
-    state: State<AppState>,
-    blueprint: Blueprint,
-) -> Result<(), String> {
-    let (log_w, log_h) = ensure_overlay_windows(&app)?;
+async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String> {
+    let (_pos, size, scale) = monitor_work_area(&app);
+    let log_w = (size.width as f64) / scale;
+    let log_h = (size.height as f64) / scale;
+
+    // 1. Update state BEFORE building windows so initial `get_overlay_snapshot` sees it immediately
     {
+        let state = app.state::<AppState>();
         let mut bp_guard = state.blueprint.lock().unwrap();
         let size_changed = bp_guard
             .as_ref()
@@ -269,19 +312,27 @@ fn open_overlay(
             view_guard.active_color = if blueprint.palette.is_empty() { -1 } else { 0 };
         }
         view_guard.visible = true;
-        view_guard.locked = false; // Open in align mode so user immediately sees how to place it
+        view_guard.locked = false;
         view_guard.calib_target = None;
         *bp_guard = Some(blueprint);
         state.tracker.lock().unwrap().reset();
+    }
+
+    // 2. Build/show overlay & dock off the WebView2 UI thread (zero deadlock)
+    let _ = ensure_overlay_windows(&app)?;
+
+    {
+        let state = app.state::<AppState>();
+        let view_guard = state.view.lock().unwrap();
         apply_overlay_interactivity(&app, &view_guard);
     }
 
-    // Minimize main workbench so the game underneath is immediately visible
+    // 3. Minimize main workbench only after overlay & dock are live
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.minimize();
     }
 
-    emit_snapshot(&app, &state);
+    emit_snapshot(&app, &app.state::<AppState>());
     Ok(())
 }
 
@@ -370,7 +421,7 @@ fn update_overlay_view(
 
 #[tauri::command]
 fn reset_overlay_quad(app: AppHandle, state: State<AppState>) -> Option<ScreenQuad> {
-    let (_, size, scale) = monitor_logical_bounds(&app);
+    let (_, size, scale) = monitor_work_area(&app);
     let log_w = (size.width as f64) / scale;
     let log_h = (size.height as f64) / scale;
     let bp = state.blueprint.lock().unwrap().clone()?;
@@ -425,9 +476,8 @@ fn cancel_calibration(app: AppHandle, state: State<AppState>) {
 }
 
 #[tauri::command]
-fn sample_calibration_point(
+async fn sample_calibration_point(
     app: AppHandle,
-    state: State<AppState>,
     logical_x: f64,
     logical_y: f64,
 ) -> Result<[u8; 3], String> {
@@ -456,6 +506,7 @@ fn sample_calibration_point(
     ];
 
     let (view_clone, calib_clone) = {
+        let state = app.state::<AppState>();
         let bp_opt = state.blueprint.lock().unwrap().clone();
         let mut v = state.view.lock().unwrap();
         let mut c = state.calib.lock().unwrap();
@@ -493,19 +544,20 @@ fn reset_calibration(app: AppHandle, state: State<AppState>) {
 }
 
 #[tauri::command]
-fn run_verify_once(app: AppHandle, state: State<AppState>) -> Result<VerifyResult, String> {
-    let bp = state
-        .blueprint
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| "当前没有加载蓝图".to_string())?;
-    let (quad_log, sensitivity) = {
+async fn run_verify_once(app: AppHandle) -> Result<VerifyResult, String> {
+    let (bp, quad_log, sensitivity, calib) = {
+        let state = app.state::<AppState>();
+        let bp = state
+            .blueprint
+            .lock()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| "当前没有加载蓝图".to_string())?;
         let v = state.view.lock().unwrap();
         let q = v.quad.ok_or_else(|| "蓝图位置尚未初始化".to_string())?;
-        (q, v.sensitivity)
+        let c = state.calib.lock().unwrap().clone();
+        (bp, q, v.sensitivity, c)
     };
-    let calib = state.calib.lock().unwrap().clone();
 
     let ov = app
         .get_webview_window("overlay")
@@ -536,7 +588,10 @@ fn run_verify_once(app: AppHandle, state: State<AppState>) -> Result<VerifyResul
     let rgba = capture::capture_region_rgba(rect)?;
     let mut res = verify_frame(&bp, &phys_quad, &rgba, rect, &calib, sensitivity)
         .ok_or_else(|| "蓝图四角无效，请重新调整四角位置".to_string())?;
-    state.tracker.lock().unwrap().stabilize(&mut res, &bp);
+    {
+        let state = app.state::<AppState>();
+        state.tracker.lock().unwrap().stabilize(&mut res, &bp);
+    }
     let _ = app.emit_to("overlay", "bp-verify", &res);
     let _ = app.emit_to("dock", "bp-verify", &res);
     Ok(res)
@@ -579,13 +634,13 @@ fn close_overlay(app: AppHandle, state: State<AppState>) {
 
 #[tauri::command]
 fn reset_dock_position(app: AppHandle) {
-    let (pos, size, scale) = monitor_logical_bounds(&app);
+    let (pos, size, scale) = monitor_work_area(&app);
     let log_w = (size.width as f64) / scale;
     if let Some(dock) = app.get_webview_window("dock") {
         let dock_w = dock
             .outer_size()
             .map(|s| (s.width as f64) / scale)
-            .unwrap_or(760.0);
+            .unwrap_or(860.0);
         let x = (pos.x as f64) / scale + (log_w - dock_w) * 0.5;
         let y = (pos.y as f64) / scale + 10.0;
         let _ = dock.set_position(LogicalPosition::new(x, y));

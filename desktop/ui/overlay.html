@@ -43,10 +43,27 @@
   .banner.top { top: 82px; border-color: #ff9f43; background: rgba(45, 28, 12, 0.92); }
   .banner.bot { bottom: 26px; }
   .banner[hidden] { display: none; }
+  .esc-btn {
+    position: fixed;
+    top: 16px;
+    right: 18px;
+    z-index: 20;
+    background: rgba(24, 38, 22, 0.88);
+    color: #fff;
+    border: 1.5px solid rgba(255, 255, 255, 0.45);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font: 700 13px/1.2 inherit;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .28);
+  }
+  .esc-btn:hover { background: #d94136; border-color: #fff; }
+  .esc-btn[hidden] { display: none; }
 </style>
 </head>
 <body>
 <canvas id="ov"></canvas>
+<button type="button" class="esc-btn" id="escCloseBtn" hidden>✕ 退出蓝图 (Esc)</button>
 <div class="banner top" id="calibBanner" hidden></div>
 <div class="banner bot" id="alignHint" hidden>拖动蓝图移位置 · 拖 4 个圆点贴合地面斜视角 · 滚轮缩放 · 方向键微调 · 按 F8 锁定穿透开始铺砖</div>
 <script>
@@ -55,6 +72,8 @@
   const ctx = cv.getContext('2d');
   const calibBanner = document.getElementById('calibBanner');
   const alignHint = document.getElementById('alignHint');
+  const escCloseBtn = document.getElementById('escCloseBtn');
+  escCloseBtn.addEventListener('click', () => invoke('close_overlay').catch(() => {}));
 
   const TAURI = window.__TAURI__ || null;
   const INTERNALS = window.__TAURI_INTERNALS__ || null;
@@ -155,6 +174,7 @@
   }
 
   function syncCursorAndBanners() {
+    escCloseBtn.hidden = !!view.locked;
     if (view.calib_target) {
       cv.style.cursor = 'crosshair';
       alignHint.hidden = true;
@@ -499,10 +519,14 @@
     scheduleQuadCommit();
   }, { passive: false });
 
-  // Keyboard nudge & Esc cancel calibration while align/calibration window has focus
+  // Keyboard nudge & Esc cancel calibration or exit overlay cleanly
   window.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && view.calib_target) {
-      invoke('cancel_calibration').catch(() => {});
+    if (e.key === 'Escape') {
+      if (view.calib_target) {
+        invoke('cancel_calibration').catch(() => {});
+      } else {
+        invoke('close_overlay').catch(() => {});
+      }
       return;
     }
     if (view.locked || !view.quad) return;
