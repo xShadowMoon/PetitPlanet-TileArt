@@ -311,7 +311,14 @@
   let verifyBusy = false;
 
   function patchView(patch) {
-    return invoke('update_overlay_view', { patch }).catch(() => {});
+    return invoke('update_overlay_view', { patch }).then(next => {
+      if (next) {
+        view = next;
+        if (!view.verify_enabled) verify = null;
+        renderUI();
+      }
+      return next;
+    }).catch(() => {});
   }
 
   function fitWindowHeight() {
@@ -502,6 +509,13 @@
   listen('bp-verify', e => {
     verify = e.payload || null;
     renderUI();
+  });
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'F8') { e.preventDefault(); patchView({ locked: !view.locked, clear_calib_target: true }); }
+    else if (e.key === 'F9') { e.preventDefault(); patchView({ verify_enabled: !view.verify_enabled }); }
+    else if (e.key === 'F10') { e.preventDefault(); patchView({ visible: !view.visible }); }
+    else if (e.key === 'Escape') { invoke('close_overlay').catch(() => {}); }
   });
 
   invoke('get_overlay_snapshot').then(applySnapshot).catch(() => {});

@@ -18,6 +18,44 @@ pub fn set_exclude_from_capture(_hwnd_raw: *mut core::ffi::c_void) -> bool {
     false
 }
 
+/// Guarantee the floating dock window ALWAYS stays above the fullscreen transparent
+/// overlay in Windows Z-order (even when clicking/dragging the overlay) by setting
+/// overlay as dock's Win32 owner and raising dock as TOPMOST without stealing focus.
+#[cfg(windows)]
+pub fn bind_dock_above_overlay(
+    dock_hwnd: *mut core::ffi::c_void,
+    overlay_hwnd: *mut core::ffi::c_void,
+) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE,
+    };
+    if dock_hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if !overlay_hwnd.is_null() {
+            SetWindowLongPtrW(dock_hwnd, GWLP_HWNDPARENT, overlay_hwnd as isize);
+        }
+        SetWindowPos(
+            dock_hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn bind_dock_above_overlay(
+    _dock_hwnd: *mut core::ffi::c_void,
+    _overlay_hwnd: *mut core::ffi::c_void,
+) {
+}
+
 /// Capture an arbitrary desktop screen rectangle (in physical pixels) using standard
 /// read-only Win32 GDI BitBlt (zero game-process injection, zero hooks).
 /// Returns top-down RGBA8 bytes of length `rect.width * rect.height * 4`.

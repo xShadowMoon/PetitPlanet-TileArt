@@ -519,8 +519,11 @@
     scheduleQuadCommit();
   }, { passive: false });
 
-  // Keyboard nudge & Esc cancel calibration or exit overlay cleanly
+  // Keyboard nudge, Esc cancel/exit, and F8/F9/F10 fallback if global hotkey was taken by another app
   window.addEventListener('keydown', e => {
+    if (e.key === 'F8') { e.preventDefault(); invoke('update_overlay_view', { patch: { locked: !view.locked, clear_calib_target: true } }).catch(() => {}); return; }
+    if (e.key === 'F9') { e.preventDefault(); invoke('update_overlay_view', { patch: { verify_enabled: !view.verify_enabled } }).catch(() => {}); return; }
+    if (e.key === 'F10') { e.preventDefault(); invoke('update_overlay_view', { patch: { visible: !view.visible } }).catch(() => {}); return; }
     if (e.key === 'Escape') {
       if (view.calib_target) {
         invoke('cancel_calibration').catch(() => {});

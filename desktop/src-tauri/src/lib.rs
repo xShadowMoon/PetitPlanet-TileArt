@@ -142,14 +142,34 @@ fn apply_exclude_capture(win: &WebviewWindow) {
     }
 }
 
+fn raise_dock_above_overlay(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        if let Some(dock) = app.get_webview_window("dock") {
+            let dock_h = dock.hwnd().map(|h| h.0).unwrap_or(core::ptr::null_mut());
+            let ov_h = app
+                .get_webview_window("overlay")
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0)
+                .unwrap_or(core::ptr::null_mut());
+            capture::bind_dock_above_overlay(dock_h, ov_h);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+    }
+}
+
 fn apply_overlay_interactivity(app: &AppHandle, view: &OverlayViewState) {
     if let Some(ov) = app.get_webview_window("overlay") {
         // Click-through ONLY when locked AND not actively picking a calibration sample
         let click_through = view.locked && view.calib_target.is_none();
         let _ = ov.set_ignore_cursor_events(click_through);
-        if view.visible {
+        let currently_vis = ov.is_visible().unwrap_or(false);
+        if view.visible && !currently_vis {
             let _ = ov.show();
-        } else {
+        } else if !view.visible && currently_vis {
             let _ = ov.hide();
         }
         // Only request capture-exclusion once verification or calibration is actually active
@@ -157,14 +177,13 @@ fn apply_overlay_interactivity(app: &AppHandle, view: &OverlayViewState) {
             apply_exclude_capture(&ov);
         }
     }
-    // Always keep dock raised above overlay so user can never lose access to controls
-    if view.visible {
-        if let Some(dock) = app.get_webview_window("dock") {
-            let _ = dock.set_always_on_top(true);
-            if view.verify_enabled || view.calib_target.is_some() {
-                apply_exclude_capture(&dock);
-            }
+    // Always keep dock raised above overlay so user can NEVER lose clickable controls
+    if let Some(dock) = app.get_webview_window("dock") {
+        let _ = dock.set_always_on_top(true);
+        if view.verify_enabled || view.calib_target.is_some() {
+            apply_exclude_capture(&dock);
         }
+        raise_dock_above_overlay(app);
     }
 }
 
@@ -178,8 +197,8 @@ fn emit_view(app: &AppHandle, view: &OverlayViewState, calib: &LightingCalibrati
         view: view.clone(),
         calib: calib_summary(calib),
     };
-    let _ = app.emit_to("overlay", "bp-view", &payload);
-    let _ = app.emit_to("dock", "bp-view", &payload);
+    // MUST use global `app.emit` so `window.__TAURI__.event.listen` in both overlay & dock receives it
+    let _ = app.emit("bp-view", &payload);
 }
 
 fn emit_snapshot(app: &AppHandle, state: &AppState) {
@@ -188,8 +207,7 @@ fn emit_snapshot(app: &AppHandle, state: &AppState) {
         view: state.view.lock().unwrap().clone(),
         calib: calib_summary(&state.calib.lock().unwrap()),
     };
-    let _ = app.emit_to("overlay", "bp-snapshot", &snap);
-    let _ = app.emit_to("dock", "bp-snapshot", &snap);
+    let _ = app.emit("bp-snapshot", &snap);
 }
 
 /// Use monitor.work_area() (excludes Windows taskbar) so Windows DWM never mistakes
@@ -253,6 +271,13 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
                 .map_err(|e| format!("创建蓝图悬浮窗失败：{e}"))?;
         let _ = created.set_position(pos);
         let _ = created.set_size(size);
+        // Whenever user clicks/focuses overlay, immediately keep dock above it
+        let app_clone = app.clone();
+        created.on_window_event(move |ev| {
+            if matches!(ev, tauri::WindowEvent::Focused(true)) {
+                raise_dock_above_overlay(&app_clone);
+            }
+        });
         created
     };
 
@@ -279,10 +304,11 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
             .map_err(|e| format!("创建控制条失败：{e}"))?
     };
 
-    // Show overlay first, then dock on top with focus so controls are guaranteed clickable
+    // Show overlay first, then bind dock as owned topmost above overlay so dock ALWAYS receives clicks
     let _ = ov.show();
     let _ = dock.show();
     let _ = dock.set_always_on_top(true);
+    raise_dock_above_overlay(app);
     let _ = dock.set_focus();
 
     Ok((log_w, log_h))
@@ -592,8 +618,7 @@ async fn run_verify_once(app: AppHandle) -> Result<VerifyResult, String> {
         let state = app.state::<AppState>();
         state.tracker.lock().unwrap().stabilize(&mut res, &bp);
     }
-    let _ = app.emit_to("overlay", "bp-verify", &res);
-    let _ = app.emit_to("dock", "bp-verify", &res);
+    let _ = app.emit("bp-verify", &res);
     Ok(res)
 }
 
