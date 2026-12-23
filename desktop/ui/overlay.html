@@ -206,6 +206,15 @@
     return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
   }
 
+  function activeRowRange() {
+    if (!bp) return [0, 0];
+    if (!view.slice_enabled) return [0, bp.h];
+    const sz = Math.max(4, Math.min(bp.h, view.slice_size || 12));
+    const r0 = Math.max(0, Math.min(bp.h - 1, view.slice_start || 0));
+    const r1 = Math.min(bp.h, r0 + sz);
+    return [r0, Math.max(r0 + 1, r1)];
+  }
+
   function render() {
     const W = window.innerWidth;
     const H_px = window.innerHeight;
@@ -216,29 +225,33 @@
     const H = solveHomography(view.quad);
     if (!H) return;
 
-    const gw = bp.w, gh = bp.h;
+    const gw = bp.w;
+    const [r0, r1] = activeRowRange();
+    const gh = r1 - r0;
+    if (gh <= 0) return;
+
     const invW = 1 / gw, invH = 1 / gh;
     const op = Math.max(0.1, Math.min(0.95, view.opacity || 0.56));
     const fm = view.filter_mode || 'all';
-    const actRow = Math.max(0, Math.min(gh - 1, view.active_row || 0));
+    const actRow = Math.max(r0, Math.min(r1 - 1, view.active_row || r0));
     const actCol = view.active_color;
-    const useVerify = !!view.verify_enabled && !!verify && verify.statuses && verify.statuses.length === gw * gh;
+    const useVerify = !!view.verify_enabled && !!verify && verify.statuses && verify.statuses.length === gw * bp.h;
 
-    // Precompute perspective vertex grid (gw+1) x (gh+1) for crisp, seamless polygons
+    // Precompute perspective vertex grid (gw+1) x (gh+1) for the active slice [r0..r1)
     const cols1 = gw + 1;
     const gx = new Float64Array(cols1 * (gh + 1));
     const gy = new Float64Array(cols1 * (gh + 1));
-    for (let y = 0; y <= gh; y++) {
-      const v = y * invH;
+    for (let ly = 0; ly <= gh; ly++) {
+      const v = ly * invH;
       for (let x = 0; x <= gw; x++) {
         const p = proj(H, x * invW, v);
-        const k = y * cols1 + x;
+        const k = ly * cols1 + x;
         gx[k] = p.x;
         gy[k] = p.y;
       }
     }
 
-    // Subtle outer boundary so player keeps spatial orientation even in single-row / single-color modes
+    // Subtle outer boundary so player keeps spatial orientation
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(view.quad[0].x, view.quad[0].y);
@@ -247,7 +260,7 @@
     ctx.lineTo(view.quad[3].x, view.quad[3].y);
     ctx.closePath();
     if (!view.locked) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
       ctx.fill();
       ctx.strokeStyle = 'rgba(91, 164, 55, 0.95)';
       ctx.lineWidth = 2.5;
@@ -261,30 +274,31 @@
     }
     ctx.restore();
 
-    // Draw cells
+    // Draw cells in active slice [r0..r1)
     const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 220);
     let anyWrong = false;
 
-    for (let y = 0; y < gh; y++) {
-      if (fm === 'row' && y !== actRow) continue;
+    for (let ly = 0; ly < gh; ly++) {
+      const cy = r0 + ly;
+      if (fm === 'row' && cy !== actRow) continue;
       for (let x = 0; x < gw; x++) {
-        const idx = y * gw + x;
+        const idx = cy * gw + x;
         const pid = bp.cells[idx];
         if (pid < 0 || pid >= bp.palette.length) continue;
         if (fm === 'color' && actCol >= 0 && pid !== actCol) continue;
 
         const item = bp.palette[pid];
-        const k00 = y * cols1 + x;
+        const k00 = ly * cols1 + x;
         const k10 = k00 + 1;
-        const k11 = (y + 1) * cols1 + x + 1;
-        const k01 = (y + 1) * cols1 + x;
+        const k11 = (ly + 1) * cols1 + x + 1;
+        const k01 = (ly + 1) * cols1 + x;
 
         const x0 = gx[k00], y0 = gy[k00];
         const x1 = gx[k10], y1 = gy[k10];
         const x2 = gx[k11], y2 = gy[k11];
         const x3 = gx[k01], y3 = gy[k01];
 
-        const st = useVerify ? verify.statuses[idx] : 0; // 0=pending, 1=correct, 2=wrong
+        const st = useVerify ? verify.statuses[idx] : 0;
         ctx.beginPath();
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
@@ -293,14 +307,12 @@
         ctx.closePath();
 
         if (st === 1) {
-          // Verified correct: fade way back so the real game floor shines clearly
           ctx.fillStyle = `rgba(76, 185, 76, ${Math.min(0.16, op * 0.25).toFixed(3)})`;
           ctx.fill();
           ctx.strokeStyle = 'rgba(84, 210, 84, 0.45)';
           ctx.lineWidth = 1;
           ctx.stroke();
         } else if (st === 2) {
-          // Verified wrong: crisp coral-red alert outline
           anyWrong = true;
           ctx.fillStyle = `rgba(255, 59, 48, ${(0.28 * pulse).toFixed(3)})`;
           ctx.fill();
@@ -308,7 +320,6 @@
           ctx.lineWidth = 2.6;
           ctx.stroke();
         } else {
-          // Pending blueprint tile
           const [r, g, b] = item.rgb;
           ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${op.toFixed(3)})`;
           ctx.fill();
@@ -317,9 +328,8 @@
           ctx.stroke();
         }
 
-        // Draw crisp center code / checkmark when cell is big enough to read cleanly
         const cx = (x0 + x1 + x2 + x3) * 0.25;
-        const cy = (y0 + y1 + y2 + y3) * 0.25;
+        const cy_px = (y0 + y1 + y2 + y3) * 0.25;
         const span = Math.min(Math.hypot(x1 - x0, y1 - y0), Math.hypot(x3 - x0, y3 - y0));
 
         if (span >= 14) {
@@ -328,7 +338,7 @@
             ctx.font = `700 ${Math.max(10, Math.min(18, Math.round(span * 0.48)))}px sans-serif`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('✓', cx, cy);
+            ctx.fillText('✓', cx, cy_px);
           } else if (st === 2) {
             const fs = Math.max(10, Math.min(16, Math.round(span * 0.42)));
             ctx.font = `800 ${fs}px sans-serif`;
@@ -337,9 +347,9 @@
             ctx.lineWidth = 3;
             ctx.strokeStyle = 'rgba(130, 12, 8, 0.92)';
             const label = span >= 26 ? `错→${item.code}` : item.code;
-            ctx.strokeText(label, cx, cy);
+            ctx.strokeText(label, cx, cy_px);
             ctx.fillStyle = '#fff';
-            ctx.fillText(label, cx, cy);
+            ctx.fillText(label, cx, cy_px);
           } else if (view.show_codes) {
             const fs = Math.max(9, Math.min(15, Math.round(span * 0.44)));
             ctx.font = `700 ${fs}px sans-serif`;
@@ -347,15 +357,44 @@
             ctx.textBaseline = 'middle';
             const dark = cellLuminance(item.rgb) > 145;
             ctx.fillStyle = dark ? `rgba(20, 32, 18, ${Math.min(0.92, op + 0.3).toFixed(2)})` : `rgba(255, 255, 255, ${Math.min(0.95, op + 0.35).toFixed(2)})`;
-            ctx.fillText(item.code, cx, cy);
+            ctx.fillText(item.code, cx, cy_px);
           }
         }
       }
     }
 
-    // Highlight active row band clearly when in row mode
-    if (fm === 'row') {
-      const y0i = actRow * cols1, y1i = (actRow + 1) * cols1;
+    // When in slice mode on Section 2+ (r0 > 0), gently outline Row 0 (the 1-row overlap anchor!)
+    // so the player can effortlessly align it onto the last already-built row after panning down.
+    if (view.slice_enabled && r0 > 0 && !view.locked) {
+      const y0i = 0, y1i = cols1;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(gx[y0i], gy[y0i]);
+      ctx.lineTo(gx[y0i + gw], gy[y0i + gw]);
+      ctx.lineTo(gx[y1i + gw], gy[y1i + gw]);
+      ctx.lineTo(gx[y1i], gy[y1i]);
+      ctx.closePath();
+      ctx.strokeStyle = 'rgba(255, 196, 0, 0.95)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      const midTop = proj(H, 0.5, 0);
+      ctx.fillStyle = 'rgba(45, 28, 8, 0.88)';
+      const badgeW = 224;
+      ctx.beginPath();
+      ctx.roundRect(midTop.x - badgeW / 2, midTop.y - 26, badgeW, 22, 999);
+      ctx.fill();
+      ctx.fillStyle = '#ffd60a';
+      ctx.font = '700 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`▲ 第 ${r0 + 1} 排为衔接锚点（对齐已铺的上一排）`, midTop.x, midTop.y - 15);
+      ctx.restore();
+    }
+
+    // Highlight active row band clearly when in single-row mode
+    if (fm === 'row' && actRow >= r0 && actRow < r1) {
+      const ly = actRow - r0;
+      const y0i = ly * cols1, y1i = (ly + 1) * cols1;
       ctx.beginPath();
       ctx.moveTo(gx[y0i], gy[y0i]);
       ctx.lineTo(gx[y0i + gw], gy[y0i + gw]);
@@ -367,7 +406,7 @@
       ctx.stroke();
     }
 
-    // Every-5 guide lines in align mode for super-fast counting & visual alignment
+    // Every-5 guide lines & 4 corner handles in align mode
     if (!view.locked && !view.calib_target) {
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
@@ -376,13 +415,14 @@
         const p0 = proj(H, x * invW, 0), p1 = proj(H, x * invW, 1);
         ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
       }
-      for (let y = 5; y < gh; y += 5) {
-        const p0 = proj(H, 0, y * invH), p1 = proj(H, 1, y * invH);
+      for (let ly = 1; ly < gh; ly++) {
+        if ((r0 + ly) % 5 !== 0) continue;
+        const p0 = proj(H, 0, ly * invH), p1 = proj(H, 1, ly * invH);
         ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
       }
       ctx.restore();
 
-      // Draw 4 draggable perspective corner handles
+      const sliceTag = view.slice_enabled ? `第 ${r0 + 1}–${r1} 排` : `全图 ${bp.h} 排`;
       for (let i = 0; i < 4; i++) {
         const p = view.quad[i];
         const active = (dragMode === 'corner' && dragCornerIdx === i) || hoverCornerIdx === i;
@@ -395,7 +435,6 @@
         ctx.strokeStyle = '#ffffff';
         ctx.stroke();
 
-        // Corner label pill
         ctx.font = '700 11px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -403,15 +442,16 @@
         ctx.fillText(String(i + 1), p.x, p.y + 0.5);
 
         const lx = p.x + (i === 0 || i === 3 ? -32 : 32);
-        const ly = p.y + (i < 2 ? -20 : 20);
+        const ly_lbl = p.y + (i < 2 ? -20 : 20);
         ctx.fillStyle = 'rgba(24, 38, 22, 0.82)';
         ctx.beginPath();
-        ctx.roundRect(lx - 18, ly - 10, 36, 20, 6);
+        ctx.roundRect(lx - 18, ly_lbl - 10, 36, 20, 6);
         ctx.fill();
         ctx.fillStyle = '#fff';
-        ctx.fillText(CORNER_LABELS[i], lx, ly + 0.5);
+        ctx.fillText(CORNER_LABELS[i], lx, ly_lbl + 0.5);
         ctx.restore();
       }
+      alignHint.textContent = `当前：${sliceTag} · 拖动内部移位置 · 拖 4 角贴合斜视角 · 滚轮缩放 · 按 F8 锁定穿透开始铺砖`;
     }
 
     if (anyWrong) {

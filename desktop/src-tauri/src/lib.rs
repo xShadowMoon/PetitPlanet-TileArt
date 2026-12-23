@@ -2,7 +2,7 @@ mod capture;
 
 use blueprint_core::homography::Homography;
 use blueprint_core::verify::{
-    sample_patch_rgba, verify_frame, LightingCalibration, VerifyResult, VerifyTracker,
+    sample_patch_rgba, verify_frame_slice, LightingCalibration, VerifyResult, VerifyTracker,
 };
 use blueprint_core::{Blueprint, Point2D, ScreenQuad, ScreenRect};
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,12 @@ pub struct OverlayViewState {
     pub show_codes: bool,
     pub verify_enabled: bool,
     pub sensitivity: f32,
+    /// Row-slice mode for large blueprints that exceed one screen height (e.g. 22x29+)
+    pub slice_enabled: bool,
+    pub slice_start: usize,
+    pub slice_size: usize,
     pub calib_target: Option<CalibTarget>,
-    /// Logical coordinates inside the overlay window
+    /// Logical coordinates inside the overlay window covering [0..bp.w) x active_row_range
     pub quad: Option<ScreenQuad>,
 }
 
@@ -50,6 +54,9 @@ impl Default for OverlayViewState {
             show_codes: true,
             verify_enabled: false,
             sensitivity: 1.0,
+            slice_enabled: false,
+            slice_start: 0,
+            slice_size: 12,
             calib_target: None,
             quad: None,
         }
@@ -81,6 +88,9 @@ pub struct ViewPatch {
     pub show_codes: Option<bool>,
     pub verify_enabled: Option<bool>,
     pub sensitivity: Option<f32>,
+    pub slice_enabled: Option<bool>,
+    pub slice_start: Option<usize>,
+    pub slice_size: Option<usize>,
     pub quad: Option<ScreenQuad>,
     pub clear_calib_target: Option<bool>,
 }
@@ -111,21 +121,62 @@ fn calib_summary(c: &LightingCalibration) -> CalibSummary {
     }
 }
 
-fn default_quad_for_monitor(bp: &Blueprint, mon_w: f64, mon_h: f64) -> ScreenQuad {
-    let bw = (bp.w.max(1)) as f64;
-    let bh = (bp.h.max(1)) as f64;
-    let max_w = (mon_w * 0.48).max(260.0);
-    let max_h = (mon_h * 0.54).max(220.0);
-    let scale = (max_w / bw).min(max_h / bh);
+/// Active row range `[r0, r1)` represented by the current screen quad.
+fn active_row_range(bp: &Blueprint, view: &OverlayViewState) -> (usize, usize) {
+    if !view.slice_enabled || bp.h == 0 {
+        return (0, bp.h);
+    }
+    let sz = view.slice_size.clamp(4, bp.h.max(4));
+    let r0 = view.slice_start.min(bp.h.saturating_sub(1));
+    let r1 = (r0 + sz).min(bp.h);
+    (r0, r1.max(r0 + 1).min(bp.h))
+}
+
+/// Place default quad squarely inside the unobstructed Petit Planet build-mode area
+/// (leaving room for the top dock bar and the ~22% bottom furniture bar).
+fn default_quad_for_rows(
+    bp_w: usize,
+    row_count: usize,
+    mon_w: f64,
+    mon_h: f64,
+) -> ScreenQuad {
+    let bw = (bp_w.max(1)) as f64;
+    let bh = (row_count.max(1)) as f64;
+    let top_margin = (mon_h * 0.10).max(74.0);
+    let bot_margin = (mon_h * 0.23).max(170.0);
+    let avail_h = (mon_h - top_margin - bot_margin).max(180.0);
+    let avail_w = (mon_w * 0.72).max(260.0);
+    let scale = (avail_w / bw).min(avail_h / bh);
     let w = (bw * scale).max(160.0);
-    let h = (bh * scale).max(120.0);
+    let h = (bh * scale).max(100.0);
     let x0 = (mon_w - w) * 0.5;
-    let y0 = (mon_h - h) * 0.52;
+    let y0 = top_margin + (avail_h - h) * 0.5;
     [
         Point2D { x: x0, y: y0 },
         Point2D { x: x0 + w, y: y0 },
         Point2D { x: x0 + w, y: y0 + h },
         Point2D { x: x0, y: y0 + h },
+    ]
+}
+
+/// Preserve exact per-tile pixel size & perspective tilt when switching between slices
+/// of different heights (e.g. a 12-row slice vs the final 7-row slice).
+fn rescale_quad_height(q: ScreenQuad, old_rows: usize, new_rows: usize) -> ScreenQuad {
+    if old_rows == 0 || new_rows == 0 || old_rows == new_rows {
+        return q;
+    }
+    let ratio = (new_rows as f64) / (old_rows as f64);
+    [
+        q[0],
+        q[1],
+        Point2D {
+            x: q[1].x + (q[2].x - q[1].x) * ratio,
+            y: q[1].y + (q[2].y - q[1].y) * ratio,
+        },
+        Point2D {
+            x: q[0].x + (q[3].x - q[0].x) * ratio,
+            y: q[0].y + (q[3].y - q[0].y) * ratio,
+        },
     ]
 }
 
@@ -163,7 +214,6 @@ fn raise_dock_above_overlay(app: &AppHandle) {
 
 fn apply_overlay_interactivity(app: &AppHandle, view: &OverlayViewState) {
     if let Some(ov) = app.get_webview_window("overlay") {
-        // Click-through ONLY when locked AND not actively picking a calibration sample
         let click_through = view.locked && view.calib_target.is_none();
         let _ = ov.set_ignore_cursor_events(click_through);
         let currently_vis = ov.is_visible().unwrap_or(false);
@@ -172,12 +222,10 @@ fn apply_overlay_interactivity(app: &AppHandle, view: &OverlayViewState) {
         } else if !view.visible && currently_vis {
             let _ = ov.hide();
         }
-        // Only request capture-exclusion once verification or calibration is actually active
         if view.verify_enabled || view.calib_target.is_some() {
             apply_exclude_capture(&ov);
         }
     }
-    // Always keep dock raised above overlay so user can NEVER lose clickable controls
     if let Some(dock) = app.get_webview_window("dock") {
         let _ = dock.set_always_on_top(true);
         if view.verify_enabled || view.calib_target.is_some() {
@@ -197,7 +245,6 @@ fn emit_view(app: &AppHandle, view: &OverlayViewState, calib: &LightingCalibrati
         view: view.clone(),
         calib: calib_summary(calib),
     };
-    // MUST use global `app.emit` so `window.__TAURI__.event.listen` in both overlay & dock receives it
     let _ = app.emit("bp-view", &payload);
 }
 
@@ -210,9 +257,6 @@ fn emit_snapshot(app: &AppHandle, state: &AppState) {
     let _ = app.emit("bp-snapshot", &snap);
 }
 
-/// Use monitor.work_area() (excludes Windows taskbar) so Windows DWM never mistakes
-/// our transparent overlay for an exclusive opaque fullscreen window AND the taskbar
-/// always stays clickable.
 fn monitor_work_area(app: &AppHandle) -> (PhysicalPosition<i32>, PhysicalSize<u32>, f64) {
     let mon = app
         .get_webview_window("main")
@@ -222,7 +266,6 @@ fn monitor_work_area(app: &AppHandle) -> (PhysicalPosition<i32>, PhysicalSize<u3
     if let Some(m) = mon {
         let wa = m.work_area();
         let full = m.size();
-        // Guarantee height is strictly smaller than full monitor height (-2px fallback if auto-hide taskbar)
         let safe_h = if wa.size.height >= full.height && full.height > 4 {
             full.height - 2
         } else {
@@ -271,7 +314,6 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
                 .map_err(|e| format!("创建蓝图悬浮窗失败：{e}"))?;
         let _ = created.set_position(pos);
         let _ = created.set_size(size);
-        // Whenever user clicks/focuses overlay, immediately keep dock above it
         let app_clone = app.clone();
         created.on_window_event(move |ev| {
             if matches!(ev, tauri::WindowEvent::Focused(true)) {
@@ -281,7 +323,7 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
         created
     };
 
-    let dock_w = 860.0_f64.min((log_w - 24.0).max(400.0));
+    let dock_w = 880.0_f64.min((log_w - 24.0).max(400.0));
     let dock_x = log_x + (log_w - dock_w) * 0.5;
     let dock_y = log_y + 10.0;
 
@@ -304,7 +346,6 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
             .map_err(|e| format!("创建控制条失败：{e}"))?
     };
 
-    // Show overlay first, then bind dock as owned topmost above overlay so dock ALWAYS receives clicks
     let _ = ov.show();
     let _ = dock.show();
     let _ = dock.set_always_on_top(true);
@@ -314,16 +355,13 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
     Ok((log_w, log_h))
 }
 
-/// MUST stay `async fn`: on Windows, calling `WebviewWindowBuilder::build()` from a
-/// synchronous Tauri command deadlocks the WebView2 COM STA main thread (wry#583),
-/// leaving a frozen blank window covering the screen.
+/// MUST stay `async fn` so Windows WebView2 window creation never deadlocks the UI thread (wry#583).
 #[tauri::command]
 async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String> {
     let (_pos, size, scale) = monitor_work_area(&app);
     let log_w = (size.width as f64) / scale;
     let log_h = (size.height as f64) / scale;
 
-    // 1. Update state BEFORE building windows so initial `get_overlay_snapshot` sees it immediately
     {
         let state = app.state::<AppState>();
         let mut bp_guard = state.blueprint.lock().unwrap();
@@ -333,8 +371,13 @@ async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String
             .unwrap_or(true);
         let mut view_guard = state.view.lock().unwrap();
         if size_changed || view_guard.quad.is_none() {
-            view_guard.quad = Some(default_quad_for_monitor(&blueprint, log_w, log_h));
-            view_guard.active_row = 0;
+            // Auto-enable 12-row slice mode when blueprint is taller than one game screen (>14 rows)
+            view_guard.slice_enabled = blueprint.h > 14;
+            view_guard.slice_size = 12;
+            view_guard.slice_start = 0;
+            let (r0, r1) = active_row_range(&blueprint, &view_guard);
+            view_guard.quad = Some(default_quad_for_rows(blueprint.w, r1 - r0, log_w, log_h));
+            view_guard.active_row = r0;
             view_guard.active_color = if blueprint.palette.is_empty() { -1 } else { 0 };
         }
         view_guard.visible = true;
@@ -344,7 +387,6 @@ async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String
         state.tracker.lock().unwrap().reset();
     }
 
-    // 2. Build/show overlay & dock off the WebView2 UI thread (zero deadlock)
     let _ = ensure_overlay_windows(&app)?;
 
     {
@@ -353,7 +395,6 @@ async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String
         apply_overlay_interactivity(&app, &view_guard);
     }
 
-    // 3. Minimize main workbench only after overlay & dock are live
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.minimize();
     }
@@ -371,6 +412,9 @@ fn sync_overlay_blueprint(
     {
         let mut bp_guard = state.blueprint.lock().unwrap();
         let mut view_guard = state.view.lock().unwrap();
+        if view_guard.slice_start >= blueprint.h && blueprint.h > 0 {
+            view_guard.slice_start = 0;
+        }
         if view_guard.active_row >= blueprint.h && blueprint.h > 0 {
             view_guard.active_row = blueprint.h - 1;
         }
@@ -399,8 +443,16 @@ fn update_overlay_view(
     state: State<AppState>,
     patch: ViewPatch,
 ) -> OverlayViewState {
+    let (_, size, scale) = monitor_work_area(&app);
+    let log_w = (size.width as f64) / scale;
+    let log_h = (size.height as f64) / scale;
+
     let (view_clone, calib_clone) = {
+        let bp_opt = state.blueprint.lock().unwrap().clone();
         let mut v = state.view.lock().unwrap();
+        let old_range = bp_opt.as_ref().map(|bp| active_row_range(bp, &v));
+        let old_slice_enabled = v.slice_enabled;
+
         if let Some(x) = patch.locked {
             v.locked = x;
         }
@@ -431,9 +483,44 @@ fn update_overlay_view(
         if let Some(x) = patch.sensitivity {
             v.sensitivity = x.clamp(0.5, 1.5);
         }
+        let mut slice_changed = false;
+        if let Some(x) = patch.slice_enabled {
+            if v.slice_enabled != x {
+                v.slice_enabled = x;
+                slice_changed = true;
+            }
+        }
+        if let Some(x) = patch.slice_size {
+            let clamped = x.clamp(4, 40);
+            if v.slice_size != clamped {
+                v.slice_size = clamped;
+                slice_changed = true;
+            }
+        }
+        if let Some(x) = patch.slice_start {
+            if v.slice_start != x {
+                v.slice_start = x;
+                slice_changed = true;
+            }
+        }
         if let Some(q) = patch.quad {
             v.quad = Some(q);
             state.tracker.lock().unwrap().reset();
+        } else if slice_changed {
+            if let Some(ref bp) = bp_opt {
+                let (nr0, nr1) = active_row_range(bp, &v);
+                if v.active_row < nr0 || v.active_row >= nr1 {
+                    v.active_row = nr0;
+                }
+                if v.slice_enabled != old_slice_enabled {
+                    // Toggling full <-> slice: re-center cleanly inside safe game ground area
+                    v.quad = Some(default_quad_for_rows(bp.w, nr1 - nr0, log_w, log_h));
+                } else if let (Some(q), Some((or0, or1))) = (v.quad, old_range) {
+                    // Stepping between slices: keep exact per-tile scale & perspective angle!
+                    v.quad = Some(rescale_quad_height(q, or1 - or0, nr1 - nr0));
+                }
+                state.tracker.lock().unwrap().reset();
+            }
         }
         if patch.clear_calib_target.unwrap_or(false) {
             v.calib_target = None;
@@ -451,12 +538,13 @@ fn reset_overlay_quad(app: AppHandle, state: State<AppState>) -> Option<ScreenQu
     let log_w = (size.width as f64) / scale;
     let log_h = (size.height as f64) / scale;
     let bp = state.blueprint.lock().unwrap().clone()?;
-    let quad = default_quad_for_monitor(&bp, log_w, log_h);
-    let (view_clone, calib_clone) = {
+    let (view_clone, calib_clone, quad) = {
         let mut v = state.view.lock().unwrap();
+        let (r0, r1) = active_row_range(&bp, &v);
+        let quad = default_quad_for_rows(bp.w, r1 - r0, log_w, log_h);
         v.quad = Some(quad);
         state.tracker.lock().unwrap().reset();
-        (v.clone(), state.calib.lock().unwrap().clone())
+        (v.clone(), state.calib.lock().unwrap().clone(), quad)
     };
     emit_view(&app, &view_clone, &calib_clone);
     Some(quad)
@@ -515,16 +603,19 @@ async fn sample_calibration_point(
 
     let phys_x = (origin.x as f64) + logical_x * scale;
     let phys_y = (origin.y as f64) + logical_y * scale;
+    // Sample a wider 33x33 patch (radius 14) so patterned tiles like polka-dot or floral
+    // tiles average the full tile texture instead of only the white center dot.
+    let rad = (14.0 * scale).round().clamp(10.0, 24.0) as i32;
     let rect = ScreenRect {
-        x: (phys_x.round() as i32) - 6,
-        y: (phys_y.round() as i32) - 6,
-        width: 13,
-        height: 13,
+        x: (phys_x.round() as i32) - rad - 2,
+        y: (phys_y.round() as i32) - rad - 2,
+        width: (rad * 2 + 5) as u32,
+        height: (rad * 2 + 5) as u32,
     };
 
     let rgba = capture::capture_region_rgba(rect)?;
-    let (rgb_f, _spread) =
-        sample_patch_rgba(&rgba, rect, phys_x, phys_y, 4).ok_or_else(|| "采色失败".to_string())?;
+    let (rgb_f, _spread) = sample_patch_rgba(&rgba, rect, phys_x, phys_y, rad)
+        .ok_or_else(|| "采色失败".to_string())?;
     let sampled = [
         rgb_f[0].round().clamp(0.0, 255.0) as u8,
         rgb_f[1].round().clamp(0.0, 255.0) as u8,
@@ -571,7 +662,7 @@ fn reset_calibration(app: AppHandle, state: State<AppState>) {
 
 #[tauri::command]
 async fn run_verify_once(app: AppHandle) -> Result<VerifyResult, String> {
-    let (bp, quad_log, sensitivity, calib) = {
+    let (bp, quad_log, sensitivity, calib, r0, r1) = {
         let state = app.state::<AppState>();
         let bp = state
             .blueprint
@@ -582,7 +673,8 @@ async fn run_verify_once(app: AppHandle) -> Result<VerifyResult, String> {
         let v = state.view.lock().unwrap();
         let q = v.quad.ok_or_else(|| "蓝图位置尚未初始化".to_string())?;
         let c = state.calib.lock().unwrap().clone();
-        (bp, q, v.sensitivity, c)
+        let (r0, r1) = active_row_range(&bp, &v);
+        (bp, q, v.sensitivity, c, r0, r1)
     };
 
     let ov = app
@@ -612,11 +704,11 @@ async fn run_verify_once(app: AppHandle) -> Result<VerifyResult, String> {
 
     let rect = Homography::quad_bounds(&phys_quad, 8);
     let rgba = capture::capture_region_rgba(rect)?;
-    let mut res = verify_frame(&bp, &phys_quad, &rgba, rect, &calib, sensitivity)
+    let mut res = verify_frame_slice(&bp, &phys_quad, r0, r1, &rgba, rect, &calib, sensitivity)
         .ok_or_else(|| "蓝图四角无效，请重新调整四角位置".to_string())?;
     {
         let state = app.state::<AppState>();
-        state.tracker.lock().unwrap().stabilize(&mut res, &bp);
+        state.tracker.lock().unwrap().stabilize_slice(&mut res, &bp, r0, r1);
     }
     let _ = app.emit("bp-verify", &res);
     Ok(res)
@@ -625,8 +717,8 @@ async fn run_verify_once(app: AppHandle) -> Result<VerifyResult, String> {
 #[tauri::command]
 fn resize_dock(app: AppHandle, width: f64, height: f64) {
     if let Some(dock) = app.get_webview_window("dock") {
-        let w = width.clamp(320.0, 1080.0);
-        let h = height.clamp(48.0, 320.0);
+        let w = width.clamp(320.0, 1120.0);
+        let h = height.clamp(48.0, 360.0);
         let _ = dock.set_size(LogicalSize::new(w, h));
     }
 }
@@ -665,7 +757,7 @@ fn reset_dock_position(app: AppHandle) {
         let dock_w = dock
             .outer_size()
             .map(|s| (s.width as f64) / scale)
-            .unwrap_or(860.0);
+            .unwrap_or(880.0);
         let x = (pos.x as f64) / scale + (log_w - dock_w) * 0.5;
         let y = (pos.y as f64) / scale + 10.0;
         let _ = dock.set_position(LogicalPosition::new(x, y));
@@ -677,8 +769,6 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .setup(|app| {
-            // Register non-intrusive global hotkeys:
-            // F8 = toggle click-through lock, F9 = toggle live floor verification, F10 = hide/show overlay
             let handle = app.handle().clone();
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()

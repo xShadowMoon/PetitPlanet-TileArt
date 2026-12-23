@@ -226,6 +226,8 @@
       <button type="button" data-f="row">单排</button>
     </div>
 
+    <button type="button" id="sliceBtn" title="大图一屏看不全时开启分块铺设（自动保留 1 排重叠锚点对齐）">📐 分块</button>
+
     <label class="op-box" title="调节蓝图透明度">
       透<input type="range" id="opRange" min="15" max="90" value="56"><span id="opVal">56%</span>
     </label>
@@ -238,6 +240,24 @@
     <span class="spacer"></span>
     <button type="button" id="mainBtn" title="返回主工作台换图或调参数">主界面</button>
     <button type="button" class="btn-close" id="closeBtn" title="关闭游戏蓝图">✕</button>
+  </div>
+
+  <!-- 大图分块切换区（解决 22x29 等大图游戏拉到最远仍看不全的问题） -->
+  <div class="sub" id="sliceSub" hidden>
+    <div class="sub-row">
+      <button type="button" id="prevSlice">◀ 上一块</button>
+      <strong id="sliceLabel">第 1 / 3 块（1–12 排）</strong>
+      <button type="button" id="nextSlice">下一块 ▶</button>
+      <label class="op-box">每块
+        <select id="sliceSizeSel" aria-label="每块显示排数">
+          <option value="8">8 排</option>
+          <option value="10">10 排</option>
+          <option value="12" selected>12 排</option>
+          <option value="15">15 排</option>
+        </select>
+      </label>
+      <span class="sub-tip">每块自带 1 排衔接锚点，拖地图后把金色首排对准刚铺好的那一排即可</span>
+    </div>
   </div>
 
   <!-- 单排控制区 -->
@@ -302,6 +322,9 @@
     show_codes: true,
     verify_enabled: false,
     sensitivity: 1.0,
+    slice_enabled: false,
+    slice_start: 0,
+    slice_size: 12,
     calib_target: null
   };
   let calib = { has_ground: false, tile_count: 0, rgb_gain: [1, 1, 1] };
@@ -321,11 +344,38 @@
     }).catch(() => {});
   }
 
+  function computeSlices() {
+    if (!bp || bp.h <= 0) return [{ r0: 0, r1: 0 }];
+    const sz = Math.max(4, Math.min(bp.h, view.slice_size || 12));
+    const step = Math.max(1, sz - 1); // 1-row overlap anchor
+    const out = [];
+    let r0 = 0;
+    while (r0 < bp.h) {
+      const r1 = Math.min(bp.h, r0 + sz);
+      out.push({ r0, r1 });
+      if (r1 >= bp.h) break;
+      r0 += step;
+    }
+    return out;
+  }
+
+  function currentSliceInfo() {
+    const list = computeSlices();
+    const curStart = view.slice_start || 0;
+    let idx = 0;
+    let bestD = Infinity;
+    list.forEach((s, i) => {
+      const d = Math.abs(s.r0 - curStart);
+      if (d < bestD) { bestD = d; idx = i; }
+    });
+    return { list, idx, cur: list[idx] };
+  }
+
   function fitWindowHeight() {
     requestAnimationFrame(() => {
       const h = Math.ceil($('wrap').getBoundingClientRect().height) + 4;
       const barW = Math.ceil(document.querySelector('.bar').scrollWidth) + 20;
-      const w = Math.max(820, Math.min(1040, barW));
+      const w = Math.max(860, Math.min(1080, barW));
       invoke('resize_dock', { width: w, height: h }).catch(() => {});
     });
   }
@@ -361,6 +411,8 @@
     const fm = view.filter_mode || 'all';
     [...$('filterSeg').children].forEach(b => b.classList.toggle('on', b.dataset.f === fm));
 
+    $('sliceBtn').classList.toggle('on', !!view.slice_enabled);
+
     const opPct = Math.round((view.opacity || 0.56) * 100);
     $('opRange').value = opPct;
     $('opVal').textContent = opPct + '%';
@@ -391,18 +443,30 @@
     }
 
     // Sub-panels
+    $('sliceSub').hidden = !view.slice_enabled;
     $('rowSub').hidden = fm !== 'row';
     $('colorSub').hidden = fm !== 'color';
     $('calibSub').hidden = !calibDrawerOpen;
 
     if (bp) {
-      $('rowLabel').textContent = `第 ${(view.active_row || 0) + 1} / ${bp.h} 排`;
+      const si = currentSliceInfo();
+      $('sliceLabel').textContent = `第 ${si.idx + 1} / ${si.list.length} 块（${si.cur.r0 + 1}–${si.cur.r1} 排）`;
+      $('prevSlice').disabled = si.idx <= 0;
+      $('nextSlice').disabled = si.idx >= si.list.length - 1;
+      const szStr = String(view.slice_size || 12);
+      if ([...$('sliceSizeSel').options].some(o => o.value === szStr)) $('sliceSizeSel').value = szStr;
+
+      const r0 = view.slice_enabled ? si.cur.r0 : 0;
+      const r1 = view.slice_enabled ? si.cur.r1 : bp.h;
+      const curR = Math.max(r0, Math.min(r1 - 1, view.active_row || r0));
+      $('rowLabel').textContent = `第 ${curR + 1} / ${bp.h} 排`;
+
       const parts = [];
       if (calib.has_ground) parts.push('已校空地');
       if (calib.tile_count > 0) parts.push(`已校 ${calib.tile_count} 种砖`);
       $('calibTip').textContent = parts.length
         ? `当前状态：${parts.join(' + ')}（可继续补采或点「重置校准」恢复默认）`
-        : '白天/黄昏/夜晚偏色时：先点「吸空地」点一下游戏草地，再选一块已铺好的砖点「吸该砖色」，识别更准。';
+        : '白天/黄昏/夜晚或雪地偏色时：先点「吸空地」点一下游戏地面，再选一块已铺好的砖点「吸该砖色」，识别更准。';
     }
 
     renderChips();
@@ -449,6 +513,18 @@
     if (f === 'color' && (view.active_color < 0) && bp && bp.palette.length) patch.active_color = 0;
     patchView(patch);
   };
+  $('sliceBtn').onclick = () => patchView({ slice_enabled: !view.slice_enabled, slice_start: 0 });
+  $('prevSlice').onclick = () => {
+    const si = currentSliceInfo();
+    if (si.idx > 0) patchView({ slice_start: si.list[si.idx - 1].r0 });
+  };
+  $('nextSlice').onclick = () => {
+    const si = currentSliceInfo();
+    if (si.idx < si.list.length - 1) patchView({ slice_start: si.list[si.idx + 1].r0 });
+  };
+  $('sliceSizeSel').onchange = e => {
+    patchView({ slice_size: +e.target.value, slice_start: 0 });
+  };
   $('opRange').oninput = e => {
     const v = (+e.target.value) / 100;
     $('opVal').textContent = e.target.value + '%';
@@ -461,11 +537,13 @@
 
   $('prevRow').onclick = () => {
     if (!bp) return;
-    patchView({ active_row: Math.max(0, (view.active_row || 0) - 1) });
+    const minR = view.slice_enabled ? currentSliceInfo().cur.r0 : 0;
+    patchView({ active_row: Math.max(minR, (view.active_row || minR) - 1) });
   };
   $('nextRow').onclick = () => {
     if (!bp) return;
-    patchView({ active_row: Math.min(bp.h - 1, (view.active_row || 0) + 1) });
+    const maxR = (view.slice_enabled ? currentSliceInfo().cur.r1 : bp.h) - 1;
+    patchView({ active_row: Math.min(maxR, (view.active_row || 0) + 1) });
   };
   $('colorChips').onclick = e => {
     const b = e.target.closest('button[data-ci]');

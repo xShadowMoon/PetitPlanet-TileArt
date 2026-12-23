@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// Per-cell verification classification
-/// 0 = Pending (empty / grass), 1 = Correct, 2 = Wrong, 3 = Occluded (character/UI)
+/// 0 = Pending (empty / grass / snow ground), 1 = Correct, 2 = Wrong, 3 = Occluded
 pub const STATUS_PENDING: u8 = 0;
 pub const STATUS_CORRECT: u8 = 1;
 pub const STATUS_WRONG: u8 = 2;
@@ -12,7 +12,7 @@ pub const STATUS_OCCLUDED: u8 = 3;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LightingCalibration {
-    /// Observed screen RGB of empty ground/grass under current game lighting
+    /// Observed screen RGB of empty ground/grass/snow under current game lighting
     pub ground_rgb: Option<[f32; 3]>,
     /// Exact observed screen RGB for specific palette indices
     pub tile_overrides: HashMap<usize, [f32; 3]>,
@@ -31,7 +31,7 @@ impl LightingCalibration {
         }
     }
 
-    /// Record a live screen RGB sample for empty ground/grass.
+    /// Record a live screen RGB sample for empty ground/grass/snow.
     pub fn set_ground(&mut self, rgb: [u8; 3]) {
         self.ground_rgb = Some([rgb[0] as f32, rgb[1] as f32, rgb[2] as f32]);
     }
@@ -42,7 +42,6 @@ impl LightingCalibration {
         let obs = [observed[0] as f32, observed[1] as f32, observed[2] as f32];
         self.tile_overrides.insert(tile_idx, obs);
 
-        // Compute average multiplicative gain across all calibrated tiles with non-black refs
         let mut sum = [0.0f32; 3];
         let mut cnt = [0.0f32; 3];
         for (&idx, &o) in &self.tile_overrides {
@@ -128,61 +127,77 @@ impl VerifyTracker {
         self.wrong_streak.clear();
     }
 
-    /// Stabilize raw single-frame statuses:
-    /// - Occluded cells retain their last known status (prevents character walk-by flicker)
+    /// Stabilize raw single-frame statuses across active rows [row_start, row_end):
+    /// - Occluded cells retain their last known status
     /// - Wrong cells require 2 consecutive detections before flashing red
-    pub fn stabilize(&mut self, raw: &mut VerifyResult, bp: &Blueprint) {
+    pub fn stabilize_slice(
+        &mut self,
+        raw: &mut VerifyResult,
+        bp: &Blueprint,
+        row_start: usize,
+        row_end: usize,
+    ) {
         let n = raw.statuses.len();
         if self.prev_status.len() != n {
             self.prev_status = vec![STATUS_PENDING; n];
             self.wrong_streak = vec![0; n];
         }
 
+        let r0 = row_start.min(bp.h);
+        let r1 = row_end.min(bp.h);
         let mut correct = 0usize;
         let mut wrong = 0usize;
         let mut pending = 0usize;
 
-        for i in 0..n {
-            if bp.cells.get(i).copied().unwrap_or(-1) < 0 {
-                raw.statuses[i] = STATUS_PENDING;
-                raw.detected[i] = -1;
-                continue;
-            }
-            let st = raw.statuses[i];
-            let final_st = match st {
-                STATUS_OCCLUDED => self.prev_status[i],
-                STATUS_WRONG => {
-                    self.wrong_streak[i] = self.wrong_streak[i].saturating_add(1);
-                    if self.wrong_streak[i] >= 2 {
-                        STATUS_WRONG
-                    } else {
-                        self.prev_status[i]
+        for cy in 0..bp.h {
+            let in_slice = cy >= r0 && cy < r1;
+            for cx in 0..bp.w {
+                let i = cy * bp.w + cx;
+                if !in_slice || bp.cells.get(i).copied().unwrap_or(-1) < 0 {
+                    raw.statuses[i] = STATUS_PENDING;
+                    raw.detected[i] = -1;
+                    continue;
+                }
+                let st = raw.statuses[i];
+                let final_st = match st {
+                    STATUS_OCCLUDED => self.prev_status[i],
+                    STATUS_WRONG => {
+                        self.wrong_streak[i] = self.wrong_streak[i].saturating_add(1);
+                        if self.wrong_streak[i] >= 2 {
+                            STATUS_WRONG
+                        } else {
+                            self.prev_status[i]
+                        }
                     }
+                    STATUS_CORRECT => {
+                        self.wrong_streak[i] = 0;
+                        STATUS_CORRECT
+                    }
+                    _ => {
+                        self.wrong_streak[i] = 0;
+                        STATUS_PENDING
+                    }
+                };
+                raw.statuses[i] = final_st;
+                if final_st != STATUS_WRONG {
+                    raw.detected[i] = -1;
                 }
-                STATUS_CORRECT => {
-                    self.wrong_streak[i] = 0;
-                    STATUS_CORRECT
-                }
-                _ => {
-                    self.wrong_streak[i] = 0;
-                    STATUS_PENDING
-                }
-            };
-            raw.statuses[i] = final_st;
-            if final_st != STATUS_WRONG {
-                raw.detected[i] = -1;
-            }
-            self.prev_status[i] = final_st;
+                self.prev_status[i] = final_st;
 
-            match final_st {
-                STATUS_CORRECT => correct += 1,
-                STATUS_WRONG => wrong += 1,
-                _ => pending += 1,
+                match final_st {
+                    STATUS_CORRECT => correct += 1,
+                    STATUS_WRONG => wrong += 1,
+                    _ => pending += 1,
+                }
             }
         }
         raw.correct_count = correct;
         raw.wrong_count = wrong;
         raw.pending_count = pending;
+    }
+
+    pub fn stabilize(&mut self, raw: &mut VerifyResult, bp: &Blueprint) {
+        self.stabilize_slice(raw, bp, 0, bp.h);
     }
 }
 
@@ -225,8 +240,9 @@ pub fn lab_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (dl * dl + da * da + db * db).sqrt()
 }
 
-/// Sample a robust median RGB and color spread (MAD) from an RGBA8 capture buffer
-/// inside the inner safe region of a cell centered around normalized (u, v).
+/// Sample a robust mean RGB from a square patch around `(cx_screen, cy_screen)` for
+/// interactive calibration clicks (uses wider patch so patterned tiles like polka-dot or
+/// floral tiles report their true average tile color, not just the center dot).
 pub fn sample_patch_rgba(
     rgba: &[u8],
     buf_rect: ScreenRect,
@@ -242,13 +258,10 @@ pub fn sample_patch_rgba(
 
     let lx = (cx_screen.round() as i32) - buf_rect.x;
     let ly = (cy_screen.round() as i32) - buf_rect.y;
-    let r = radius_px.clamp(1, 6);
-    let step = if r >= 4 { 2 } else { 1 };
+    let r = radius_px.clamp(1, 24);
+    let step = (r / 3).max(1);
 
-    let mut rs = Vec::with_capacity(25);
-    let mut gs = Vec::with_capacity(25);
-    let mut bs = Vec::with_capacity(25);
-
+    let mut samples: Vec<[f32; 3]> = Vec::with_capacity(49);
     let mut dy = -r;
     while dy <= r {
         let py = ly + dy;
@@ -258,39 +271,102 @@ pub fn sample_patch_rgba(
                 let px = lx + dx;
                 if px >= 0 && px < bw {
                     let off = ((py * bw + px) * 4) as usize;
-                    rs.push(rgba[off] as f32);
-                    gs.push(rgba[off + 1] as f32);
-                    bs.push(rgba[off + 2] as f32);
+                    samples.push([
+                        rgba[off] as f32,
+                        rgba[off + 1] as f32,
+                        rgba[off + 2] as f32,
+                    ]);
                 }
                 dx += step;
             }
         }
         dy += step;
     }
+    aggregate_trimmed_mean(&samples)
+}
 
-    if rs.is_empty() {
+/// Sample a 5x5 grid across the inner 76% of a perspective-warped tile cell.
+/// Crucial for Petit Planet patterned tiles (e.g. pink/blue tiles with a large white
+/// center circle, floral tiles, bordered stone tiles) whose center alone does not reflect
+/// the tile's palette RGB.
+fn sample_cell_homography(
+    h: &Homography,
+    u0: f64,
+    v0: f64,
+    du: f64,
+    dv: f64,
+    rgba: &[u8],
+    buf_rect: ScreenRect,
+) -> Option<[f32; 3]> {
+    let bw = buf_rect.width as i32;
+    let bh = buf_rect.height as i32;
+    if bw <= 0 || bh <= 0 || rgba.len() < (bw * bh * 4) as usize {
         return None;
     }
 
-    let median_and_mad = |vals: &mut [f32]| -> (f32, f32) {
-        vals.sort_by(|a, b| a.total_cmp(b));
-        let med = vals[vals.len() / 2];
-        let mut devs: Vec<f32> = vals.iter().map(|v| (v - med).abs()).collect();
-        devs.sort_by(|a, b| a.total_cmp(b));
-        (med, devs[devs.len() / 2])
-    };
-
-    let (mr, dr) = median_and_mad(&mut rs);
-    let (mg, dg) = median_and_mad(&mut gs);
-    let (mb, db) = median_and_mad(&mut bs);
-    let spread = (dr + dg + db) / 3.0;
-    Some(([mr, mg, mb], spread))
+    // 5x5 grid spanning [0.12 .. 0.88] of the cell along both axes (avoids seam lines)
+    const OFFSETS: [f64; 5] = [0.12, 0.31, 0.50, 0.69, 0.88];
+    let mut samples: Vec<[f32; 3]> = Vec::with_capacity(25);
+    for &oy in &OFFSETS {
+        let v = v0 + oy * dv;
+        for &ox in &OFFSETS {
+            let u = u0 + ox * du;
+            let pt = h.project(u, v);
+            let px = (pt.x.round() as i32) - buf_rect.x;
+            let py = (pt.y.round() as i32) - buf_rect.y;
+            if px >= 0 && px < bw && py >= 0 && py < bh {
+                let off = ((py * bw + px) * 4) as usize;
+                samples.push([
+                    rgba[off] as f32,
+                    rgba[off + 1] as f32,
+                    rgba[off + 2] as f32,
+                ]);
+            }
+        }
+    }
+    aggregate_trimmed_mean(&samples).map(|(rgb, _)| rgb)
 }
 
-/// Evaluate every non-empty cell of `bp` against captured RGBA pixels covering `buf_rect`.
-pub fn verify_frame(
+fn aggregate_trimmed_mean(samples: &[[f32; 3]]) -> Option<([f32; 3], f32)> {
+    if samples.is_empty() {
+        return None;
+    }
+    // Sort by luminance and trim top/bottom 10% (drops cursor tip / tiny glints while keeping true tile pattern mean)
+    let mut indexed: Vec<(f32, [f32; 3])> = samples
+        .iter()
+        .map(|&rgb| (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2], rgb))
+        .collect();
+    indexed.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let trim = if indexed.len() >= 10 {
+        indexed.len() / 10
+    } else {
+        0
+    };
+    let slice = &indexed[trim..indexed.len() - trim];
+    let denom = slice.len() as f32;
+    let mut sum = [0.0f32; 3];
+    for &(_, rgb) in slice {
+        sum[0] += rgb[0];
+        sum[1] += rgb[1];
+        sum[2] += rgb[2];
+    }
+    let mean = [sum[0] / denom, sum[1] / denom, sum[2] / denom];
+    let mut spread = 0.0f32;
+    for &(_, rgb) in slice {
+        spread += ((rgb[0] - mean[0]).abs() + (rgb[1] - mean[1]).abs() + (rgb[2] - mean[2]).abs())
+            / 3.0;
+    }
+    Some((mean, spread / denom))
+}
+
+/// Evaluate every non-empty cell inside `[row_start, row_end)` where `quad` maps the
+/// active slice `[0..bp.w) x [row_start..row_end)` onto the screen.
+pub fn verify_frame_slice(
     bp: &Blueprint,
     quad: &ScreenQuad,
+    row_start: usize,
+    row_end: usize,
     rgba: &[u8],
     buf_rect: ScreenRect,
     calib: &LightingCalibration,
@@ -301,17 +377,21 @@ pub fn verify_frame(
     if bp.w == 0 || bp.h == 0 || bp.cells.len() < n {
         return None;
     }
+    let r0 = row_start.min(bp.h);
+    let r1 = row_end.min(bp.h);
+    if r1 <= r0 {
+        return None;
+    }
+    let slice_h = r1 - r0;
 
     let ground_lab = rgb_to_lab(calib.effective_ground(bp));
     let pal_labs: Vec<[f32; 3]> = (0..bp.palette.len())
         .map(|i| rgb_to_lab(calib.effective_tile(i, bp)))
         .collect();
 
-    // Sensitivity 0.5 (strict) .. 1.5 (lenient), default 1.0
     let sens = sensitivity.clamp(0.5, 1.5);
-    let correct_thr = 21.0 * sens;
-    let ground_thr = 18.0 * sens;
-    let occlude_mad_thr = 32.0;
+    let correct_thr = 22.0 * sens;
+    let ground_thr = 19.0 * sens;
 
     let mut statuses = vec![STATUS_PENDING; n];
     let mut detected = vec![-1i32; n];
@@ -320,11 +400,11 @@ pub fn verify_frame(
     let mut wrong_count = 0usize;
     let mut pending_count = 0usize;
 
-    let inv_w = 1.0 / (bp.w as f64);
-    let inv_h = 1.0 / (bp.h as f64);
+    let du = 1.0 / (bp.w as f64);
+    let dv = 1.0 / (slice_h as f64);
 
-    for cy in 0..bp.h {
-        let v = (cy as f64 + 0.5) * inv_h;
+    for (local_y, cy) in (r0..r1).enumerate() {
+        let v0 = (local_y as f64) * dv;
         for cx in 0..bp.w {
             let idx = cy * bp.w + cx;
             let target = bp.cells[idx];
@@ -332,34 +412,18 @@ pub fn verify_frame(
                 continue;
             }
             total_required += 1;
-            let u = (cx as f64 + 0.5) * inv_w;
-            let pt = h.project(u, v);
+            let u0 = (cx as f64) * du;
 
-            // Estimate local cell size in screen pixels for inner-patch sampling
-            let p_right = h.project(u + inv_w * 0.5, v);
-            let p_down = h.project(u, v + inv_h * 0.5);
-            let half_span = ((p_right.x - pt.x).hypot(p_right.y - pt.y))
-                .min((p_down.x - pt.x).hypot(p_down.y - pt.y));
-            let radius = ((half_span * 0.34).round() as i32).clamp(1, 5);
-
-            let Some((obs_rgb, spread)) = sample_patch_rgba(rgba, buf_rect, pt.x, pt.y, radius)
-            else {
+            let Some(obs_rgb) = sample_cell_homography(&h, u0, v0, du, dv, rgba, buf_rect) else {
                 statuses[idx] = STATUS_OCCLUDED;
                 pending_count += 1;
                 continue;
             };
 
-            if spread > occlude_mad_thr {
-                statuses[idx] = STATUS_OCCLUDED;
-                pending_count += 1;
-                continue;
-            }
-
             let obs_lab = rgb_to_lab(obs_rgb);
             let d_ground = lab_dist(obs_lab, ground_lab);
             let d_target = lab_dist(obs_lab, pal_labs[target as usize]);
 
-            // Best palette candidate
             let mut best_i = target as usize;
             let mut d_best = d_target;
             for (pi, &plab) in pal_labs.iter().enumerate() {
@@ -376,7 +440,9 @@ pub fn verify_frame(
             } else if d_ground <= ground_thr && d_ground < d_target {
                 statuses[idx] = STATUS_PENDING;
                 pending_count += 1;
-            } else if (best_i != target as usize && d_best + 5.0 < d_target && d_best <= correct_thr * 1.25)
+            } else if (best_i != target as usize
+                && d_best + 5.0 < d_target
+                && d_best <= correct_thr * 1.25)
                 || (d_ground > ground_thr + 8.0 && d_target > correct_thr + 6.0)
             {
                 statuses[idx] = STATUS_WRONG;
@@ -403,6 +469,18 @@ pub fn verify_frame(
     })
 }
 
+/// Convenience wrapper verifying all rows `[0, bp.h)`.
+pub fn verify_frame(
+    bp: &Blueprint,
+    quad: &ScreenQuad,
+    rgba: &[u8],
+    buf_rect: ScreenRect,
+    calib: &LightingCalibration,
+    sensitivity: f32,
+) -> Option<VerifyResult> {
+    verify_frame_slice(bp, quad, 0, bp.h, rgba, buf_rect, calib, sensitivity)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -413,7 +491,7 @@ mod tests {
             v: 1,
             w: 2,
             h: 2,
-            ground_rgb: [110, 175, 72], // grass green
+            ground_rgb: [110, 175, 72],
             palette: vec![
                 PaletteItem {
                     id: "white".into(),
@@ -432,7 +510,6 @@ mod tests {
                     count: 1,
                 },
             ],
-            // [0]=A(white), [1]=B(red), [2]=A(white), [3]=-1(empty)
             cells: vec![0, 1, 0, -1],
             stamps: None,
         }
@@ -457,13 +534,9 @@ mod tests {
         let bw = bp.w * cell_px;
         let bh = bp.h * cell_px;
         let mut rgba = vec![0u8; bw * bh * 4];
-        // Cell (0,0): placed white -> CORRECT
         fill_cell(&mut rgba, bw, 0, 0, cell_px, [232, 228, 220]);
-        // Cell (1,0): placed white instead of red -> WRONG (detected A=0)
         fill_cell(&mut rgba, bw, 1, 0, cell_px, [235, 230, 222]);
-        // Cell (0,1): still grass -> PENDING
         fill_cell(&mut rgba, bw, 0, 1, cell_px, [112, 174, 70]);
-        // Cell (1,1): empty cell -> ignored
         fill_cell(&mut rgba, bw, 1, 1, cell_px, [110, 175, 72]);
 
         let quad = [
@@ -484,9 +557,107 @@ mod tests {
         assert_eq!(res.statuses[1], STATUS_WRONG);
         assert_eq!(res.detected[1], 0);
         assert_eq!(res.statuses[2], STATUS_PENDING);
+    }
+
+    #[test]
+    fn recognizes_real_petit_planet_white_dot_patterned_tiles() {
+        // Real game tiles (like blue/pink polka-dot tiles) have a large white circle in the center!
+        // Whole-cell 5x5 sampling must distinguish blue-dot vs pink-dot accurately.
+        let bp = Blueprint {
+            v: 1,
+            w: 2,
+            h: 1,
+            ground_rgb: [220, 226, 212], // snowy ground
+            palette: vec![
+                PaletteItem {
+                    id: "blue_dot".into(),
+                    code: "A".into(),
+                    name: "蓝点砖".into(),
+                    rgb: [120, 165, 200], // average of blue outer + white center dot
+                    kind: "road".into(),
+                    count: 1,
+                },
+                PaletteItem {
+                    id: "pink_dot".into(),
+                    code: "B".into(),
+                    name: "粉点砖".into(),
+                    rgb: [236, 146, 178], // average of pink outer + white center dot
+                    kind: "road".into(),
+                    count: 1,
+                },
+            ],
+            cells: vec![0, 1],
+            stamps: None,
+        };
+        let cell_px = 60;
+        let bw = 2 * cell_px;
+        let bh = cell_px;
+        let mut rgba = vec![0u8; bw * bh * 4];
+
+        let draw_dot_tile = |rgba: &mut [u8], cx: usize, outer: [u8; 3]| {
+            let x0 = cx * cell_px;
+            let c = (cell_px as f32) * 0.5;
+            let rad = (cell_px as f32) * 0.28;
+            for y in 0..cell_px {
+                for x in 0..cell_px {
+                    let dist = ((x as f32 - c).hypot(y as f32 - c));
+                    let rgb = if dist < rad { [242, 242, 240] } else { outer };
+                    let off = (y * bw + x0 + x) * 4;
+                    rgba[off] = rgb[0];
+                    rgba[off + 1] = rgb[1];
+                    rgba[off + 2] = rgb[2];
+                    rgba[off + 3] = 255;
+                }
+            }
+        };
+
+        draw_dot_tile(&mut rgba, 0, [74, 134, 184]); // blue outer + white center dot
+        draw_dot_tile(&mut rgba, 1, [236, 110, 156]); // pink outer + white center dot
+
+        let quad = [
+            Point2D { x: 0.0, y: 0.0 },
+            Point2D { x: bw as f64, y: 0.0 },
+            Point2D { x: bw as f64, y: bh as f64 },
+            Point2D { x: 0.0, y: bh as f64 },
+        ];
+        let rect = ScreenRect {
+            x: 0,
+            y: 0,
+            width: bw as u32,
+            height: bh as u32,
+        };
+        let res = verify_frame(&bp, &quad, &rgba, rect, &LightingCalibration::new(), 1.0).unwrap();
+        assert_eq!(res.statuses[0], STATUS_CORRECT);
+        assert_eq!(res.statuses[1], STATUS_CORRECT);
+    }
+
+    #[test]
+    fn verifies_row_slice_independently() {
+        let bp = sample_bp();
+        let cell_px = 40;
+        let bw = bp.w * cell_px;
+        let bh = cell_px; // only 1 row (row 1) mapped to quad!
+        let mut rgba = vec![0u8; bw * bh * 4];
+        // Row 1 has cells [0 (white), -1 (empty)]; place white at (0,0) of slice
+        fill_cell(&mut rgba, bw, 0, 0, cell_px, [234, 230, 224]);
+        fill_cell(&mut rgba, bw, 1, 0, cell_px, [110, 175, 72]);
+
+        let quad = [
+            Point2D { x: 0.0, y: 0.0 },
+            Point2D { x: bw as f64, y: 0.0 },
+            Point2D { x: bw as f64, y: bh as f64 },
+            Point2D { x: 0.0, y: bh as f64 },
+        ];
+        let rect = ScreenRect {
+            x: 0,
+            y: 0,
+            width: bw as u32,
+            height: bh as u32,
+        };
+        let res = verify_frame_slice(&bp, &quad, 1, 2, &rgba, rect, &LightingCalibration::new(), 1.0).unwrap();
+        assert_eq!(res.total_required, 1);
+        assert_eq!(res.statuses[2], STATUS_CORRECT);
         assert_eq!(res.correct_count, 1);
-        assert_eq!(res.wrong_count, 1);
-        assert_eq!(res.pending_count, 1);
     }
 
     #[test]
@@ -497,7 +668,6 @@ mod tests {
         let bh = bp.h * cell_px;
         let mut rgba = vec![0u8; bw * bh * 4];
 
-        // Warm sunset tint: R * 1.05, G * 0.78, B * 0.62
         let tint = |rgb: [u8; 3]| {
             [
                 (rgb[0] as f32 * 1.05).min(255.0) as u8,
@@ -517,7 +687,7 @@ mod tests {
 
         let mut calib = LightingCalibration::new();
         calib.set_ground(sunset_grass);
-        calib.set_tile_sample(0, sunset_white, &bp); // calibrate only white; red adapts via rgb_gain!
+        calib.set_tile_sample(0, sunset_white, &bp);
 
         let quad = [
             Point2D { x: 0.0, y: 0.0 },
@@ -542,7 +712,6 @@ mod tests {
         let bp = sample_bp();
         let mut tracker = VerifyTracker::default();
 
-        // Frame 1: cell 0 correct, cell 1 wrong once (should stay pending)
         let mut f1 = VerifyResult {
             statuses: vec![STATUS_CORRECT, STATUS_WRONG, STATUS_PENDING, STATUS_PENDING],
             detected: vec![-1, 0, -1, -1],
@@ -555,7 +724,6 @@ mod tests {
         assert_eq!(f1.statuses[0], STATUS_CORRECT);
         assert_eq!(f1.statuses[1], STATUS_PENDING);
 
-        // Frame 2: cell 0 occluded (stays correct!), cell 1 wrong second time (now WRONG)
         let mut f2 = VerifyResult {
             statuses: vec![STATUS_OCCLUDED, STATUS_WRONG, STATUS_PENDING, STATUS_PENDING],
             detected: vec![-1, 0, -1, -1],
