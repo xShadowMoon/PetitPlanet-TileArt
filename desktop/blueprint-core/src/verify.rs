@@ -600,7 +600,7 @@ mod tests {
             let rad = (cell_px as f32) * 0.28;
             for y in 0..cell_px {
                 for x in 0..cell_px {
-                    let dist = ((x as f32 - c).hypot(y as f32 - c));
+                    let dist = (x as f32 - c).hypot(y as f32 - c);
                     let rgb = if dist < rad { [242, 242, 240] } else { outer };
                     let off = (y * bw + x0 + x) * 4;
                     rgba[off] = rgb[0];

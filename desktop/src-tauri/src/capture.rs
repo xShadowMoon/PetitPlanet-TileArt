@@ -56,6 +56,108 @@ pub fn bind_dock_above_overlay(
 ) {
 }
 
+/// Detected game window client rect in physical desktop pixels.
+#[derive(Debug, Clone)]
+pub struct DetectedWindow {
+    pub title: String,
+    pub rect: ScreenRect,
+}
+
+/// Read-only scan of top-level visible Windows to locate the 《星布谷地》 / Petit Planet
+/// game window client area (works for both Borderless Windowed and Windowed modes,
+/// across single or multi-monitor setups; zero process access or injection).
+#[cfg(windows)]
+pub fn find_game_window_rect() -> Option<DetectedWindow> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClientRect, GetWindowTextLengthW, GetWindowTextW, IsIconic, IsWindowVisible,
+    };
+
+    struct SearchCtx {
+        best: Option<DetectedWindow>,
+        best_area: u64,
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return 1;
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 || len > 256 {
+            return 1;
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let copied = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if copied <= 0 {
+            return 1;
+        }
+        let title = String::from_utf16_lossy(&buf[..copied as usize]);
+        let lower = title.to_lowercase();
+
+        // Skip our own app windows & browser tabs
+        if title.contains("地砖画")
+            || title.contains("蓝图叠加层")
+            || title.contains("蓝图控制条")
+            || lower.contains("chrome")
+            || lower.contains("edge")
+            || lower.contains("firefox")
+            || lower.contains("bilibili")
+        {
+            return 1;
+        }
+
+        let is_game = title.contains("星布谷地") || lower.contains("petit planet") || lower.contains("petitplanet");
+        if !is_game {
+            return 1;
+        }
+
+        let mut cr: RECT = core::mem::zeroed();
+        if GetClientRect(hwnd, &mut cr) == 0 {
+            return 1;
+        }
+        let cw = (cr.right - cr.left).max(0) as u32;
+        let ch = (cr.bottom - cr.top).max(0) as u32;
+        if cw < 400 || ch < 300 {
+            return 1;
+        }
+        let mut tl = POINT { x: 0, y: 0 };
+        if ClientToScreen(hwnd, &mut tl) == 0 {
+            return 1;
+        }
+
+        let area = (cw as u64) * (ch as u64);
+        let ctx = &mut *(lparam as *mut SearchCtx);
+        if area > ctx.best_area {
+            ctx.best_area = area;
+            ctx.best = Some(DetectedWindow {
+                title,
+                rect: ScreenRect {
+                    x: tl.x,
+                    y: tl.y,
+                    width: cw,
+                    height: ch,
+                },
+            });
+        }
+        1
+    }
+
+    let mut ctx = SearchCtx {
+        best: None,
+        best_area: 0,
+    };
+    unsafe {
+        EnumWindows(Some(enum_proc), (&mut ctx as *mut SearchCtx) as LPARAM);
+    }
+    ctx.best
+}
+
+#[cfg(not(windows))]
+pub fn find_game_window_rect() -> Option<DetectedWindow> {
+    None
+}
+
 /// Capture an arbitrary desktop screen rectangle (in physical pixels) using standard
 /// read-only Win32 GDI BitBlt (zero game-process injection, zero hooks).
 /// Returns top-down RGBA8 bytes of length `rect.width * rect.height * 4`.

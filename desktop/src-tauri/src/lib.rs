@@ -14,6 +14,10 @@ use tauri::{
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
+/// Measured from real 《星布谷地》 build-mode max zoom-out top-down view:
+/// 1 tile ≈ 5.76% of the game window client height (64.8px / 1125px).
+const GAME_MAX_ZOOM_TILE_RATIO: f64 = 0.0576;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CalibTarget {
@@ -33,10 +37,12 @@ pub struct OverlayViewState {
     pub show_codes: bool,
     pub verify_enabled: bool,
     pub sensitivity: f32,
-    /// Row-slice mode for large blueprints that exceed one screen height (e.g. 22x29+)
+    /// Row-slice mode for blueprints taller than one game screen
     pub slice_enabled: bool,
     pub slice_start: usize,
     pub slice_size: usize,
+    /// Human-readable status of auto-detected game window / screen resolution
+    pub fit_info: String,
     pub calib_target: Option<CalibTarget>,
     /// Logical coordinates inside the overlay window covering [0..bp.w) x active_row_range
     pub quad: Option<ScreenQuad>,
@@ -57,6 +63,7 @@ impl Default for OverlayViewState {
             slice_enabled: false,
             slice_start: 0,
             slice_size: 12,
+            fit_info: String::new(),
             calib_target: None,
             quad: None,
         }
@@ -113,6 +120,15 @@ impl Default for AppState {
     }
 }
 
+struct TargetDisplay {
+    ov_pos: PhysicalPosition<i32>,
+    ov_size: PhysicalSize<u32>,
+    scale: f64,
+    /// Physical desktop rect of the detected game window (or fallback monitor work_area)
+    game_rect: ScreenRect,
+    is_game_window: bool,
+}
+
 fn calib_summary(c: &LightingCalibration) -> CalibSummary {
     CalibSummary {
         has_ground: c.ground_rgb.is_some(),
@@ -121,7 +137,6 @@ fn calib_summary(c: &LightingCalibration) -> CalibSummary {
     }
 }
 
-/// Active row range `[r0, r1)` represented by the current screen quad.
 fn active_row_range(bp: &Blueprint, view: &OverlayViewState) -> (usize, usize) {
     if !view.slice_enabled || bp.h == 0 {
         return (0, bp.h);
@@ -132,35 +147,148 @@ fn active_row_range(bp: &Blueprint, view: &OverlayViewState) -> (usize, usize) {
     (r0, r1.max(r0 + 1).min(bp.h))
 }
 
-/// Place default quad squarely inside the unobstructed Petit Planet build-mode area
-/// (leaving room for the top dock bar and the ~22% bottom furniture bar).
-fn default_quad_for_rows(
-    bp_w: usize,
-    row_count: usize,
-    mon_w: f64,
-    mon_h: f64,
-) -> ScreenQuad {
-    let bw = (bp_w.max(1)) as f64;
-    let bh = (row_count.max(1)) as f64;
-    let top_margin = (mon_h * 0.10).max(74.0);
-    let bot_margin = (mon_h * 0.23).max(170.0);
-    let avail_h = (mon_h - top_margin - bot_margin).max(180.0);
-    let avail_w = (mon_w * 0.72).max(260.0);
-    let scale = (avail_w / bw).min(avail_h / bh);
-    let w = (bw * scale).max(160.0);
-    let h = (bh * scale).max(100.0);
-    let x0 = (mon_w - w) * 0.5;
-    let y0 = top_margin + (avail_h - h) * 0.5;
-    [
+/// Detect the 《星布谷地》 game window if open (supports windowed, borderless, multi-monitor,
+/// and any Windows DPI scale), otherwise fall back to the active monitor's work area.
+fn resolve_target_display(app: &AppHandle) -> TargetDisplay {
+    let detected_game = capture::find_game_window_rect();
+
+    // Pick the monitor containing the game window's center if found
+    let chosen_mon = if let Some(ref gw) = detected_game {
+        let cx = gw.rect.x + (gw.rect.width as i32) / 2;
+        let cy = gw.rect.y + (gw.rect.height as i32) / 2;
+        app.available_monitors()
+            .ok()
+            .and_then(|list| {
+                list.into_iter().find(|m| {
+                    let p = m.position();
+                    let s = m.size();
+                    cx >= p.x && cx < p.x + (s.width as i32) && cy >= p.y && cy < p.y + (s.height as i32)
+                })
+            })
+            .or_else(|| app.primary_monitor().ok().flatten())
+    } else {
+        app.get_webview_window("main")
+            .and_then(|w| w.current_monitor().ok().flatten())
+            .or_else(|| app.primary_monitor().ok().flatten())
+    };
+
+    let (ov_pos, ov_size, scale) = if let Some(m) = chosen_mon {
+        let wa = m.work_area();
+        let full = m.size();
+        // Strictly smaller than full monitor height to prevent Windows DWM fullscreen opaque bug
+        let safe_h = if wa.size.height >= full.height && full.height > 4 {
+            full.height - 2
+        } else {
+            wa.size.height
+        };
+        (
+            wa.position,
+            PhysicalSize::new(wa.size.width, safe_h),
+            m.scale_factor(),
+        )
+    } else {
+        (
+            PhysicalPosition::new(0, 0),
+            PhysicalSize::new(1920, 1040),
+            1.0,
+        )
+    };
+
+    if let Some(gw) = detected_game {
+        TargetDisplay {
+            ov_pos,
+            ov_size,
+            scale,
+            game_rect: gw.rect,
+            is_game_window: true,
+        }
+    } else {
+        TargetDisplay {
+            ov_pos,
+            ov_size,
+            scale,
+            game_rect: ScreenRect {
+                x: ov_pos.x,
+                y: ov_pos.y,
+                width: ov_size.width,
+                height: ov_size.height,
+            },
+            is_game_window: false,
+        }
+    }
+}
+
+/// Auto-calculate the best blueprint quad, tile pixel size, and optimal slice row count
+/// for the detected game window (or monitor) resolution & DPI.
+fn auto_fit_blueprint(
+    bp: &Blueprint,
+    disp: &TargetDisplay,
+    keep_slice_toggle: Option<bool>,
+    custom_slice_size: Option<usize>,
+) -> (ScreenQuad, bool, usize, String) {
+    let gx = ((disp.game_rect.x - disp.ov_pos.x) as f64) / disp.scale;
+    let gy = ((disp.game_rect.y - disp.ov_pos.y) as f64) / disp.scale;
+    let gw = (disp.game_rect.width as f64) / disp.scale;
+    let gh = (disp.game_rect.height as f64) / disp.scale;
+
+    // Reserve top HUD / dock clearance and ~23.5% bottom furniture bar clearance
+    let top_margin = (gh * 0.095).max(58.0);
+    let bot_margin = (gh * 0.235).max(120.0);
+    let avail_h = (gh - top_margin - bot_margin).max(140.0);
+    let avail_w = (gw * 0.88).max(200.0);
+
+    let bw = (bp.w.max(1)) as f64;
+    // Ideal 1-tile logical size at max zoom-out in Petit Planet build mode
+    let ideal_tile = gh * GAME_MAX_ZOOM_TILE_RATIO;
+    let tile_px = ideal_tile.min(avail_w / bw).max(8.0);
+
+    let max_rows_in_view = (avail_h / tile_px).floor().clamp(6.0, 15.0) as usize;
+    let slice_size = custom_slice_size
+        .map(|s| s.clamp(4, bp.h.max(4)))
+        .unwrap_or(max_rows_in_view);
+    let slice_enabled = keep_slice_toggle.unwrap_or(bp.h > max_rows_in_view);
+
+    let visible_rows = if slice_enabled {
+        slice_size.min(bp.h.max(1))
+    } else {
+        bp.h.max(1)
+    };
+
+    // If user explicitly turned off slice mode on a tall blueprint, still keep it inside screen vertically
+    let final_tile = if !slice_enabled {
+        tile_px.min(avail_h / (visible_rows as f64)).max(6.0)
+    } else {
+        tile_px.min(avail_h / (visible_rows as f64)).max(8.0)
+    };
+
+    let w = (bw * final_tile).max(120.0);
+    let h = ((visible_rows as f64) * final_tile).max(80.0);
+    let x0 = gx + (gw - w) * 0.5;
+    let y0 = gy + top_margin + (avail_h - h) * 0.5;
+
+    let quad = [
         Point2D { x: x0, y: y0 },
         Point2D { x: x0 + w, y: y0 },
         Point2D { x: x0 + w, y: y0 + h },
         Point2D { x: x0, y: y0 + h },
-    ]
+    ];
+
+    let phys_tile = (final_tile * disp.scale).round() as u32;
+    let info = if disp.is_game_window {
+        format!(
+            "已匹配游戏窗口 {}×{}（单格≈{}px）",
+            disp.game_rect.width, disp.game_rect.height, phys_tile
+        )
+    } else {
+        format!(
+            "按屏幕 {}×{} 自动适配（单格≈{}px）",
+            disp.game_rect.width, disp.game_rect.height, phys_tile
+        )
+    };
+
+    (quad, slice_enabled, slice_size, info)
 }
 
-/// Preserve exact per-tile pixel size & perspective tilt when switching between slices
-/// of different heights (e.g. a 12-row slice vs the final 7-row slice).
 fn rescale_quad_height(q: ScreenQuad, old_rows: usize, new_rows: usize) -> ScreenQuad {
     if old_rows == 0 || new_rows == 0 || old_rows == new_rows {
         return q;
@@ -257,44 +385,15 @@ fn emit_snapshot(app: &AppHandle, state: &AppState) {
     let _ = app.emit("bp-snapshot", &snap);
 }
 
-fn monitor_work_area(app: &AppHandle) -> (PhysicalPosition<i32>, PhysicalSize<u32>, f64) {
-    let mon = app
-        .get_webview_window("main")
-        .and_then(|w| w.current_monitor().ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten());
-
-    if let Some(m) = mon {
-        let wa = m.work_area();
-        let full = m.size();
-        let safe_h = if wa.size.height >= full.height && full.height > 4 {
-            full.height - 2
-        } else {
-            wa.size.height
-        };
-        return (
-            wa.position,
-            PhysicalSize::new(wa.size.width, safe_h),
-            m.scale_factor(),
-        );
-    }
-
-    (
-        PhysicalPosition::new(0, 0),
-        PhysicalSize::new(1920, 1040),
-        1.0,
-    )
-}
-
-fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
-    let (pos, size, scale) = monitor_work_area(app);
-    let log_x = (pos.x as f64) / scale;
-    let log_y = (pos.y as f64) / scale;
-    let log_w = (size.width as f64) / scale;
-    let log_h = (size.height as f64) / scale;
+fn ensure_overlay_windows(app: &AppHandle, disp: &TargetDisplay) -> Result<(), String> {
+    let log_x = (disp.ov_pos.x as f64) / disp.scale;
+    let log_y = (disp.ov_pos.y as f64) / disp.scale;
+    let log_w = (disp.ov_size.width as f64) / disp.scale;
+    let log_h = (disp.ov_size.height as f64) / disp.scale;
 
     let ov = if let Some(existing) = app.get_webview_window("overlay") {
-        let _ = existing.set_position(pos);
-        let _ = existing.set_size(size);
+        let _ = existing.set_position(disp.ov_pos);
+        let _ = existing.set_size(disp.ov_size);
         existing
     } else {
         let created =
@@ -312,8 +411,8 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
                 .position(log_x, log_y)
                 .build()
                 .map_err(|e| format!("创建蓝图悬浮窗失败：{e}"))?;
-        let _ = created.set_position(pos);
-        let _ = created.set_size(size);
+        let _ = created.set_position(disp.ov_pos);
+        let _ = created.set_size(disp.ov_size);
         let app_clone = app.clone();
         created.on_window_event(move |ev| {
             if matches!(ev, tauri::WindowEvent::Focused(true)) {
@@ -323,11 +422,16 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
         created
     };
 
-    let dock_w = 880.0_f64.min((log_w - 24.0).max(400.0));
-    let dock_x = log_x + (log_w - dock_w) * 0.5;
-    let dock_y = log_y + 10.0;
+    // Center dock neatly near the top of the detected game window (or monitor)
+    let game_log_x = (disp.game_rect.x as f64) / disp.scale;
+    let game_log_y = (disp.game_rect.y as f64) / disp.scale;
+    let game_log_w = (disp.game_rect.width as f64) / disp.scale;
+    let dock_w = 880.0_f64.min((game_log_w - 20.0).max(400.0));
+    let dock_x = (game_log_x + (game_log_w - dock_w) * 0.5).max(log_x + 8.0);
+    let dock_y = (game_log_y + 8.0).max(log_y + 6.0);
 
     let dock = if let Some(existing) = app.get_webview_window("dock") {
+        let _ = existing.set_position(LogicalPosition::new(dock_x, dock_y));
         existing
     } else {
         WebviewWindowBuilder::new(app, "dock", WebviewUrl::App("dock.html".into()))
@@ -352,15 +456,13 @@ fn ensure_overlay_windows(app: &AppHandle) -> Result<(f64, f64), String> {
     raise_dock_above_overlay(app);
     let _ = dock.set_focus();
 
-    Ok((log_w, log_h))
+    Ok(())
 }
 
 /// MUST stay `async fn` so Windows WebView2 window creation never deadlocks the UI thread (wry#583).
 #[tauri::command]
 async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String> {
-    let (_pos, size, scale) = monitor_work_area(&app);
-    let log_w = (size.width as f64) / scale;
-    let log_h = (size.height as f64) / scale;
+    let disp = resolve_target_display(&app);
 
     {
         let state = app.state::<AppState>();
@@ -371,13 +473,13 @@ async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String
             .unwrap_or(true);
         let mut view_guard = state.view.lock().unwrap();
         if size_changed || view_guard.quad.is_none() {
-            // Auto-enable 12-row slice mode when blueprint is taller than one game screen (>14 rows)
-            view_guard.slice_enabled = blueprint.h > 14;
-            view_guard.slice_size = 12;
+            let (quad, slice_en, slice_sz, info) = auto_fit_blueprint(&blueprint, &disp, None, None);
+            view_guard.slice_enabled = slice_en;
+            view_guard.slice_size = slice_sz;
             view_guard.slice_start = 0;
-            let (r0, r1) = active_row_range(&blueprint, &view_guard);
-            view_guard.quad = Some(default_quad_for_rows(blueprint.w, r1 - r0, log_w, log_h));
-            view_guard.active_row = r0;
+            view_guard.quad = Some(quad);
+            view_guard.fit_info = info;
+            view_guard.active_row = 0;
             view_guard.active_color = if blueprint.palette.is_empty() { -1 } else { 0 };
         }
         view_guard.visible = true;
@@ -387,7 +489,7 @@ async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String
         state.tracker.lock().unwrap().reset();
     }
 
-    let _ = ensure_overlay_windows(&app)?;
+    ensure_overlay_windows(&app, &disp)?;
 
     {
         let state = app.state::<AppState>();
@@ -401,6 +503,69 @@ async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String
 
     emit_snapshot(&app, &app.state::<AppState>());
     Ok(())
+}
+
+/// One-click re-detect of 《星布谷地》 game window / screen resolution & automatic rescaling.
+#[tauri::command]
+fn auto_fit_game_window(app: AppHandle, state: State<AppState>) -> Option<OverlayViewState> {
+    let disp = resolve_target_display(&app);
+    let bp = state.blueprint.lock().unwrap().clone()?;
+
+    // Re-align overlay & dock to the detected game window's monitor & position
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_position(disp.ov_pos);
+        let _ = ov.set_size(disp.ov_size);
+    }
+    if let Some(dock) = app.get_webview_window("dock") {
+        let log_x = (disp.ov_pos.x as f64) / disp.scale;
+        let log_y = (disp.ov_pos.y as f64) / disp.scale;
+        let game_log_x = (disp.game_rect.x as f64) / disp.scale;
+        let game_log_y = (disp.game_rect.y as f64) / disp.scale;
+        let game_log_w = (disp.game_rect.width as f64) / disp.scale;
+        let dock_w = dock
+            .outer_size()
+            .map(|s| (s.width as f64) / disp.scale)
+            .unwrap_or(880.0);
+        let dock_x = (game_log_x + (game_log_w - dock_w) * 0.5).max(log_x + 8.0);
+        let dock_y = (game_log_y + 8.0).max(log_y + 6.0);
+        let _ = dock.set_position(LogicalPosition::new(dock_x, dock_y));
+        raise_dock_above_overlay(&app);
+    }
+
+    let (view_clone, calib_clone) = {
+        let mut v = state.view.lock().unwrap();
+        let (quad, slice_en, slice_sz, info) = auto_fit_blueprint(&bp, &disp, None, None);
+        v.slice_enabled = slice_en;
+        v.slice_size = slice_sz;
+        v.slice_start = 0;
+        v.active_row = 0;
+        v.quad = Some(quad);
+        v.fit_info = info;
+        state.tracker.lock().unwrap().reset();
+        (v.clone(), state.calib.lock().unwrap().clone())
+    };
+
+    emit_view(&app, &view_clone, &calib_clone);
+    Some(view_clone)
+}
+
+#[tauri::command]
+fn scale_overlay(app: AppHandle, state: State<AppState>, factor: f64) -> Option<OverlayViewState> {
+    let f = factor.clamp(0.75, 1.35);
+    let (view_clone, calib_clone) = {
+        let mut v = state.view.lock().unwrap();
+        let q = v.quad.as_mut()?;
+        let cx = (q[0].x + q[1].x + q[2].x + q[3].x) * 0.25;
+        let cy = (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25;
+        for p in q.iter_mut() {
+            p.x = cx + (p.x - cx) * f;
+            p.y = cy + (p.y - cy) * f;
+        }
+        state.tracker.lock().unwrap().reset();
+        (v.clone(), state.calib.lock().unwrap().clone())
+    };
+    emit_view(&app, &view_clone, &calib_clone);
+    Some(view_clone)
 }
 
 #[tauri::command]
@@ -443,9 +608,7 @@ fn update_overlay_view(
     state: State<AppState>,
     patch: ViewPatch,
 ) -> OverlayViewState {
-    let (_, size, scale) = monitor_work_area(&app);
-    let log_w = (size.width as f64) / scale;
-    let log_h = (size.height as f64) / scale;
+    let disp = resolve_target_display(&app);
 
     let (view_clone, calib_clone) = {
         let bp_opt = state.blueprint.lock().unwrap().clone();
@@ -513,10 +676,11 @@ fn update_overlay_view(
                     v.active_row = nr0;
                 }
                 if v.slice_enabled != old_slice_enabled {
-                    // Toggling full <-> slice: re-center cleanly inside safe game ground area
-                    v.quad = Some(default_quad_for_rows(bp.w, nr1 - nr0, log_w, log_h));
+                    let (quad, _, _, info) =
+                        auto_fit_blueprint(bp, &disp, Some(v.slice_enabled), Some(v.slice_size));
+                    v.quad = Some(quad);
+                    v.fit_info = info;
                 } else if let (Some(q), Some((or0, or1))) = (v.quad, old_range) {
-                    // Stepping between slices: keep exact per-tile scale & perspective angle!
                     v.quad = Some(rescale_quad_height(q, or1 - or0, nr1 - nr0));
                 }
                 state.tracker.lock().unwrap().reset();
@@ -534,15 +698,14 @@ fn update_overlay_view(
 
 #[tauri::command]
 fn reset_overlay_quad(app: AppHandle, state: State<AppState>) -> Option<ScreenQuad> {
-    let (_, size, scale) = monitor_work_area(&app);
-    let log_w = (size.width as f64) / scale;
-    let log_h = (size.height as f64) / scale;
+    let disp = resolve_target_display(&app);
     let bp = state.blueprint.lock().unwrap().clone()?;
     let (view_clone, calib_clone, quad) = {
         let mut v = state.view.lock().unwrap();
-        let (r0, r1) = active_row_range(&bp, &v);
-        let quad = default_quad_for_rows(bp.w, r1 - r0, log_w, log_h);
+        let (quad, _, _, info) =
+            auto_fit_blueprint(&bp, &disp, Some(v.slice_enabled), Some(v.slice_size));
         v.quad = Some(quad);
+        v.fit_info = info;
         state.tracker.lock().unwrap().reset();
         (v.clone(), state.calib.lock().unwrap().clone(), quad)
     };
@@ -603,8 +766,6 @@ async fn sample_calibration_point(
 
     let phys_x = (origin.x as f64) + logical_x * scale;
     let phys_y = (origin.y as f64) + logical_y * scale;
-    // Sample a wider 33x33 patch (radius 14) so patterned tiles like polka-dot or floral
-    // tiles average the full tile texture instead of only the white center dot.
     let rad = (14.0 * scale).round().clamp(10.0, 24.0) as i32;
     let rect = ScreenRect {
         x: (phys_x.round() as i32) - rad - 2,
@@ -751,15 +912,19 @@ fn close_overlay(app: AppHandle, state: State<AppState>) {
 
 #[tauri::command]
 fn reset_dock_position(app: AppHandle) {
-    let (pos, size, scale) = monitor_work_area(&app);
-    let log_w = (size.width as f64) / scale;
+    let disp = resolve_target_display(&app);
+    let log_x = (disp.ov_pos.x as f64) / disp.scale;
+    let log_y = (disp.ov_pos.y as f64) / disp.scale;
+    let game_log_x = (disp.game_rect.x as f64) / disp.scale;
+    let game_log_y = (disp.game_rect.y as f64) / disp.scale;
+    let game_log_w = (disp.game_rect.width as f64) / disp.scale;
     if let Some(dock) = app.get_webview_window("dock") {
         let dock_w = dock
             .outer_size()
-            .map(|s| (s.width as f64) / scale)
+            .map(|s| (s.width as f64) / disp.scale)
             .unwrap_or(880.0);
-        let x = (pos.x as f64) / scale + (log_w - dock_w) * 0.5;
-        let y = (pos.y as f64) / scale + 10.0;
+        let x = (game_log_x + (game_log_w - dock_w) * 0.5).max(log_x + 8.0);
+        let y = (game_log_y + 8.0).max(log_y + 6.0);
         let _ = dock.set_position(LogicalPosition::new(x, y));
     }
 }
@@ -809,6 +974,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_overlay,
+            auto_fit_game_window,
+            scale_overlay,
             sync_overlay_blueprint,
             get_overlay_snapshot,
             update_overlay_view,

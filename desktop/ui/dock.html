@@ -275,23 +275,25 @@
     <div class="chips" id="colorChips"></div>
   </div>
 
-  <!-- 现场光影校准 & 快捷设置 -->
+  <!-- 现场光影校准 & 窗口适配 -->
   <div class="sub" id="calibSub" hidden>
-    <div class="sub-tip" id="calibTip">白天/黄昏/夜晚偏色时：先点「吸空地」点一下游戏草地，再选一块已铺好的砖点「吸该砖色」，识别更准。</div>
+    <div class="sub-row">
+      <button type="button" id="autoFitBtn" class="on" title="自动检测星布谷地游戏窗口与屏幕分辨率，缩放到最合适大小">🎯 自动适配游戏窗口</button>
+      <button type="button" id="scaleDownBtn" title="整体缩小 3%（保持比例）">－ 缩小</button>
+      <button type="button" id="scaleUpBtn" title="整体放大 3%（保持比例）">＋ 放大</button>
+      <button type="button" id="codesBtn" class="on">显示编号 ✓</button>
+      <span class="sub-tip" id="fitInfoTxt">打开蓝图时已按分辨率自动缩放</span>
+    </div>
     <div class="sub-row">
       <button type="button" id="pickGroundBtn">🌱 吸空地颜色</button>
       <select id="calibTileSel" aria-label="选择已铺好的地砖"></select>
       <button type="button" id="pickTileBtn">🧱 吸该砖颜色</button>
       <button type="button" id="resetCalibBtn">重置校准</button>
-    </div>
-    <div class="sub-row">
-      <button type="button" id="codesBtn" class="on">显示编号 ✓</button>
-      <button type="button" id="resetQuadBtn">还原居中矩形</button>
       <label class="op-box" title="检错宽松度：偏左更严格，偏右更宽松防误报">
         容差<input type="range" id="sensRange" min="65" max="140" value="100"><span id="sensVal">标准</span>
       </label>
-      <span class="sub-tip">快捷键：F8 锁/解锁 · F9 检错 · F10 显/隐</span>
     </div>
+    <div class="sub-tip" id="calibTip">白天/黄昏/夜晚或雪地偏色时：先点「吸空地」点一下游戏地面，再选一块已铺好的砖点「吸该砖色」，识别更准。</div>
     <div class="err-msg" id="errMsg" hidden></div>
   </div>
 </div>
@@ -461,6 +463,8 @@
       const curR = Math.max(r0, Math.min(r1 - 1, view.active_row || r0));
       $('rowLabel').textContent = `第 ${curR + 1} / ${bp.h} 排`;
 
+      $('fitInfoTxt').textContent = view.fit_info || '打开蓝图时已按屏幕/游戏窗口自动缩放';
+
       const parts = [];
       if (calib.has_ground) parts.push('已校空地');
       if (calib.tile_count > 0) parts.push(`已校 ${calib.tile_count} 种砖`);
@@ -557,7 +561,15 @@
   };
   $('resetCalibBtn').onclick = () => invoke('reset_calibration').catch(() => {});
   $('codesBtn').onclick = () => patchView({ show_codes: !view.show_codes });
-  $('resetQuadBtn').onclick = () => invoke('reset_overlay_quad').catch(() => {});
+  $('autoFitBtn').onclick = () => invoke('auto_fit_game_window').then(next => {
+    if (next) { view = next; renderUI(); }
+  }).catch(() => {});
+  $('scaleDownBtn').onclick = () => invoke('scale_overlay', { factor: 0.97 }).then(next => {
+    if (next) { view = next; renderUI(); }
+  }).catch(() => {});
+  $('scaleUpBtn').onclick = () => invoke('scale_overlay', { factor: 1.03 }).then(next => {
+    if (next) { view = next; renderUI(); }
+  }).catch(() => {});
   $('sensRange').oninput = e => {
     const v = (+e.target.value) / 100;
     patchView({ sensitivity: v });
