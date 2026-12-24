@@ -229,29 +229,191 @@ struct Cand {
     cam: Camera,
 }
 
-/// 依次在几个位置找网格（游戏只在光标附近显示白线），取最有把握的一处；都没把握就返回 None，不硬贴。
-pub fn detect_any(g: &Gray, e: &Edges, foci: &[(f64, f64)], yaw_hint: Option<f64>) -> Option<Snap> {
-    let mut best: Option<Snap> = None;
-    let mut take = |s: Option<Snap>| {
-        if let Some(s) = s {
-            if best.map_or(true, |b| s.sure > b.sure) {
-                best = Some(s);
+/// 证据够这么多才算铺了一大片砖，可以凭整个画面定夺；只有光标旁几格淡线时远远不到
+const RICH: f64 = 5000.0;
+
+/// 是不是同一套格子（方向、大小一样，整格错开也算同一套）
+fn same_grid(a: &Camera, b: &Camera, w: f64, h: f64) -> bool {
+    let q = std::f64::consts::FRAC_PI_2;
+    let d = (a.yaw - b.yaw).rem_euclid(q);
+    if d.min(q - d) > 0.06 || (a.dist / b.dist).ln().abs() > 0.05 {
+        return false;
+    }
+    let (Some(i), hb) = (a.h3(w, h).inv(), b.h3(w, h)) else { return false };
+    let Some(j) = hb.inv() else { return false };
+    let k = (((a.yaw - b.yaw) / q).round() as i32).rem_euclid(4) as usize;
+    // 同一个屏幕点在两套格子里的小数部分要一样
+    let p = (w * 0.5, h * 0.4);
+    let (u, v) = (i.at(p.0, p.1), j.at(p.0, p.1));
+    let u = crate::locate::turn(k).at(u.0, u.1);
+    let f = |x: f64| (x - x.round()).abs();
+    f(u.0 - v.0) < 0.2 && f(u.1 - v.1) < 0.2
+}
+
+/// 依次在几个位置找网格（游戏只在光标附近显示白线），没把握就返回 None，不硬贴。
+///
+/// 铺了砖以后，花砖会拼出斜着的菱形，单看一小块很像格子。所以几个位置的候选要放在一起，
+/// 看整个画面更支持哪一套，领先得多才提前收工。`hint` 是现在蓝图摆着的位置，也一起参加比较。
+pub fn detect_any(g: &Gray, e: &Edges, foci: &[(f64, f64)], hint: Option<Camera>) -> Option<Snap> {
+    let (w, h) = (g.w as f64, g.h as f64);
+    let sm = g.blur5();
+    let mut all: Vec<(Snap, f64)> = Vec::new();
+    let mut lines: Option<Snap> = None;
+    let top = |all: &[(Snap, f64)]| -> Option<(Snap, f64, f64)> {
+        let b = all.iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let other = all.iter().filter(|c| !same_grid(&c.0.cam, &b.0.cam, w, h)).map(|c| c.1).fold(0.0, f64::max);
+        Some((b.0, b.1, other))
+    };
+    // 几个位置同时算，省时间
+    let each = |part: &[(f64, f64)], job: &(dyn Fn((f64, f64)) -> Vec<Snap> + Sync)| -> Vec<(Snap, f64)> {
+        std::thread::scope(|sc| {
+            let run: Vec<_> = part.iter().map(|f| sc.spawn(move || job(*f).into_iter().map(|s| (s, evidence(e, &s.cam))).collect::<Vec<_>>())).collect();
+            run.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+        })
+    };
+    // 地上没铺砖：光标附近的细线清清楚楚就够了
+    let clear = |lines: &Option<Snap>, all: &[(Snap, f64)]| lines.is_some_and(|s| s.sure > 0.6) && all.iter().all(|c| c.1 < RICH);
+    for part in foci.chunks(3) {
+        for c in each(part, &|f| detect_lines(g, f, None).into_iter().collect()) {
+            if lines.map_or(true, |b| c.0.sure > b.sure) {
+                lines = Some(c.0);
+            }
+            all.push(c);
+        }
+        if clear(&lines, &all) {
+            break;
+        }
+    }
+    if let Some(c) = hint {
+        let at = c.h3(w, h).inv().map_or((0.0, 0.0), |i| i.at(foci[0].0, foci[0].1));
+        let s = refine(e, c, &Region::around(at, 8), 0.05);
+        all.push((Snap { sure: support(e, &s.cam, foci[0], 3), ..s }, evidence(e, &s.cam)));
+    }
+    // 只有几格细线、别处什么都没有时，不用到处找砖缝
+    let few = if clear(&lines, &all) { 1 } else { foci.len() };
+    for part in foci[..few.min(foci.len())].chunks(3) {
+        all.extend(each(part, &|f| {
+            find(&sm, e, f, None, &WIDE).into_iter().map(|s| Snap { sure: support(e, &s.cam, f, 3), ..s }).collect()
+        }));
+        if top(&all).is_some_and(|t| t.1 > RICH * 1.6 && t.2 < t.1 * 0.7) {
+            break;
+        }
+    }
+    if let Some((s, ev, other)) = top(&all) {
+        if ev > RICH && other < ev * 0.92 {
+            let cam = polish_wide(g, e, s.cam, ev);
+            return Some(Snap { cam, score: s.score.max(1.0), sure: s.sure.max(0.7) });
+        }
+    }
+    let seams = all.iter().map(|c| c.0).filter(|s| s.score >= MIN_SCORE && s.sure >= MIN_SURE).max_by(|a, b| a.sure.total_cmp(&b.sure));
+    match (lines, seams) {
+        (Some(a), Some(b)) if b.sure > a.sure && a.sure <= 0.6 => Some(b),
+        (Some(a), _) => Some(a),
+        (None, b) => b,
+    }
+}
+
+/// 用整个画面里看得见的砖边把镜头再修准。修完证据变少就不要。
+fn polish_wide(g: &Gray, e: &Edges, cam: Camera, ev: f64) -> Camera {
+    let (w, h) = (g.w as f64, g.h as f64);
+    let sm = g.blur5();
+    let mut best = (cam, ev);
+    let mut x = cam.arr();
+    for reach in [4.0f64, 3.0, 2.0, 2.0, 1.5] {
+        let hm = Camera::from_arr(&x).h3(w, h);
+        let Some(inv) = hm.inv() else { break };
+        let c = inv.at(w * 0.5, h * 0.4);
+        let c = (c.0.round(), c.1.round());
+        let mut seg: Vec<((f64, f64), (f64, f64), f64, f64)> = Vec::new();
+        for dir in 0..2 {
+            for a in -18i32..=18 {
+                for b in -18i32..18 {
+                    let q = |t: f64| if dir == 0 { (c.0 + a as f64, c.1 + b as f64 + t) } else { (c.0 + b as f64 + t, c.1 + a as f64) };
+                    let (m0, m1) = (q(0.15), q(0.85));
+                    if hm.w(m0.0, m0.1) < 0.05 || hm.w(m1.0, m1.1) < 0.05 {
+                        continue;
+                    }
+                    let (p, z) = (hm.at(m0.0, m0.1), hm.at(m1.0, m1.1));
+                    let (dx, dy) = (z.0 - p.0, z.1 - p.1);
+                    let l = dx.hypot(dy);
+                    if !(8.0..200.0).contains(&l) || is_hud(p.0, p.1, w, h) || is_hud(z.0, z.1, w, h) {
+                        continue;
+                    }
+                    let nr = (-dy / l, dx / l);
+                    const ST: f64 = 0.5;
+                    let k = (reach / ST) as usize + 2;
+                    let mut prof = vec![0.0f64; 2 * k + 1];
+                    let ok = prof.iter_mut().enumerate().all(|(i, v)| {
+                        let o = (i as f64 - k as f64) * ST;
+                        (0..12).all(|j| {
+                            let t = j as f64 / 11.0;
+                            sm.bil(p.0 + dx * t + nr.0 * o, p.1 + dy * t + nr.1 * o).map(|b| *v += b as f64 / 12.0).is_some()
+                        })
+                    });
+                    if !ok {
+                        continue;
+                    }
+                    let d1 = |i: usize| (prof[i + 1] - prof[i - 1]).abs();
+                    let Some(i) = (2..prof.len() - 2).max_by(|a, b| d1(*a).total_cmp(&d1(*b))) else { continue };
+                    if i == 2 || i == prof.len() - 3 {
+                        continue;
+                    }
+                    let (l0, m, r0) = (d1(i - 1), d1(i), d1(i + 1));
+                    let dd = l0 - 2.0 * m + r0;
+                    let sub = if dd < -1e-9 { (0.5 * (l0 - r0) / dd).clamp(-0.5, 0.5) } else { 0.0 };
+                    if m > 1.2 {
+                        seg.push((q(0.5), nr, (i as f64 - k as f64 + sub) * ST, m));
+                    }
+                }
             }
         }
-        best.filter(|b| b.sure > 0.6)
-    };
-    // 先找游戏自己画的细亮线，近处几格就够；没有再退回去看大片砖缝
-    for f in foci {
-        if let Some(s) = take(detect_lines(g, *f, yaw_hint)) {
-            return Some(s);
+        if seg.len() < 30 {
+            break;
+        }
+        for _ in 0..5 {
+            let now = Camera::from_arr(&x).h3(w, h);
+            let unit = [0.01, 0.01, 0.1, 0.05, 0.05];
+            let step: Vec<H3> = (0..5)
+                .map(|i| {
+                    let mut y = x;
+                    y[i] += unit[i];
+                    Camera::from_arr(&y).h3(w, h)
+                })
+                .collect();
+            let (mut at, mut bt) = ([[0.0; 5]; 5], [0.0; 5]);
+            for (m, nr, o, a) in &seg {
+                let p0 = hm.at(m.0, m.1);
+                let off = |k: &H3| {
+                    let q = k.at(m.0, m.1);
+                    (q.0 - p0.0) * nr.0 + (q.1 - p0.1) * nr.1
+                };
+                let f = off(&now);
+                let r = o - f;
+                let wt = a.min(12.0) / (1.0 + (r / 0.8).powi(2)).powi(2);
+                let j: Vec<f64> = step.iter().map(|s| off(s) - f).collect();
+                for u in 0..5 {
+                    bt[u] += wt * j[u] * r;
+                    for v in 0..5 {
+                        at[u][v] += wt * j[u] * j[v];
+                    }
+                }
+            }
+            for (u, row) in at.iter_mut().enumerate() {
+                row[u] += 1e-6 + row[u] * 1e-6;
+            }
+            let Some(d) = solve5(at, bt) else { break };
+            for i in 0..5 {
+                x[i] += d[i].clamp(-6.0, 6.0) * unit[i];
+            }
+            x[0] = x[0].clamp(0.6, 1.5707);
+        }
+        let c = Camera::from_arr(&x);
+        let v = evidence(e, &c);
+        if v > best.1 * 0.97 {
+            best = (c, v.max(best.1));
         }
     }
-    for f in foci {
-        if let Some(s) = take(detect(g, e, *f, yaw_hint)) {
-            return Some(s);
-        }
-    }
-    best
+    best.0
 }
 
 /// 看得见的格线占比低于这个数，就是碰巧压在了花纹、台阶上（实机截图里真格子多在 0.55 以上，假的最高 0.47）
@@ -275,16 +437,7 @@ pub fn fit_lines(g: &Gray, tl: &Edges, cam: Camera, focus: (f64, f64)) -> Option
     (n >= 14 && err < 0.4 && sure >= MIN_SURE && cam.dist > 17.0 && cam.dist < 75.0).then_some(Snap { cam, score: 1.0, sure })
 }
 
-/// 不靠任何初值，在整幅画面里找网格或大片砖缝。`focus` 是优先贴合的屏幕位置（工作分辨率）。
-pub fn detect(g: &Gray, e: &Edges, focus: (f64, f64), yaw_hint: Option<f64>) -> Option<Snap> {
-    find(&g.blur5(), e, focus, yaw_hint, &WIDE)
-        .into_iter()
-        .filter(|s| s.score >= MIN_SCORE)
-        .map(|s| Snap { sure: support(e, &s.cam, focus, 3), ..s })
-        .filter(|s| s.sure >= MIN_SURE)
-        .max_by(|a, b| a.score.total_cmp(&b.score))
-}
-
+/// 在 focus 附近的一大块地面里找格子或砖缝，返回几个精修过的候选
 fn find(sm: &Gray, e: &Edges, focus: (f64, f64), yaw_hint: Option<f64>, win: &Window) -> Vec<Snap> {
     let (w, h) = (sm.w as f64, sm.h as f64);
     let pitches: Vec<f64> = (0..15).map(|i| (42.0 + 3.2 * i as f64).to_radians()).collect();
@@ -445,6 +598,61 @@ pub fn polish(g: &Gray, cam: Camera, focus: (f64, f64)) -> (Camera, usize, f64) 
         out = (cam, seg.len(), er[er.len() / 2]);
     }
     out
+}
+
+/// 游戏里镜头拉到最远就是这么远。算出来更远，说明把砖里的小花纹当成格子了
+const FARTHEST: f64 = 33.1;
+
+/// 整个画面替这套格子说了多少话：每段格线比两旁（错开三分之一格）清楚就加分，反过来扣分，按长度算。
+/// 花砖拼出来的斜菱形只在那一片有线，真格子到处都有，放在一起比就分得开。
+pub fn evidence(e: &Edges, cam: &Camera) -> f64 {
+    let (w, h) = (e.w as f64, e.h as f64);
+    let hm = cam.h3(w, h);
+    let Some(i) = hm.inv() else { return 0.0 };
+    let q: Vec<_> = [(0.0, 0.0), (w, 0.0), (0.0, h * 0.75), (w, h * 0.75)].iter().map(|p| i.at(p.0, p.1)).collect();
+    let mid = i.at(w * 0.5, h * 0.4);
+    let lim = |f: fn(&(f64, f64)) -> f64, c: f64| {
+        let (a, b) = q.iter().map(f).fold((f64::MAX, f64::MIN), |m, v| (m.0.min(v), m.1.max(v)));
+        (a.max(c - 24.0).floor() as i32, b.min(c + 24.0).ceil() as i32)
+    };
+    let (x, y) = (lim(|p| p.0, mid.0), lim(|p| p.1, mid.1));
+    let mut sum = [0.0f64; 2];
+    for dir in 0..2 {
+        let (a, b) = if dir == 0 { (x, y) } else { (y, x) };
+        for u in a.0..=a.1 {
+            for v in b.0..b.1 {
+                let pt = |o: f64, t: f64| if dir == 0 { (u as f64 + o, v as f64 + t) } else { (v as f64 + t, u as f64 + o) };
+                let (m0, m1) = (pt(0.0, 0.0), pt(0.0, 1.0));
+                if hm.w(m0.0, m0.1) < 0.05 || hm.w(m1.0, m1.1) < 0.05 {
+                    continue;
+                }
+                let (p, r) = (hm.at(m0.0, m0.1), hm.at(m1.0, m1.1));
+                let l = (r.0 - p.0).hypot(r.1 - p.1);
+                if !(6.0..260.0).contains(&l) {
+                    continue;
+                }
+                let nr = (-(r.1 - p.1) / l, (r.0 - p.0) / l);
+                let seg = |o: f64| -> Option<f64> {
+                    let mut s = 0.0;
+                    for k in 0..6 {
+                        let c = pt(o, 0.12 + 0.152 * k as f64);
+                        let z = hm.at(c.0, c.1);
+                        if is_hud(z.0, z.1, w, h) {
+                            return None;
+                        }
+                        s += e.line(z.0, z.1, nr.0, nr.1)? as f64;
+                    }
+                    Some(s / 6.0)
+                };
+                if let (Some(on), Some(a), Some(b)) = (seg(0.0), seg(0.33), seg(-0.33)) {
+                    sum[dir] += l * (on - a.max(b)).clamp(-2.0, 5.0);
+                }
+            }
+        }
+    }
+    // 横竖两个方向都要有，只有一个方向的是台阶、栅栏
+    let v = sum[0].min(sum[1]) * 1.4 + sum[0].max(sum[1]) * 0.6;
+    if cam.dist > FARTHEST * 1.06 { v * 0.3 } else { v }
 }
 
 /// 有多少段格线真的看得见（横竖两个方向里较差的那个）。认错的格子往往只有一两条线碰巧压在花纹、台阶边上。
@@ -622,4 +830,11 @@ fn scan(g: &Gray, w: f64, h: f64, focus: (f64, f64), pitch: f64, yaw: f64, win: 
         t *= 1.012;
     }
     best
+}
+
+
+/// 镜头停稳后，铺好的砖够多就用整个画面把位置和角度一起修准；砖不够多返回 None
+pub fn settle(g: &Gray, e: &Edges, cam: Camera) -> Option<Camera> {
+    let ev = evidence(e, &cam);
+    (ev > RICH).then(|| polish_wide(g, e, cam, ev))
 }

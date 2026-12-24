@@ -7,7 +7,6 @@ use crate::img::Gray;
 
 const PATCH: i32 = 13;
 const MAX_FEAT: usize = 900;
-const MAX_KEYS: usize = 14;
 
 #[derive(Clone)]
 struct Feat {
@@ -405,132 +404,10 @@ fn sane(h: &H3) -> bool {
     (0.12..8.0).contains(&r)
 }
 
-struct Key {
-    f: Frame,
-    /// 格子 -> 该画面像素
-    h: H3,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Follow {
     /// 画面没动
     Still,
     Moved,
     Lost,
-}
-
-/// 记住若干关键画面的跟随器。所有坐标都在识别用的缩小画面里。
-#[derive(Default)]
-pub struct Tracker {
-    keys: Vec<Key>,
-    cur: usize,
-    last: Option<(Frame, H3)>,
-    pub lost_frames: u32,
-}
-
-impl Tracker {
-    /// 以当前画面和已对好的位置重新开始
-    pub fn anchor(&mut self, f: Frame, h: H3) {
-        self.keys.clear();
-        self.cur = 0;
-        self.lost_frames = 0;
-        self.keys.push(Key { f: f.clone(), h });
-        self.last = Some((f, h));
-    }
-    pub fn clear(&mut self) {
-        *self = Tracker::default();
-    }
-    pub fn active(&self) -> bool {
-        !self.keys.is_empty()
-    }
-    pub fn pose(&self) -> Option<H3> {
-        self.last.as_ref().map(|l| l.1).or_else(|| self.keys.get(self.cur).map(|k| k.h))
-    }
-    /// 蓝图在格子里挪动、旋转或微调：所有记住的画面一起改（c 右乘）
-    pub fn shift(&mut self, c: &H3) {
-        for k in self.keys.iter_mut() {
-            k.h = k.h.mul(c);
-        }
-        if let Some(l) = self.last.as_mut() {
-            l.1 = l.1.mul(c);
-        }
-    }
-    /// 不提取特征点，先快速看画面动没动；没动就省下大部分计算
-    pub fn still(&self, g: &Gray) -> bool {
-        self.lost_frames == 0 && self.last.as_ref().is_some_and(|l| changed(&l.0.thumb, &thumb(g)) < 0.004)
-    }
-
-    /// 喂一帧，返回格子 -> 画面的新位置。`area` 是蓝图占的格子范围 (x0,y0,x1,y1)。
-    pub fn step(&mut self, f: Frame, area: (f64, f64, f64, f64)) -> (Follow, Option<H3>) {
-        if self.keys.is_empty() {
-            return (Follow::Lost, None);
-        }
-        if self.lost_frames == 0 {
-            if let Some((lf, h)) = &self.last {
-                if moved(lf, &f) < 0.004 {
-                    return (Follow::Still, Some(*h));
-                }
-            }
-        }
-        let prev = self.pose();
-        let nk = self.keys.len();
-        // 先比当前关键画面，再比上一帧，最后把记住的都翻一遍
-        let mut res: Option<(H3, usize, f64, bool)> = None;
-        let try_key = |k: &Key, guess: bool| -> Option<(H3, usize, f64)> {
-            let g = if guess { prev.and_then(|p| k.h.inv().map(|i| p.mul(&i))) } else { None };
-            let fo = Focus { inv: k.h.inv()?, x0: area.0, y0: area.1, x1: area.2, y1: area.3 };
-            let (m, n, r) = match_frames(&k.f, &f, g.as_ref(), Some(&fo))?;
-            Some((m.mul(&k.h), n, r))
-        };
-        let good = |n: usize, r: f64| n >= 22 && r >= 0.22;
-        if let Some((h, n, r)) = try_key(&self.keys[self.cur], self.lost_frames == 0) {
-            if good(n, r) {
-                res = Some((h, n, r, false));
-            }
-        }
-        if res.is_none() && self.lost_frames == 0 {
-            if let Some((lf, lh)) = &self.last {
-                if let Some(li) = lh.inv() {
-                    let fo = Focus { inv: li, x0: area.0, y0: area.1, x1: area.2, y1: area.3 };
-                    if let Some((m, n, r)) = match_frames(lf, &f, Some(&H3::IDENTITY), Some(&fo)) {
-                        if good(n, r) {
-                            res = Some((m.mul(lh), n, r, true));
-                        }
-                    }
-                }
-            }
-        }
-        if res.is_none() {
-            let mut best: Option<(H3, usize, f64, usize)> = None;
-            for i in (0..nk).filter(|i| *i != self.cur || self.lost_frames == 0) {
-                if let Some((h, n, r)) = try_key(&self.keys[i], false) {
-                    if good(n, r) && best.as_ref().map_or(true, |b| n > b.1) {
-                        best = Some((h, n, r, i));
-                    }
-                }
-            }
-            if let Some((h, n, r, i)) = best {
-                self.cur = i;
-                res = Some((h, n, r, false));
-            }
-        }
-        let Some((h, n, r, via_last)) = res else {
-            self.lost_frames += 1;
-            return (Follow::Lost, None);
-        };
-        self.lost_frames = 0;
-        // 和关键画面重合变少时，记一张新的（只在证据足时记，免得记错）
-        if via_last || n < 90 {
-            if n >= 45 && r >= 0.4 {
-                if self.keys.len() >= MAX_KEYS {
-                    // 第一张是对齐时的，永远留着
-                    self.keys.remove(1);
-                }
-                self.keys.push(Key { f: Frame { feats: f.feats.clone(), thumb: Vec::new() }, h });
-                self.cur = self.keys.len() - 1;
-            }
-        }
-        self.last = Some((f, h));
-        (Follow::Moved, Some(h))
-    }
 }

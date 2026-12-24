@@ -1,3 +1,4 @@
+pub mod follow;
 pub mod geom;
 pub mod img;
 pub mod locate;

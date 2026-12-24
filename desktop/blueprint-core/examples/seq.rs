@@ -1,20 +1,19 @@
 //! 开发用：把一串连续画面喂给跟随器。每帧是 1280x720 灰度字节；gt 是每帧的真值矩阵(9 个 f64)
-use blueprint_core::{geom::*, img::*, track::*};
+use blueprint_core::{follow::*, geom::*, img::*};
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let d = std::fs::read(&a[1]).unwrap();
     let gt: Vec<f64> = std::fs::read(&a[2]).unwrap().chunks(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
     let (w, h) = (1280, 720);
-    let mut t = Tracker::default();
+    let mut t = Follower::default();
     let (mut es, mut lost, mut ms) = (vec![], vec![], vec![]);
     let area = (0.0, 0.0, 14.0, 9.0);
     for (i, f) in d.chunks(w * h).enumerate() {
         let g = Gray { w, h, d: f.iter().map(|v| *v as f32).collect() };
         let truth = H3(gt[i * 9..i * 9 + 9].try_into().unwrap());
         let t0 = std::time::Instant::now();
-        let fr = Frame::new(&g);
-        if i == 0 { println!("特征点 {}", fr.len()); t.anchor(fr, truth); continue; }
-        let (_s, p) = t.step(fr, area);
+        if i == 0 { t.anchor(&g, truth); continue; }
+        let (_s, p) = t.step(&g, area);
         ms.push(t0.elapsed().as_secs_f64() * 1e3);
         match p {
             None => lost.push(i),

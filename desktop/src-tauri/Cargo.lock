@@ -2269,7 +2269,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "petit-planet-blueprint"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "blueprint-core",
  "serde",
@@ -2278,6 +2278,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
+ "windows",
  "windows-sys 0.59.0",
 ]
 

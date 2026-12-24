@@ -216,9 +216,9 @@ pub fn find_game_window_rect() -> Option<DetectedWindow> {
 
 /// Capture an arbitrary desktop screen rectangle (in physical pixels) using standard
 /// read-only Win32 GDI BitBlt (zero game-process injection, zero hooks).
-/// Returns top-down RGBA8 bytes of length `rect.width * rect.height * 4`.
+/// Returns top-down BGRA8 bytes of length `rect.width * rect.height * 4`.
 #[cfg(windows)]
-pub fn capture_region_rgba(rect: ScreenRect) -> Result<Vec<u8>, String> {
+pub fn capture_region_bgra(rect: ScreenRect) -> Result<Vec<u8>, String> {
     use core::ffi::c_void;
     use core::ptr::null_mut;
     use windows_sys::Win32::Graphics::Gdi::{
@@ -277,14 +277,7 @@ pub fn capture_region_rgba(rect: ScreenRect) -> Result<Vec<u8>, String> {
         let old_obj = SelectObject(hdc_mem, hbmp);
         let ok = BitBlt(hdc_mem, 0, 0, w, h, hdc_screen, rect.x, rect.y, SRCCOPY);
 
-        let mut rgba = vec![0u8; byte_len];
-        if ok != 0 {
-            let src = core::slice::from_raw_parts(bits as *const u8, byte_len);
-            // Convert BGRA -> RGBA
-            for (d, s) in rgba.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                d.copy_from_slice(&[s[2], s[1], s[0], 255]);
-            }
-        }
+        let px = if ok != 0 { core::slice::from_raw_parts(bits as *const u8, byte_len).to_vec() } else { Vec::new() };
 
         SelectObject(hdc_mem, old_obj);
         DeleteObject(hbmp);
@@ -294,12 +287,12 @@ pub fn capture_region_rgba(rect: ScreenRect) -> Result<Vec<u8>, String> {
         if ok == 0 {
             return Err("屏幕读取失败（请确认游戏处于无边框或窗口模式）".into());
         }
-        Ok(rgba)
+        Ok(px)
     }
 }
 
 #[cfg(not(windows))]
-pub fn capture_region_rgba(_rect: ScreenRect) -> Result<Vec<u8>, String> {
+pub fn capture_region_bgra(_rect: ScreenRect) -> Result<Vec<u8>, String> {
     Err("实时屏幕地板检测目前仅支持 Windows PC".into())
 }
 

@@ -91,7 +91,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   </div>
   <div class="row">
    <span class="now">检查严不严 <span class="seg" id="loose"><button data-l="0.75">严</button><button data-l="1">正常</button><button data-l="1.4">松</button></span></span>
-   <label class="k"><input type="checkbox" data-v="recordable"><span>让录屏能拍到蓝图<small>开着时不跟镜头、不查对错</small></span></label>
+   <label class="k"><input type="checkbox" data-v="recordable"><span>让录屏能拍到蓝图<small id="recNote">开着时不跟镜头、不查对错</small></span></label>
   </div>
   <div class="row">
    <button id="reset">小窗放回原位</button>
@@ -147,7 +147,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     const build = v.mode === 'build';
     $('place').classList.toggle('on', !build); $('build').classList.toggle('on', build);
     const [k, t] = hint(); $('hint').className = k; $('hint').textContent = t; $('hint').title = t;
-    $('score').hidden = v.verify === false || v.recordable;
+    const blind = v.recordable && !v.solo; // 只能抓整块屏幕的旧系统，会拍到蓝图自己
+    $('recNote').hidden = !!v.solo;
+    $('score').hidden = v.verify === false || blind;
     $('score').innerHTML = `<span class="g">✓ ${prog.correct}/${prog.total}</span>` + (prog.wrong ? `<span class="r">✕ ${prog.wrong}</span>` : '') + (prog.unsure ? `<span class="o">? ${prog.unsure}</span>` : '');
     $('legend').classList.toggle('on', !!v.legend); $('moreBtn').classList.toggle('on', more); $('more').hidden = !more;
     $('rowClose').hidden = !leaving; $('close').classList.toggle('on', leaving);

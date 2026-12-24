@@ -1,21 +1,38 @@
 //! 后台线程：截图、贴合格子、跟随镜头、检查对错。界面只负责画。
 
-use crate::{capture, emit_view, find_place, save_now, App};
+use crate::grab::{self, Got, Grabber, Shot};
+use crate::{capture, emit_view, find_place, save_now, App, Pose};
+use blueprint_core::follow::Glide;
 use blueprint_core::geom::{is_hud, Camera, H3};
-use blueprint_core::img::Gray;
 use blueprint_core::locate::{locate, turn};
-use blueprint_core::snap::{detect_any, fit_lines, refine, support, thin_lines, Edges, Region, Snap, WORK_H};
-use blueprint_core::track::{Follow, Frame};
+use blueprint_core::snap::{self, detect_any, fit_lines, refine, support, thin_lines, Edges, Region, Snap};
+use blueprint_core::track::Follow;
 use blueprint_core::verify::CORRECT;
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 const CHECK_EVERY: Duration = Duration::from_millis(550);
+/// 算完以后，再传给界面、画出来、等屏幕刷新大约要这么久（秒）
+const SHOW_LAG: f64 = 0.030;
 
 pub fn start(app: AppHandle) {
+    // 查对错单独一个线程，免得查的那一下蓝图跟着卡一下
+    let (send, todo) = sync_channel::<(Shot, H3, u64)>(0);
+    let judge = app.clone();
+    std::thread::spawn(move || {
+        while let Ok((shot, h, rev)) = todo.recv() {
+            check(&judge, &shot, h, rev);
+        }
+    });
     std::thread::spawn(move || {
         let mut w = Worker {
             app,
+            send,
+            eye: Grabber::default(),
+            glide: Glide::default(),
+            born: Instant::now(),
+            rescue: false,
             last_place: Instant::now(),
             last_check: Instant::now(),
             last_save: Instant::now(),
@@ -25,26 +42,24 @@ pub fn start(app: AppHandle) {
             rescues: 0,
             cursor: None,
             settle: false,
+            shown: None,
         };
         loop {
             let t = Instant::now();
             let rest = w.tick();
-            std::thread::sleep(rest.saturating_sub(t.elapsed()).max(Duration::from_millis(8)));
+            std::thread::sleep(rest.saturating_sub(t.elapsed()).max(Duration::from_millis(1)));
         }
     });
 }
 
-struct Shot {
-    rgba: Vec<u8>,
-    w: usize,
-    h: usize,
-    g: Gray,
-    /// 识别画面 = 原画面 × s
-    s: f64,
-}
-
 struct Worker {
     app: AppHandle,
+    send: SyncSender<(Shot, H3, u64)>,
+    eye: Grabber,
+    glide: Glide,
+    born: Instant,
+    /// 下一帧凭已经铺好的砖重新找位置
+    rescue: bool,
     last_place: Instant,
     last_check: Instant,
     last_save: Instant,
@@ -55,6 +70,8 @@ struct Worker {
     cursor: Option<(i64, i64)>,
     /// 镜头刚停下，趁静止再对一次格子
     settle: bool,
+    /// 上次发给界面的位置
+    shown: Option<[f64; 9]>,
 }
 
 impl Worker {
@@ -62,6 +79,7 @@ impl Worker {
         let app = self.app.clone();
         let st = app.state::<App>();
         if !st.core.lock().unwrap().open {
+            self.eye.close();
             return Duration::from_millis(200);
         }
         if self.last_place.elapsed() > Duration::from_millis(400) {
@@ -72,13 +90,17 @@ impl Worker {
             self.last_save = Instant::now();
             save_now(&app);
         }
-        let (snap, build, view, rect, st_now) = {
+        let (snap, build, view, place, st_now) = {
             let mut c = st.core.lock().unwrap();
             let due = c.st != "paused" && c.view.visible && c.want_snap.is_some_and(|t| t <= Instant::now());
             if due {
                 c.want_snap = None;
             }
-            (due, c.view.mode == "build", c.view.clone(), c.place.game, c.st)
+            if std::mem::take(&mut c.want_rescue) && self.rescue_at.elapsed() > Duration::from_secs(4) {
+                self.rescue_at = Instant::now();
+                self.rescue = true;
+            }
+            (due, c.view.mode == "build", c.view.clone(), c.place, c.st)
         };
         if st_now == "paused" || !view.visible {
             return Duration::from_millis(150);
@@ -86,25 +108,49 @@ impl Worker {
         if build {
             self.watch_cursor();
         }
-        let active = !view.recordable && (view.follow || view.verify);
-        if view.recordable || !(snap || active) {
+        // 只抓游戏窗口时画面里没有蓝图，录屏能拍到蓝图也不碍事；抓整块屏幕就不行
+        let blind = view.recordable && !(place.hwnd.is_some() && grab::supported());
+        if blind || !(snap || view.follow || view.verify) {
             return Duration::from_millis(60);
         }
-        let Some(shot) = grab(rect) else { return Duration::from_millis(300) };
-        if snap {
-            self.snap(&shot, false);
+        let judge = build && view.verify && self.lost_since.is_none() && {
+            let t = self.last_check.elapsed();
+            t > CHECK_EVERY * 3 || (t > CHECK_EVERY && self.last_move.elapsed() > Duration::from_millis(120))
+        };
+        let rescue = std::mem::take(&mut self.rescue);
+        let shot = match self.eye.next(place.hwnd, place.game, snap || judge || rescue) {
+            Got::New(s) => s,
+            Got::Same => return Duration::ZERO,
+            Got::Fail => return Duration::from_millis(300),
+        };
+        if view.recordable && !self.eye.solo() {
+            return Duration::from_millis(60);
+        }
+        if snap || rescue {
+            self.snap(&shot, !snap);
             return Duration::from_millis(10);
         }
-        let moving = view.follow && self.follow(&shot);
-        let due = self.last_check.elapsed() > CHECK_EVERY;
-        if build && view.verify && due && self.lost_since.is_none() && (!moving || self.last_check.elapsed() > CHECK_EVERY * 3) {
-            self.last_check = Instant::now();
-            self.check(&shot);
+        if view.follow {
+            self.follow(&shot);
         }
-        if self.last_move.elapsed() < Duration::from_millis(1500) {
-            Duration::from_millis(45)
+        if judge && self.lost_since.is_none() {
+            let (h, rev) = {
+                let c = st.core.lock().unwrap();
+                (c.h, c.edits)
+            };
+            if let Some(h) = h {
+                // 上一次还没查完就下次再说
+                if self.send.try_send((shot, h, rev)).is_ok() {
+                    self.last_check = Instant::now();
+                }
+            }
+        }
+        // 镜头在动就一帧不落地跟；停久了歇着点
+        let idle = self.last_move.elapsed();
+        if idle < Duration::from_millis(1500) {
+            Duration::from_millis(if self.eye.solo() { 0 } else { 12 })
         } else {
-            Duration::from_millis(90)
+            Duration::from_millis(33)
         }
     }
 
@@ -126,6 +172,7 @@ impl Worker {
                     .mul(&H3::translate(old.game.width as f64 * -0.5, old.game.height as f64 * -0.5));
                 c.h = c.h.map(|h| m.mul(&h));
                 tr.clear();
+                self.glide.clear();
                 c.want_anchor = true;
                 if old.hwnd.is_some() || c.view.snapped {
                     c.want_snap = Some(Instant::now() + Duration::from_millis(500));
@@ -185,68 +232,75 @@ impl Worker {
         }
     }
 
-    /// 跟随镜头。返回这一帧镜头是否在动。
-    fn follow(&mut self, s: &Shot) -> bool {
+    /// 跟随镜头
+    fn follow(&mut self, s: &Shot) {
         let st = self.app.state::<App>();
         let mut tr = st.tracker.lock().unwrap();
         let (h, area, anchor) = {
             let mut c = st.core.lock().unwrap();
-            let Some(h) = c.h else { return false };
+            let Some(h) = c.h else { return };
             let a = c.want_anchor || !tr.active();
             c.want_anchor = false;
             (H3::scale(s.s, s.s).mul(&h), c.whole(), a)
         };
         if anchor {
-            tr.anchor(Frame::new(&s.g), h);
+            tr.anchor(&s.g, h);
+            self.glide.clear();
             self.lost_since = None;
+            drop(tr);
             self.set_state("ok");
-            return false;
+            return;
         }
-        if tr.still(&s.g) {
-            if self.settle && self.last_move.elapsed() > Duration::from_millis(350) {
-                self.settle = false;
-                drop(tr);
-                self.touch_up(s);
+        let (f, pose) = tr.step(&s.g, area);
+        let (Some(p), true) = (pose, f != Follow::Lost) else {
+            drop(tr);
+            self.glide.clear();
+            if tr_lost_long(&self.lost_since) {
+                self.set_state("lost");
             }
-            return false;
+            let since = *self.lost_since.get_or_insert_with(Instant::now);
+            // 跟丢一会儿还没回来：凭已铺好的砖重新找
+            if since.elapsed() > Duration::from_secs(2) && self.rescue_at.elapsed() > Duration::from_secs(4) && self.rescues < 8 {
+                self.rescue_at = Instant::now();
+                self.rescues += 1;
+                self.rescue = true;
+            }
+            return;
+        };
+        if self.lost_since.take().is_some() {
+            self.glide.clear();
         }
-        let (f, pose) = tr.step(Frame::new(&s.g), area);
-        match (f, pose) {
-            (Follow::Lost, _) | (_, None) => {
-                drop(tr);
-                if tr_lost_long(&self.lost_since) {
-                    self.set_state("lost");
-                }
-                let since = *self.lost_since.get_or_insert_with(Instant::now);
-                // 跟丢一会儿还没回来：凭已铺好的砖重新找
-                if since.elapsed() > Duration::from_secs(2) && self.rescue_at.elapsed() > Duration::from_secs(4) && self.rescues < 8 {
-                    self.rescue_at = Instant::now();
-                    self.rescues += 1;
-                    self.snap(s, true);
-                }
-                true
-            }
-            (_, Some(p)) => {
-                let moved = shift_px(&h, &p, s.g.w as f64, s.g.h as f64);
-                let mut c = st.core.lock().unwrap();
-                // 很小的晃动不理会，免得蓝图发抖
-                let real = moved > 0.7;
-                if real {
-                    c.h = Some(H3::scale(1.0 / s.s, 1.0 / s.s).mul(&p).normalized());
-                    self.last_move = Instant::now();
-                    self.settle = true;
-                }
-                let was_lost = self.lost_since.take().is_some();
-                self.rescues = 0;
-                c.st = "ok";
-                let pose = c.pose();
-                drop(c);
-                drop(tr);
-                if real || was_lost {
-                    let _ = self.app.emit("bp-pose", &pose);
-                }
-                real
-            }
+        self.rescues = 0;
+        // 画的时候镜头又往前走了一点，提前补上
+        if let Some(c) = tr.camera() {
+            self.glide.push(s.at.saturating_duration_since(self.born).as_secs_f64(), &c);
+        }
+        let next = self.glide.ahead(s.at.elapsed().as_secs_f64() + SHOW_LAG).and_then(|c| tr.pose_of(&c)).unwrap_or(p);
+        let (gw, gh) = (s.g.w as f64, s.g.h as f64);
+        let back = H3::scale(1.0 / s.s, 1.0 / s.s);
+        let mut c = st.core.lock().unwrap();
+        let was = c.st;
+        c.st = "ok";
+        // 很小的晃动不理会，免得蓝图发抖
+        if shift_px(&h, &p, gw, gh) > 0.25 {
+            c.h = Some(back.mul(&p).normalized());
+            self.last_move = Instant::now();
+            self.settle = true;
+        }
+        let Some(real) = c.h else { return };
+        // 停下时回到算准的位置
+        let show = if shift_px(&p, &next, gw, gh) > 0.25 { back.mul(&next) } else { real };
+        let pose = Pose { m: Some(c.to_css().mul(&show).normalized().0), ..c.pose() };
+        drop(c);
+        drop(tr);
+        let same = |a: &[f64; 9], b: &[f64; 9]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-9 * (1.0 + x.abs()));
+        if was != "ok" || self.shown.as_ref().zip(pose.m.as_ref()).is_none_or(|(a, b)| !same(a, b)) {
+            self.shown = pose.m;
+            let _ = self.app.emit("bp-pose", &pose);
+        }
+        if self.settle && self.last_move.elapsed() > Duration::from_millis(350) {
+            self.settle = false;
+            self.touch_up(s);
         }
     }
 
@@ -279,6 +333,24 @@ impl Worker {
         if rms > 3.0 {
             return;
         }
+        // 已经铺了一大片：用整个画面的砖缝，连角度一起修准，重新记住
+        let e = Edges::new(&s.g);
+        if let Some(c2) = snap::settle(&s.g, &e, cam) {
+            let new = c2.h3(gw, gh).mul(&Camera::h3(&cam, gw, gh).inv().map_or(H3::scale(1.0, 1.0), |i| i.mul(&hw)));
+            let d = shift_px(&hw, &new, gw, gh);
+            let cell = tile_px(&hw, gw, gh);
+            if d > cell * 0.02 && d < cell * 0.45 {
+                tr.anchor(&s.g, new);
+                self.glide.clear();
+                c.h = Some(H3::scale(1.0 / s.s, 1.0 / s.s).mul(&new).normalized());
+                let p = c.pose();
+                drop(c);
+                drop(tr);
+                self.shown = p.m;
+                let _ = self.app.emit("bp-pose", &p);
+            }
+            return;
+        }
         let Some(inv) = hw.inv() else { return };
         let raw = inv.at(gw * 0.5, gh * 0.45);
         // 优先用蓝图范围里的地面（平的）；蓝图不在画面里就用画面中间
@@ -291,7 +363,6 @@ impl Worker {
         let at = mouse.map(|(x, y)| ((x - place.x) as f64 * s.s, (y - place.y) as f64 * s.s)).filter(|p| !is_hud(p.0, p.1, gw, gh));
         let lines = at.and_then(|f| fit_lines(&s.g, &Edges::new(&thin_lines(&s.g, f)), cam, f));
         let snap = lines.unwrap_or_else(|| {
-            let e = Edges::new(&s.g);
             let r = refine(&e, cam, &Region::around(mid, 8), 0.04);
             let q = r.cam.h3(gw, gh).at(mid.0, mid.1);
             // 看得见的线太少，说明贴的是花印、台阶，宁可不动
@@ -300,8 +371,8 @@ impl Worker {
         let new = snap.cam.h3(gw, gh);
         let d = shift_px(&hw, &new, gw, gh);
         // 只接受小修正；修正太大说明认错了线
-        let cell = gh * 0.05;
-        if snap.score > 0.6 && d > 0.4 && d < cell * 0.22 {
+        let cell = tile_px(&hw, gw, gh);
+        if snap.score > 0.6 && d > cell * 0.03 && d < cell * 0.3 {
             if let Some(hi) = hw.inv() {
                 let m = hi.mul(&new).normalized();
                 tr.shift(&m);
@@ -309,6 +380,7 @@ impl Worker {
                 let p = c.pose();
                 drop(c);
                 drop(tr);
+                self.shown = p.m;
                 let _ = self.app.emit("bp-pose", &p);
             }
         }
@@ -317,10 +389,10 @@ impl Worker {
     /// 从画面里认格子，把蓝图贴上去。rescue：跟丢后的自救，只有认回原位才算数。
     fn snap(&mut self, s: &Shot, rescue: bool) {
         let st = self.app.state::<App>();
-        let (h, bp, area, status, rev, place) = {
+        let (h, bp, area, status, rev, place, snapped) = {
             let c = st.core.lock().unwrap();
             let (Some(h), Some(bp)) = (c.h, c.bp.clone()) else { return };
-            (h, bp, c.area(), c.mem.status.clone(), c.edits, c.place)
+            (h, bp, c.area(), c.mem.status.clone(), c.edits, c.place, c.view.snapped)
         };
         let (gw, gh) = (s.g.w as f64, s.g.h as f64);
         let mid_cell = ((area.0 + area.2) * 0.5, (area.1 + area.3) * 0.5);
@@ -332,7 +404,9 @@ impl Worker {
         }
         foci.extend([(0.5, 0.45), (0.3, 0.4), (0.7, 0.4), (0.5, 0.6)].map(|p| (gw * p.0, gh * p.1)));
         let e = Edges::new(&s.g);
-        let found = detect_any(&s.g, &e, &foci, None);
+        // 已经贴着的话，现在的位置也参加比较，不会被花纹带跑
+        let now = Camera::from_h3(&H3::scale(s.s, s.s).mul(&h), gw, gh).filter(|_| snapped && !rescue).map(|c| c.0);
+        let found = detect_any(&s.g, &e, &foci, now);
         let Some(found) = found else {
             if !rescue {
                 let mut c = st.core.lock().unwrap();
@@ -355,7 +429,7 @@ impl Worker {
         };
         let grid = H3::scale(1.0 / s.s, 1.0 / s.s).mul(&found.cam.h3(gw, gh));
         let done = status.iter().filter(|v| **v == CORRECT).count();
-        let back = if done >= 8 { locate(&bp, &status, &grid, &s.rgba, s.w, s.h) } else { None };
+        let back = if done >= 8 { s.px.as_ref().and_then(|p| locate(&bp, &status, &grid, &p.rgba(), s.w, s.h)) } else { None };
         if rescue && back.is_none() {
             return;
         }
@@ -371,7 +445,9 @@ impl Worker {
         c.h = Some(new.normalized());
         c.view.snapped = true;
         c.st = "ok";
-        tr.anchor(Frame::new(&s.g), H3::scale(s.s, s.s).mul(&new));
+        tr.anchor(&s.g, H3::scale(s.s, s.s).mul(&new));
+        self.glide.clear();
+        self.shown = None;
         self.lost_since = None;
         self.rescues = 0;
         if back.is_some() {
@@ -387,58 +463,57 @@ impl Worker {
         drop(tr);
         emit_view(&self.app);
     }
+}
 
-    fn check(&mut self, s: &Shot) {
-        let st = self.app.state::<App>();
-        let (bp, ck, h, r, mut light, loose, rev) = {
-            let c = st.core.lock().unwrap();
-            let (Some(bp), Some(ck), Some(h)) = (c.bp.clone(), c.checker.clone(), c.h) else { return };
-            (bp, ck, h, c.rows(), c.light.clone(), c.view.loose, c.edits)
-        };
-        let mut raw = ck.check(&bp, &h, &s.rgba, s.w, s.h, r.0, r.1, &mut light, loose);
-        if !raw.ready {
+/// 查对错。h 是这张画面里蓝图的位置，rev 是当时蓝图被挪过几次
+fn check(app: &AppHandle, s: &Shot, h: H3, rev: u64) {
+    let Some(px) = &s.px else { return };
+    let st = app.state::<App>();
+    let (bp, ck, r, mut light, loose) = {
+        let c = st.core.lock().unwrap();
+        let (Some(bp), Some(ck)) = (c.bp.clone(), c.checker.clone()) else { return };
+        (bp, ck, c.rows(), c.light.clone(), c.view.loose)
+    };
+    let mut raw = ck.check(&bp, &h, &px.rgba(), s.w, s.h, r.0, r.1, &mut light, loose);
+    if !raw.ready {
+        return;
+    }
+    let p = {
+        let mut c = st.core.lock().unwrap();
+        if c.edits != rev || c.bp.as_ref().map_or(true, |b| !std::sync::Arc::ptr_eq(b, &bp)) {
             return;
         }
-        let p = {
-            let mut c = st.core.lock().unwrap();
-            if c.edits != rev || c.bp.as_ref().map_or(true, |b| !std::sync::Arc::ptr_eq(b, &bp)) {
-                return;
-            }
-            // 铺好的砖突然大片「变脸」：多半是位置跟偏了，不能拿来判对错
-            if c.moved && c.mem.broken(&raw) {
-                c.mem = Default::default();
-            }
-            c.moved = false;
-            if c.mem.broken(&raw) {
-                drop(c);
-                if self.rescue_at.elapsed() > Duration::from_secs(4) {
-                    self.rescue_at = Instant::now();
-                    self.snap(s, true);
-                }
-                return;
-            }
-            let before = c.mem.status.clone();
-            c.light = light;
-            c.mem.merge(&mut raw, &bp);
-            if before == c.mem.status {
-                return;
-            }
-            c.dirty = true;
-            c.progress()
-        };
-        let _ = self.app.emit("bp-progress", &p);
-    }
+        // 铺好的砖突然大片「变脸」：多半是位置跟偏了，不能拿来判对错
+        if c.moved && c.mem.broken(&raw) {
+            c.mem = Default::default();
+        }
+        c.moved = false;
+        if c.mem.broken(&raw) {
+            c.want_rescue = true;
+            return;
+        }
+        let before = c.mem.status.clone();
+        c.light = light;
+        c.mem.merge(&mut raw, &bp);
+        if before == c.mem.status {
+            return;
+        }
+        c.dirty = true;
+        c.progress()
+    };
+    let _ = app.emit("bp-progress", &p);
 }
 
 fn tr_lost_long(since: &Option<Instant>) -> bool {
     since.is_some_and(|t| t.elapsed() > Duration::from_millis(350))
 }
 
-fn grab(rect: capture::ScreenRect) -> Option<Shot> {
-    let rgba = capture::capture_region_rgba(rect).ok()?;
-    let (w, h) = (rect.width as usize, rect.height as usize);
-    let (g, s) = Gray::from_rgba(&rgba, w, h, WORK_H);
-    Some(Shot { rgba, w, h, g, s })
+/// 画面中间一格大约多少像素
+fn tile_px(h: &H3, w: f64, hh: f64) -> f64 {
+    let Some(i) = h.inv() else { return hh * 0.05 };
+    let c = i.at(w * 0.5, hh * 0.45);
+    let (p, q) = (h.at(c.0, c.1), h.at(c.0 + 1.0, c.1));
+    (q.0 - p.0).hypot(q.1 - p.1).clamp(8.0, 400.0)
 }
 
 /// 画面上看得到的地面最多移动了多少像素。按画面取点，蓝图跑到画面外也算得准

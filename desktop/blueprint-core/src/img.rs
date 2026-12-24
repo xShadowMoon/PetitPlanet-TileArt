@@ -1,5 +1,6 @@
 //! 截屏像素的最小处理：灰度、缩小、模糊、双线性取样。
 
+#[derive(Clone)]
 pub struct Gray {
     pub w: usize,
     pub h: usize,
@@ -13,6 +14,11 @@ impl Gray {
 
     /// RGBA 整幅画面缩到指定高度的灰度图（区域平均）。返回灰度图与 缩小后/原图 的比例。
     pub fn from_rgba(rgba: &[u8], w: usize, h: usize, target_h: usize) -> (Gray, f64) {
+        Self::from_pixels(rgba, w * 4, w, h, target_h, [77, 150, 29])
+    }
+
+    /// 同上，每行 stride 字节、每个像素 4 字节，wt 是前三个通道的权重（合计 256）
+    pub fn from_pixels(px: &[u8], stride: usize, w: usize, h: usize, target_h: usize, wt: [u32; 3]) -> (Gray, f64) {
         let th = target_h.min(h).max(1);
         let s = th as f64 / h as f64;
         let tw = ((w as f64) * s).round().max(1.0) as usize;
@@ -24,18 +30,21 @@ impl Gray {
                 let (x0, x1) = (xs[x], xs[x + 1].max(xs[x] + 1));
                 let mut sum = 0u32;
                 for yy in y0..y1 {
-                    let mut p = (yy * w + x0) * 4;
-                    for _ in x0..x1 {
-                        sum += 77 * rgba[p] as u32 + 150 * rgba[p + 1] as u32 + 29 * rgba[p + 2] as u32;
-                        p += 4;
+                    let p = yy * stride + x0 * 4;
+                    for q in px[p..p + (x1 - x0) * 4].chunks_exact(4) {
+                        sum += wt[0] * q[0] as u32 + wt[1] * q[1] as u32 + wt[2] * q[2] as u32;
                     }
                 }
                 out[x] = sum as f32 / (256.0 * ((y1 - y0) * (x1 - x0)) as f32);
             }
         };
-        for (y, out) in g.d.chunks_mut(tw).enumerate() {
-            row(y, out);
-        }
+        let band = th.div_ceil(4);
+        std::thread::scope(|sc| {
+            for (k, part) in g.d.chunks_mut(tw * band).enumerate() {
+                let row = &row;
+                sc.spawn(move || part.chunks_mut(tw).enumerate().for_each(|(y, out)| row(k * band + y, out)));
+            }
+        });
         (g, s)
     }
 

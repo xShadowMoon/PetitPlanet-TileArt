@@ -11,7 +11,7 @@ fn main() {
     let (g, s) = Gray::from_rgba(&rgba, w, h, snap::WORK_H);
     let e = snap::Edges::new(&g);
     let t = std::time::Instant::now();
-    let r = snap::detect(&g, &e, (g.w as f64 * 0.48, g.h as f64 * 0.45), None).unwrap();
+    let r = snap::detect_any(&g, &e, &[(g.w as f64 * 0.48, g.h as f64 * 0.45)], None).unwrap();
     let grid = H3::scale(1.0 / s, 1.0 / s).mul(&r.cam.h3(g.w as f64, g.h as f64));
     let t1 = t.elapsed();
     match locate(&bp, &st, &grid, &rgba, w, h) {

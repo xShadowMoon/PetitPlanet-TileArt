@@ -1,9 +1,10 @@
 //! 用合成画面把整条流程走一遍：认格子 → 判对错 → 找回上次位置 → 跟镜头。
+use blueprint_core::follow::{Follower, Glide};
 use blueprint_core::geom::{Camera, H3};
 use blueprint_core::img::Gray;
 use blueprint_core::locate::{locate, turn};
 use blueprint_core::snap::{detect_any, Edges, WORK_H};
-use blueprint_core::track::{Follow, Frame, Tracker};
+use blueprint_core::track::Follow;
 use blueprint_core::verify::{Checker, Light, Memory, CORRECT, EMPTY, WRONG};
 use blueprint_core::{Blueprint, PaletteItem};
 
@@ -150,28 +151,6 @@ fn grid_and_old_position_are_found_again() {
 }
 
 #[test]
-fn follows_camera_and_reports_lost() {
-    let bp = blueprint();
-    let laid = |x: i64, y: i64| if x >= 0 && y >= 0 && x < bp.w as i64 && y < 5 { bp.cells[y as usize * bp.w + x as usize] } else { -1 };
-    let frame = |c: &Camera| Frame::new(&Gray::from_rgba(&render(&c.h3(W as f64, H as f64), &laid), W, H, WORK_H).0);
-    let mut t = Tracker::default();
-    let mut c = cam();
-    t.anchor(frame(&c), c.h3(W as f64, H as f64));
-    for _ in 0..8 {
-        c.tx += 0.35;
-        c.ty += 0.12;
-        c.yaw += 0.012;
-        let (f, h) = t.step(frame(&c), (0.0, 0.0, bp.w as f64, bp.h as f64));
-        assert_eq!(f, Follow::Moved);
-        let (a, b) = (h.unwrap().at(7.0, 4.0), c.h3(W as f64, H as f64).at(7.0, 4.0));
-        assert!((a.0 - b.0).hypot(a.1 - b.1) < 2.5, "跟偏了 {a:?} {b:?}");
-    }
-    let blank = Frame::new(&Gray::from_rgba(&vec![90u8; W * H * 4], W, H, WORK_H).0);
-    assert_eq!(t.step(blank, (0.0, 0.0, 14.0, 9.0)).0, Follow::Lost);
-    assert_eq!(t.step(frame(&c), (0.0, 0.0, 14.0, 9.0)).0, Follow::Moved, "画面恢复后应能接着跟");
-}
-
-#[test]
 fn quarter_turns_cycle() {
     let p = turn(1).mul(&turn(1)).mul(&turn(2)).at(3.0, 5.0);
     assert!((p.0 - 3.0).abs() < 1e-9 && (p.1 - 5.0).abs() < 1e-9);
@@ -268,5 +247,100 @@ fn half_melted_snow_is_not_mistaken_for_tiles() {
             ok += (mem.status[i] == if y < rows { CORRECT } else { EMPTY }) as i32;
         }
         assert!(ok * 100 >= n * 96, "铺了 {rows} 排时只认对 {ok}/{n}");
+    }
+}
+
+/// 画面上看得见的地面，两个位置最多差几格
+fn cells_off(a: &H3, b: &H3) -> f64 {
+    let (i, j) = (a.inv().unwrap(), b.inv().unwrap());
+    let mut m: f64 = 0.0;
+    for x in 1..10 {
+        for y in 1..7 {
+            let (p, q) = (i.at(x as f64 * 128.0, y as f64 * 90.0), j.at(x as f64 * 128.0, y as f64 * 90.0));
+            m = m.max((p.0 - q.0).hypot(p.1 - q.1));
+        }
+    }
+    m
+}
+
+#[test]
+fn fast_follow_stays_on_the_grid() {
+    let bp = blueprint();
+    let laid = |x: i64, y: i64| if (0..14).contains(&x) && (0..5).contains(&y) { bp.cells[y as usize * bp.w + x as usize] } else { -1 };
+    let area = (0.0, 0.0, bp.w as f64, bp.h as f64);
+    let see = |c: &Camera| Gray::from_rgba(&render(&c.h3(W as f64, H as f64), &laid), W, H, WORK_H).0;
+    let c0 = cam();
+    let mut f = Follower::default();
+    assert!(f.anchor(&see(&c0), c0.h3(W as f64, H as f64)));
+    // 蓝图往右挪两格、往下一格：跟随时一起带着
+    let slide = H3::translate(2.0, 1.0);
+    f.shift(&slide);
+    // 边转、边推拉、边平移，视角始终是歪的
+    let at = |k: f64| Camera { pitch: c0.pitch + 0.012 * k, yaw: c0.yaw + 0.03 * k, dist: c0.dist * (1.0 - 0.02 * k), tx: c0.tx + 0.35 * k, ty: c0.ty - 0.15 * k };
+    for k in 1..=9 {
+        let c = at(k as f64);
+        let (st, p) = f.step(&see(&c), area);
+        assert!(st != Follow::Lost, "第 {k} 帧跟丢");
+        let d = cells_off(&p.unwrap(), &c.h3(W as f64, H as f64).mul(&slide));
+        assert!(d < 0.08, "第 {k} 帧偏了 {d:.3} 格");
+    }
+    // 甩到完全没见过的地方：老实说跟丢，不乱贴
+    let away = Camera { tx: c0.tx + 90.0, ty: c0.ty + 70.0, ..c0 };
+    assert!(f.step(&see(&away), area).1.is_none());
+    // 切场景黑一下也一样
+    let blank = Gray::from_rgba(&vec![90u8; W * H * 4], W, H, WORK_H).0;
+    assert!(f.step(&blank, area).1.is_none());
+    // 转回来，自己接上
+    let (_, p) = f.step(&see(&c0), area);
+    let d = cells_off(&p.expect("转回来没找到"), &c0.h3(W as f64, H as f64).mul(&slide));
+    assert!(d < 0.08, "找回来偏了 {d:.3} 格");
+}
+
+#[test]
+fn glide_leads_while_moving_and_rests_when_still() {
+    let c = cam();
+    let mut g = Glide::default();
+    let at = |t: f64| Camera { tx: c.tx + 6.0 * t, ..c };
+    for i in 0..4 {
+        g.push(i as f64 / 60.0, &at(i as f64 / 60.0));
+    }
+    let (now, want) = (at(3.0 / 60.0).tx, at(3.0 / 60.0 + 0.04).tx);
+    let got = g.ahead(0.04).unwrap().tx;
+    assert!(got > now + 0.15 && got < want + 1e-6, "{now} {got} {want}");
+    for i in 4..8 {
+        g.push(i as f64 / 60.0, &at(3.0 / 60.0));
+    }
+    assert_eq!(g.ahead(0.04).unwrap().tx, now);
+}
+
+/// 每块砖上的斜纹拼起来是一片大菱形，比砖缝还显眼，不能把它当成格子
+#[test]
+fn diamond_pattern_is_not_taken_for_the_grid() {
+    for (yaw, pitch) in [(0.04, 86f64), (-0.03, 72.0)] {
+        let c = Camera { pitch: pitch.to_radians(), yaw, dist: 30.0, tx: 7.2, ty: 4.4 };
+        let inv = c.h3(W as f64, H as f64).inv().unwrap();
+        let mut img = vec![255u8; W * H * 4];
+        for y in 0..H {
+            for x in 0..W {
+                let mut v = 0.0;
+                for (dx, dy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
+                    let (gx, gy) = inv.at(x as f64 + dx, y as f64 + dy);
+                    let (a, b) = (gx - gx.floor(), gy - gy.floor());
+                    let edge = a.min(b).min(1.0 - a).min(1.0 - b);
+                    let slant = ((a - 0.5).abs() + (b - 0.5).abs() - 0.5).abs();
+                    let dot = (a - 0.5).hypot(b - 0.5) < 0.16;
+                    v += 0.25 * if slant < 0.06 { 205.0 } else if dot { 190.0 } else if edge < 0.045 { 96.0 } else { 135.0 };
+                }
+                let v = v + 8.0 * noise(x as i64, y as i64);
+                let i = (y * W + x) * 4;
+                img[i..i + 3].copy_from_slice(&[v as u8, (v * 0.95) as u8, (v * 0.8) as u8]);
+            }
+        }
+        let g = Gray::from_rgba(&img, W, H, WORK_H).0;
+        let s = detect_any(&g, &Edges::new(&g), &[(640.0, 324.0), (384.0, 288.0), (896.0, 288.0)], None).expect("没认出来");
+        let q = std::f64::consts::FRAC_PI_2;
+        let d = (s.cam.yaw - yaw).rem_euclid(q);
+        assert!(d.min(q - d) < 0.02, "转角认成了 {:.1} 度", s.cam.yaw.to_degrees());
+        assert!((s.cam.dist / c.dist - 1.0).abs() < 0.03, "大小认错：{:.1}", s.cam.dist);
     }
 }

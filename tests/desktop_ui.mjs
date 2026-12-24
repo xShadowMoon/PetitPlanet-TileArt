@@ -116,6 +116,10 @@ try {
   await click('#build'); assert.equal((await calls('update_view')).at(-1).patch.mode, 'build');
   await click('#score'); assert.ok((await b.ev(`return window.__SENT`)).includes('bp-flash'));
   await click('#moreBtn'); assert.equal(await hidden('more'), false); await shot('dock_more');
+  // 录屏能拍到蓝图：新系统照样查对错，旧系统说明会停
+  await upd('snapshot', snap({ recordable: true, solo: true })); assert.equal(await hidden('score'), false); assert.equal(await hidden('recNote'), true);
+  await upd('snapshot', snap({ recordable: true, solo: false })); assert.equal(await hidden('score'), true); assert.equal(await hidden('recNote'), false);
+  await upd('snapshot', snap({ slice_on: true }));
   await click('[data-l="1.4"]'); assert.equal((await calls('update_view')).at(-1).patch.loose, 1.4);
   await click('#clear'); assert.equal((await calls('clear_progress')).length, 0); await click('#clear'); assert.equal((await calls('clear_progress')).length, 1);
   await click('#fold'); assert.equal(await hidden('rest'), true); await b.wait(150);

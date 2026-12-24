@@ -9,3 +9,7 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 serde_json = "1"
+
+# 测试要算整张画面，不开优化会慢很多
+[profile.test]
+opt-level = 2

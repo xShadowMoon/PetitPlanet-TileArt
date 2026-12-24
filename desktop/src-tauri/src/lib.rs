@@ -4,11 +4,12 @@
 //! 不读游戏内存、不注入、不模拟操作。
 
 mod capture;
+mod grab;
 mod worker;
 
 use blueprint_core::geom::H3;
 use blueprint_core::locate::turn;
-use blueprint_core::track::Tracker;
+use blueprint_core::follow::Follower;
 use blueprint_core::verify::{Checker, Light, Memory, CORRECT};
 use blueprint_core::Blueprint;
 use capture::ScreenRect;
@@ -48,6 +49,8 @@ pub struct View {
     pub slice_w: usize,
     /// 让录屏、截图能拍到蓝图；这时看不到干净的游戏画面，跟随和对错检查会停
     pub recordable: bool,
+    /// 能不能只抓游戏窗口。能的话，录屏拍得到蓝图时也照样跟镜头、查对错
+    pub solo: bool,
     pub legend: bool,
     /// 已经贴住游戏的格子
     pub snapped: bool,
@@ -72,6 +75,7 @@ impl Default for View {
             slice_col: 0,
             slice_w: 26,
             recordable: false,
+            solo: grab::supported(),
             legend: true,
             snapped: false,
         }
@@ -181,6 +185,8 @@ pub(crate) struct Core {
     /// 没认出来还能自动再试几次：窗口切换动画、提示弹窗挡一下很常见
     pub snap_tries: u8,
     pub want_anchor: bool,
+    /// 铺好的砖大片对不上了，重新认一次位置
+    pub want_rescue: bool,
     /// 蓝图被手动挪过：下次检查如果大片对不上，就当是换了地方
     pub moved: bool,
     pub dirty: bool,
@@ -190,7 +196,7 @@ pub(crate) struct Core {
 /// 加锁顺序固定：先 tracker 后 core，避免互相等
 #[derive(Default)]
 pub(crate) struct App {
-    pub tracker: Mutex<Tracker>,
+    pub tracker: Mutex<Follower>,
     pub core: Mutex<Core>,
 }
 
@@ -696,7 +702,6 @@ fn set_mode(c: &mut Core, build: bool) {
     c.view.mode = if build { "build" } else { "place" }.into();
     if build {
         c.view.visible = true;
-        c.want_anchor = true;
         if c.view.snapped {
             c.say("info", "");
         } else {
@@ -735,7 +740,9 @@ fn update_view(app: AppHandle, state: State<App>, patch: Patch) {
         if patch.follow == Some(true) || patch.recordable == Some(false) {
             c.want_anchor = true;
         }
-        if patch.recordable == Some(true) {
+        if patch.recordable == Some(true) && c.view.solo {
+            c.say("info", "录屏能拍到蓝图了，照常跟镜头、查对错。");
+        } else if patch.recordable == Some(true) {
             c.say("warn", "录屏能拍到蓝图了。这期间不会跟随镜头、也不查对错，录完记得关掉。");
         } else if patch.recordable == Some(false) {
             c.say("info", "");
@@ -812,7 +819,7 @@ fn snap_now(app: AppHandle, state: State<App>, quiet: Option<bool>) {
 }
 
 fn request_snap(c: &mut Core, quiet: bool) {
-    if c.view.recordable {
+    if c.view.recordable && !c.view.solo {
         c.say("warn", "「录屏能拍到蓝图」开着时看不到干净的游戏画面，先在「更多」里关掉它。");
         return;
     }
