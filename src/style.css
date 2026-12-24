@@ -300,7 +300,7 @@ a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
 .btn-dl{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:7px 16px;border-radius:10px;background:#1e7e5b;color:#fff;font-size:14px;font-weight:700;text-decoration:none}
 .btn-dl:hover{filter:brightness(1.08)}
 .btn-dl:focus-visible,a.hdr-btn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.modal .demo-box{width:min(96vw,920px)}
+.modal .demo-box{width:min(100%,920px)}
 .demo-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;min-height:46px;font-size:14px}
 #demoScore{display:flex;gap:10px;flex:none;font-variant-numeric:tabular-nums}
 #demoScore .g{color:var(--deep)}#demoScore .r{color:var(--acc)}
@@ -324,7 +324,7 @@ a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
 @media(max-width:640px){
  .hdr-acts .web-only{display:none}
  .demo-main{grid-template-columns:minmax(0,1fr)}
- .demo-stage{height:42vh}
+ .demo-stage{height:calc(42vh - var(--st,0px));min-height:220px}
  #demoKinds{grid-template-columns:repeat(3,minmax(0,1fr))}
  #demoKinds button{flex-wrap:wrap;gap:4px 6px;font-size:12px;align-content:flex-start}
  #demoKinds span{flex-basis:100%}
@@ -333,3 +333,10 @@ a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
 #demoClose{flex:none;white-space:nowrap}
 @media(max-width:360px){#hdrLoadProj{display:none}}
 @media(prefers-reduced-motion:reduce){#demoBlue{transition:none}}
+
+/* 手机安全区：只有 B 站 Toy 版会设 --st / --sb，网页版是 0 */
+header{padding-top:calc(10px + var(--st,0px))}
+.modal{padding:calc(16px + var(--st,0px)) 16px calc(16px + var(--sb,0px))}
+.modal .box{max-height:calc(92vh - var(--st,0px) - var(--sb,0px))}
+.mob-top{margin-bottom:var(--sb,0px)}
+@media(max-width:860px){header{padding-top:calc(8px + var(--st,0px))}main{padding-bottom:calc(72px + var(--sb,0px))}}

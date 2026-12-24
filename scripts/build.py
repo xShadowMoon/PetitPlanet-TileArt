@@ -2,10 +2,15 @@
 
 python scripts/build.py          生成
 python scripts/build.py --check  只检查 index.html 是不是最新（CI 用）
+python scripts/build.py --toy    生成 B 站 Toy 更新包 dist/toy.zip（没有站外链接，脚本样式拆成独立文件）
 """
 import base64
+import hashlib
 import json
+import re
+import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +31,59 @@ app_js = (SRC / 'app.js').read_text(encoding='utf-8').strip()
 demo_js = (SRC / 'demo.js').read_text(encoding='utf-8').strip()
 
 html = (SRC / 'template.html').read_text(encoding='utf-8')
-for token, value in [
+
+
+def fill(html, pairs):
+    for token, value in pairs:
+        if token not in html:
+            sys.exit(f'src/template.html 缺少占位符: {token}')
+        html = html.replace(token, value)
+    return html
+
+
+def build_toy():
+    """B 站 Toy 禁止站外链接和 exe，所以 site 标记之间的内容整段去掉，换上 toy 标记里的。"""
+    page = re.sub(r'<!--site-->.*?<!--/site-->\n?', '', html, flags=re.S)
+    page = re.sub(r'<!--toy(.*?)toy-->', r'\1', page, flags=re.S)
+    demo = re.sub(r'/\*site\*/.*?/\*/site\*/\n?', '', demo_js, flags=re.S)
+    demo = demo.split('\n', 1)[1]  # 去掉开头那行提到站外入口的注释
+    toy_js = (SRC / 'toy.js').read_text(encoding='utf-8').strip()
+    script = '{\n' + '\n'.join([toy_js, color_js, app_js, demo]) + '\n}\n'
+    out = ROOT / 'dist' / 'toy'
+    shutil.rmtree(out, ignore_errors=True)
+    (out / 'assets').mkdir(parents=True)
+
+    def asset(name, ext, data):
+        data = data.encode('utf-8') if isinstance(data, str) else data
+        path = f'assets/{name}-{hashlib.sha256(data).hexdigest()[:10]}.{ext}'
+        (out / path).write_bytes(data)
+        return './' + path
+
+    page = re.sub(r'<style>\n/\*__STYLE__\*/\n</style>', f'<link rel="stylesheet" href="{asset("style", "css", style)}">', page)
+    page = re.sub(r'<script>\n\{\n/\*__COLOR_JS__\*/.*?</script>', lambda m: f'<script src="{asset("app", "js", script)}"></script>', page, flags=re.S)
+    page = page.replace('href="favicon.ico"', 'href="./favicon.ico"').replace('"apple-touch-icon.png"', '"./apple-touch-icon.png"')
+    page = fill(page, [('__ICON__', icon_uri), ('__PALETTE__', palette_json), ('__FLOWERS__', flowers_json), ('__SAMPLE__', sample_uri)])
+    left = re.findall(r'https?://[^\s"\'`)<]+', page + script + style)
+    bad = [u for u in left if not u.startswith(('http://www.w3.org/', 'https://s1.hdslb.com/'))]
+    if bad or '__' in re.sub(r'__PP_\w+|__TAURI_INTERNALS__', '', page) or re.search(r'\.exe\b', page + script):
+        sys.exit(f'Toy 版里还有站外链接、exe 或没填的占位符: {bad}')
+    (out / 'index.html').write_text(page, encoding='utf-8', newline='\n')
+    for name in ('favicon.ico', 'apple-touch-icon.png'):
+        shutil.copy2(ROOT / name, out / name)
+    with zipfile.ZipFile(ROOT / 'dist' / 'toy.zip', 'w', zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(out.rglob('*')):
+            if f.is_file():
+                z.write(f, f.relative_to(out).as_posix())
+    print(f'dist/toy.zip {(ROOT / "dist" / "toy.zip").stat().st_size // 1024} KB，index.html {len(page.encode()) // 1024} KB')
+
+
+if '--toy' in sys.argv:
+    build_toy()
+    sys.exit()
+
+html = re.sub(r'<!--/?site-->|\n?<!--toy.*?toy-->', '', html, flags=re.S)
+demo_js = re.sub(r'/\*/?site\*/\n?', '', demo_js)
+html = fill(html, [
     ('/*__STYLE__*/', style),
     ('__ICON__', icon_uri),
     ('__PALETTE__', palette_json),
@@ -35,10 +92,7 @@ for token, value in [
     ('/*__COLOR_JS__*/', color_js),
     ('/*__APP_JS__*/', app_js),
     ('/*__DEMO_JS__*/', demo_js),
-]:
-    if token not in html:
-        sys.exit(f'src/template.html 缺少占位符: {token}')
-    html = html.replace(token, value)
+])
 
 out = ROOT / 'index.html'
 

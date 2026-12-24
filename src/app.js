@@ -3334,10 +3334,18 @@ async function save(canvas, name) {
   if (!blob) return;
   if (lastSaveUrl) URL.revokeObjectURL(lastSaveUrl);
   const url = lastSaveUrl = URL.createObjectURL(blob);
-  try { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } catch {}
+  const album = window.PP_ALBUM; // B 站 Toy 版才有：直接存进手机相册
+  if (!album) try { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } catch {}
   $('mtitle').textContent = '长按或右键图片保存';
   $('msub').textContent = '已尝试自动下载；若未触发，可长按或右键下方图片保存';
   $('mimg').src = url; $('mimg').hidden = false; $('mtxt').hidden = true; $('modal').classList.add('on');
+  if (!album) return;
+  $('msub').textContent = '正在存到相册……';
+  if (await album(canvas)) { $('mtitle').textContent = '图片已保存'; $('msub').textContent = '已存到手机相册'; }
+  else {
+    try { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } catch {}
+    $('msub').textContent = '手机上长按图片保存；电脑上会自动下载，没反应就点右键另存';
+  }
 }
 function tileCanvas(size) {
   const { W, H } = S.pix, c = document.createElement('canvas'); c.width = W * size; c.height = H * size;

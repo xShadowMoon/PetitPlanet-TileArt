@@ -1,10 +1,12 @@
-// ---- 电脑版入口：下载、GitHub、网页上试玩「照着蓝图铺」 ----
+// ---- 网页上试玩「照着蓝图铺」；site 标记之间是电脑版下载和 GitHub 入口，Toy 版会去掉 ----
 (() => {
+/*site*/
   const REPO = 'https://github.com/xShadowMoon/PetitPlanet-TileArt', EXE = 'PetitPlanet-TileArt.exe';
   if (window.__TAURI_INTERNALS__) { document.querySelectorAll('.web-only').forEach(e => { e.hidden = true; }); return; }
   // 主站自己存了一份，国内下载快；别的地方打开就去 GitHub 下最新版
   const dl = location.hostname === 'xbgd.shadowcary.com' ? EXE : `${REPO}/releases/latest/download/${EXE}`;
   document.querySelectorAll('[data-dl]').forEach(a => { a.href = dl; a.setAttribute('download', EXE); });
+/*/site*/
 
   const ART = [
     '.K........K.',
@@ -71,7 +73,7 @@
     $('demoAuto').textContent = auto ? '停一下' : '自动铺给我看'; $('demoAuto').disabled = !snapped || (!auto && !goal.some((t, i) => t >= 0 && laid[i] < 0));
     $('demoSnap').disabled = snapped;
     const at = over >= 0 && goal[over] >= 0 ? pal[goal[over]] : null;
-    $('demoHint').textContent = !snapped ? '蓝图刚打开时还没对上地面，软件会自己找到格子贴上去……'
+    $('demoHint').textContent = !snapped ? '蓝图还没对上地面，正在自动找格子贴上去……'
       : done === total ? '全部铺对了，完工！在游戏里就是这样照着铺。'
       : note || (at && laid[over] !== goal[over] ? `这一格要铺 ${at.code}：${at.name}` : bad ? `有 ${bad} 块铺错了（红框）。选对的砖，点它就能改。` : '选一种砖，点地面照着编号铺。按住拖动可以转镜头。');
     drawGround(); drawBlue();

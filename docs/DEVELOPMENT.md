@@ -11,6 +11,7 @@ PetitPlanet-TileArt/
 │   ├── color.js          # sRGB ↔ Lab 转换与 CIEDE2000 色差计算
 │   ├── app.js            # 图像处理、交互编辑、施工打卡与导入导出逻辑
 │   ├── demo.js           # 网页上的蓝图试玩、电脑版下载入口
+│   ├── toy.js            # 只进 B 站 Toy 版：安全区、存相册
 │   ├── palette.json      # 路面、印花和草地的颜色与 32×32 贴图
 │   └── sample.jpg        # 内置「用示例图试试」压缩示例图
 ├── scripts/build.py      # 将 src/ 内联拼成根目录单个 index.html
@@ -18,6 +19,7 @@ PetitPlanet-TileArt/
 │   ├── smoke.mjs         # 冒烟测试
 │   ├── demo.mjs          # 蓝图试玩和下载链接的测试
 │   ├── desktop_ui.mjs    # 电脑版悬浮窗界面的测试
+│   ├── toy.mjs           # B 站 Toy 更新包的测试
 │   ├── cdp.mjs           # 控制无头 Chrome
 │   └── sample.png        # 测试用的示例图
 ├── desktop/              # 电脑版（见 desktop/README.md）
@@ -34,6 +36,15 @@ python scripts/build.py --check  # 检查 index.html 是不是最新
 node tests/smoke.mjs             # 测试主要功能
 node tests/demo.mjs              # 测试网页上的蓝图试玩
 ```
+
+## B 站 Toy 更新包
+
+```sh
+python scripts/build.py --toy    # 生成 dist/toy.zip，直接传到 Toy 发布平台
+node tests/toy.mjs               # 模拟 B 站环境测试
+```
+
+Toy 禁止站外链接和 .exe，所以模板里 `<!--site-->` 之间的内容（GitHub、电脑版下载）在这个包里会去掉，换成 `<!--toy … toy-->` 里的；混进站外链接时生成会直接报错。
 
 ## 转换原理
 

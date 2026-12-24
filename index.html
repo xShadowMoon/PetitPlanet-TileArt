@@ -313,7 +313,7 @@ a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
 .btn-dl{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:7px 16px;border-radius:10px;background:#1e7e5b;color:#fff;font-size:14px;font-weight:700;text-decoration:none}
 .btn-dl:hover{filter:brightness(1.08)}
 .btn-dl:focus-visible,a.hdr-btn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.modal .demo-box{width:min(96vw,920px)}
+.modal .demo-box{width:min(100%,920px)}
 .demo-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;min-height:46px;font-size:14px}
 #demoScore{display:flex;gap:10px;flex:none;font-variant-numeric:tabular-nums}
 #demoScore .g{color:var(--deep)}#demoScore .r{color:var(--acc)}
@@ -337,7 +337,7 @@ a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
 @media(max-width:640px){
  .hdr-acts .web-only{display:none}
  .demo-main{grid-template-columns:minmax(0,1fr)}
- .demo-stage{height:42vh}
+ .demo-stage{height:calc(42vh - var(--st,0px));min-height:220px}
  #demoKinds{grid-template-columns:repeat(3,minmax(0,1fr))}
  #demoKinds button{flex-wrap:wrap;gap:4px 6px;font-size:12px;align-content:flex-start}
  #demoKinds span{flex-basis:100%}
@@ -346,6 +346,13 @@ a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
 #demoClose{flex:none;white-space:nowrap}
 @media(max-width:360px){#hdrLoadProj{display:none}}
 @media(prefers-reduced-motion:reduce){#demoBlue{transition:none}}
+
+/* 手机安全区：只有 B 站 Toy 版会设 --st / --sb，网页版是 0 */
+header{padding-top:calc(10px + var(--st,0px))}
+.modal{padding:calc(16px + var(--st,0px)) 16px calc(16px + var(--sb,0px))}
+.modal .box{max-height:calc(92vh - var(--st,0px) - var(--sb,0px))}
+.mob-top{margin-bottom:var(--sb,0px)}
+@media(max-width:860px){header{padding-top:calc(8px + var(--st,0px))}main{padding-bottom:calc(72px + var(--sb,0px))}}
 </style>
 </head>
 <body>
@@ -4197,10 +4204,18 @@ async function save(canvas, name) {
   if (!blob) return;
   if (lastSaveUrl) URL.revokeObjectURL(lastSaveUrl);
   const url = lastSaveUrl = URL.createObjectURL(blob);
-  try { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } catch {}
+  const album = window.PP_ALBUM; // B 站 Toy 版才有：直接存进手机相册
+  if (!album) try { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } catch {}
   $('mtitle').textContent = '长按或右键图片保存';
   $('msub').textContent = '已尝试自动下载；若未触发，可长按或右键下方图片保存';
   $('mimg').src = url; $('mimg').hidden = false; $('mtxt').hidden = true; $('modal').classList.add('on');
+  if (!album) return;
+  $('msub').textContent = '正在存到相册……';
+  if (await album(canvas)) { $('mtitle').textContent = '图片已保存'; $('msub').textContent = '已存到手机相册'; }
+  else {
+    try { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); } catch {}
+    $('msub').textContent = '手机上长按图片保存；电脑上会自动下载，没反应就点右键另存';
+  }
 }
 function tileCanvas(size) {
   const { W, H } = S.pix, c = document.createElement('canvas'); c.width = W * size; c.height = H * size;
@@ -4446,7 +4461,7 @@ if (IS_DESKTOP) {
 // 离开页面前若有手动修改则提醒
 const hasEdits = () => !!(S.mask && S.mask.some(Boolean)) || !!(S.over && S.over.some(v => v >= 0));
 addEventListener('beforeunload', e => { if (S.img && hasEdits()) { e.preventDefault(); e.returnValue = ''; } });
-// ---- 电脑版入口：下载、GitHub、网页上试玩「照着蓝图铺」 ----
+// ---- 网页上试玩「照着蓝图铺」；site 标记之间是电脑版下载和 GitHub 入口，Toy 版会去掉 ----
 (() => {
   const REPO = 'https://github.com/xShadowMoon/PetitPlanet-TileArt', EXE = 'PetitPlanet-TileArt.exe';
   if (window.__TAURI_INTERNALS__) { document.querySelectorAll('.web-only').forEach(e => { e.hidden = true; }); return; }
@@ -4519,7 +4534,7 @@ addEventListener('beforeunload', e => { if (S.img && hasEdits()) { e.preventDefa
     $('demoAuto').textContent = auto ? '停一下' : '自动铺给我看'; $('demoAuto').disabled = !snapped || (!auto && !goal.some((t, i) => t >= 0 && laid[i] < 0));
     $('demoSnap').disabled = snapped;
     const at = over >= 0 && goal[over] >= 0 ? pal[goal[over]] : null;
-    $('demoHint').textContent = !snapped ? '蓝图刚打开时还没对上地面，软件会自己找到格子贴上去……'
+    $('demoHint').textContent = !snapped ? '蓝图还没对上地面，正在自动找格子贴上去……'
       : done === total ? '全部铺对了，完工！在游戏里就是这样照着铺。'
       : note || (at && laid[over] !== goal[over] ? `这一格要铺 ${at.code}：${at.name}` : bad ? `有 ${bad} 块铺错了（红框）。选对的砖，点它就能改。` : '选一种砖，点地面照着编号铺。按住拖动可以转镜头。');
     drawGround(); drawBlue();
