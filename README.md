@@ -29,12 +29,25 @@
 
 备用地址：<https://xshadowmoon.github.io/PetitPlanet-TileArt/>（GitHub Pages，国内可能需要魔法）
 
-### 方式二：离线使用（两个网址都打不开时用这个）
+### 方式二：电脑版（能把蓝图铺在游戏地面上）
 
-1. 到 [Releases](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest) 下载 `PetitPlanet-TileArt-vX.Y.Z.html`。
-2. 双击，用浏览器打开就能用。
+到 [Releases](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest) 下载 `PetitPlanet-TileArt.exe`，双击就能用，不用安装，需要 Windows 10/11。网页版的功能它都有，不联网也能用。
 
-整个工具就是这一个文件，不联网也能用，可以直接转发给朋友。
+<p align="center">
+  <img src="docs/screenshots/05-blueprint.png" alt="照着蓝图铺：没铺的格子显示编号，铺对的打勾，铺错的画红框" width="760"/>
+  <br/><sub>图为网页上的模拟演示，电脑版叠在真正的游戏画面上</sub>
+</p>
+
+- 蓝图自动贴住游戏里的格子，转镜头也跟着走；铺对打绿勾，铺错画红框。
+- 角落有地砖编号图，写着每个编号是哪种砖、还差几块；大图自动分块，关掉以后能接着铺。
+- 只看屏幕画面，不读游戏内存、不改游戏文件、不模拟键鼠。
+- 想先看看效果，可以在[网页](https://xbgd.shadowcary.com/)上点「先在网页上试试」。详细用法见[电脑版说明](desktop/README.md)。
+
+第一次打开时 Windows 可能提示「未知发布者」，因为软件没有买签名证书。点「更多信息」→「仍要运行」即可；不放心的话，源码都在本仓库，可以自己编译。
+
+### 方式三：离线网页
+
+右键另存仓库里的 [index.html](https://raw.githubusercontent.com/xShadowMoon/PetitPlanet-TileArt/main/index.html)，双击用浏览器打开就能用。整个工具就是这一个文件，可以直接转发给朋友。
 
 ### 画一张地砖画
 
@@ -124,6 +137,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [电脑版说明](desktop/README.md) | 怎么把蓝图铺在游戏地面上、快捷键、已知限制 |
 | [开发说明](docs/DEVELOPMENT.md) | 目录结构、生成网页、测试、转换原理、怎么加路面 |
 | [更新日志](CHANGELOG.md) | 每个版本改了什么 |
 | [贡献指南](CONTRIBUTING.md) | 反馈问题和提交代码的方式 |

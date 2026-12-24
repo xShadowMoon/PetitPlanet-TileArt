@@ -2,613 +2,262 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>蓝图控制条</title>
+<link rel="stylesheet" href="panel.css">
 <style>
-  :root {
-    --bg: #ffffff;
-    --soft: #f5f9f2;
-    --ink: #1b2818;
-    --mut: #5c6b57;
-    --grass: #5ba437;
-    --deep: #2c6627;
-    --warn: #e07b1d;
-    --err: #d94136;
-    --line: #d6e3ce;
-  }
-  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    overflow: hidden;
-    font: 13px/1.35 "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
-    color: var(--ink);
-  }
-  .wrap {
-    padding: 4px 6px 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(255, 255, 255, 0.96);
-    border: 1.5px solid var(--line);
-    border-radius: 999px;
-    padding: 5px 10px 5px 8px;
-    box-shadow: 0 6px 22px rgba(24, 44, 18, 0.18);
-    flex-wrap: nowrap;
-  }
-  .grip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 30px;
-    border-radius: 999px;
-    color: var(--mut);
-    font-weight: 700;
-    letter-spacing: -1px;
-    cursor: grab;
-    flex: none;
-  }
-  .grip:hover { background: var(--soft); color: var(--ink); }
-  .grip:active { cursor: grabbing; }
-  button, select {
-    font-family: inherit;
-    font-size: 12px;
-    border-radius: 999px;
-    border: 1px solid var(--line);
-    background: #fff;
-    color: var(--ink);
-    cursor: pointer;
-    padding: 5px 10px;
-    min-height: 30px;
-    white-space: nowrap;
-    transition: all .12s;
-  }
-  button:hover { border-color: var(--grass); background: var(--soft); }
-  button.on {
-    background: var(--grass);
-    border-color: var(--grass);
-    color: #fff;
-    font-weight: 700;
-  }
-  .lock-btn {
-    font-weight: 700;
-    padding: 5px 12px;
-    color: #fff;
-    border: 0;
-  }
-  .lock-btn.aligning {
-    background: linear-gradient(135deg, #f09433, #d97318);
-    box-shadow: 0 2px 8px rgba(217, 115, 24, .32);
-  }
-  .lock-btn.locked {
-    background: linear-gradient(135deg, #5ba437, #3e8724);
-    box-shadow: 0 2px 8px rgba(62, 135, 36, .3);
-  }
-  .seg {
-    display: inline-flex;
-    background: var(--soft);
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    padding: 2px;
-    gap: 2px;
-  }
-  .seg button {
-    border: 0;
-    background: transparent;
-    min-height: 26px;
-    padding: 3px 9px;
-  }
-  .seg button.on {
-    background: var(--grass);
-    color: #fff;
-  }
-  .op-box {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-size: 12px;
-    color: var(--mut);
-    padding: 0 4px;
-  }
-  .op-box input[type=range] {
-    width: 64px;
-    accent-color: var(--grass);
-    cursor: pointer;
-  }
-  .v-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 9px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 700;
-    background: var(--soft);
-    border: 1px solid var(--line);
-    color: var(--deep);
-    white-space: nowrap;
-    flex: none;
-  }
-  .v-badge.has-err {
-    background: rgba(217, 65, 54, .12);
-    border-color: rgba(217, 65, 54, .45);
-    color: var(--err);
-  }
-  .v-badge[hidden] { display: none; }
-  .spacer { flex: 1; min-width: 2px; }
-  .btn-close {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    font-weight: 700;
-    color: var(--mut);
-    flex: none;
-  }
-  .btn-close:hover { background: rgba(217, 65, 54, .12); border-color: var(--err); color: var(--err); }
-
-  /* Contextual sub-panel (only appears when needed so zero wasted screen space) */
-  .sub {
-    background: rgba(255, 255, 255, 0.96);
-    border: 1.5px solid var(--line);
-    border-radius: 14px;
-    padding: 8px 12px;
-    box-shadow: 0 6px 20px rgba(24, 44, 18, 0.16);
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-  .sub[hidden] { display: none; }
-  .sub-row {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    flex-wrap: wrap;
-  }
-  .sub-tip {
-    font-size: 12px;
-    color: var(--mut);
-  }
-  .chips {
-    display: flex;
-    gap: 6px;
-    overflow-x: auto;
-    padding-bottom: 2px;
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 9px;
-    min-height: 28px;
-    border-radius: 999px;
-    border: 1.5px solid var(--line);
-    background: #fff;
-    font-size: 12px;
-    flex: none;
-  }
-  .chip.on {
-    border-color: var(--grass);
-    background: var(--soft);
-    font-weight: 700;
-    color: var(--deep);
-  }
-  .sw {
-    width: 14px;
-    height: 14px;
-    border-radius: 4px;
-    border: 1px solid rgba(0, 0, 0, .18);
-    flex: none;
-  }
-  .err-msg {
-    font-size: 12px;
-    color: var(--err);
-    font-weight: 600;
-  }
-  .err-msg[hidden] { display: none; }
+#root{width:820px;padding:8px 10px}
+.row{display:flex;align-items:center;gap:8px;min-height:36px}
+.row+.row,#rest .row{margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.1)}
+.seg{display:flex;gap:3px;background:rgba(0,0,0,.3);border-radius:11px;padding:3px}
+.seg button{background:transparent}
+.seg button:hover{background:rgba(255,255,255,.12)}
+.seg button.on{background:#6fb242}
+#hint{flex:1;min-width:0;font-size:13.5px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#hint.warn{color:#ffc65c}#hint.ok{color:#8fe39f}
+#score{display:flex;gap:6px;padding:3px 10px}
+#score .g{color:#8fe39f}#score .r{color:#ff8a80;font-weight:700}#score .o{color:#ffb84d}
+.sp{flex:1}
+.now{display:flex;align-items:center;gap:7px;min-width:0;white-space:nowrap}
+.now b{font-size:16px}
+input[type=range]{width:96px;accent-color:#6fb242}
+label.k{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
+#runs{display:flex;gap:5px;flex-wrap:wrap;max-height:62px;overflow:auto;font-size:13px}
+#runs span{display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.09);border-radius:6px;padding:2px 7px 2px 3px}
+#runs span.e{padding-left:7px;color:#a9bba1}
+#runs img{width:18px;height:18px;border-radius:4px}
+#map{border-radius:6px;cursor:pointer;flex:none}
+#mapTxt{font-size:13px;line-height:1.7}
+#more .row{flex-wrap:wrap;gap:8px 16px}
+#more small{display:block;color:#a9bba1;font-size:12px}
 </style>
 </head>
 <body>
-<div class="wrap" id="wrap">
-  <div class="bar">
-    <span class="grip" data-tauri-drag-region title="按住拖动控制条位置">⋮⋮</span>
-    <button type="button" class="lock-btn aligning" id="lockBtn" title="切换对齐位置 / 锁定鼠标穿透（快捷键 F8）">✋ 对齐中 · 点此锁定 (F8)</button>
-
-    <div class="seg" id="filterSeg">
-      <button type="button" data-f="all" class="on">全图</button>
-      <button type="button" data-f="color">按砖色</button>
-      <button type="button" data-f="row">单排</button>
-    </div>
-
-    <button type="button" id="sliceBtn" title="大图一屏看不全时开启分块铺设（自动保留 1 排重叠锚点对齐）">📐 分块</button>
-
-    <label class="op-box" title="调节蓝图透明度">
-      透<input type="range" id="opRange" min="15" max="90" value="56"><span id="opVal">56%</span>
-    </label>
-
-    <button type="button" id="verifyBtn" title="开启后每秒自动对比游戏画面，铺对淡化、铺错红框报警（快捷键 F9）">🔍 检错</button>
-    <span class="v-badge" id="vBadge" hidden></span>
-
-    <button type="button" id="calibDrawerBtn" title="校准白天/黄昏光影、还原位置、编号开关">🎨 校准</button>
-
-    <span class="spacer"></span>
-    <button type="button" id="mainBtn" title="返回主工作台换图或调参数">主界面</button>
-    <button type="button" class="btn-close" id="closeBtn" title="关闭游戏蓝图">✕</button>
+<div id="root" class="panel">
+ <div class="row">
+  <span class="grip" data-tauri-drag-region title="按住拖动">⋮⋮</span>
+  <div class="seg">
+   <button id="place" title="鼠标用来拖蓝图，点不到游戏">1 摆位置</button>
+   <button id="build" title="鼠标还给游戏，正常铺砖">2 开始铺砖</button>
   </div>
+  <div id="hint"></div>
+  <button id="score" title="点一下，闪出铺错的地方"></button>
+  <button id="legend" title="每个编号是哪种砖">编号图</button>
+  <button id="moreBtn">更多</button>
+  <button id="fold" class="sq" title="只留这一行">▴</button>
+  <button id="close" class="sq" title="关掉蓝图，进度会自动保存">✕</button>
+ </div>
 
-  <!-- 大图分块切换区（解决 22x29 等大图游戏拉到最远仍看不全的问题） -->
-  <div class="sub" id="sliceSub" hidden>
-    <div class="sub-row">
-      <button type="button" id="prevSlice">◀ 上一块</button>
-      <strong id="sliceLabel">第 1 / 3 块（1–12 排）</strong>
-      <button type="button" id="nextSlice">下一块 ▶</button>
-      <label class="op-box">每块
-        <select id="sliceSizeSel" aria-label="每块显示排数">
-          <option value="8">8 排</option>
-          <option value="10">10 排</option>
-          <option value="12" selected>12 排</option>
-          <option value="15">15 排</option>
-        </select>
-      </label>
-      <span class="sub-tip">每块自带 1 排衔接锚点，拖地图后把金色首排对准刚铺好的那一排即可</span>
-    </div>
-  </div>
+ <div id="rest">
+ <div class="row" id="rowPlace">
+  <button id="snap" class="main" title="自动找到游戏里的格子，把蓝图贴上去">贴合格子<kbd>F7</kbd></button>
+  <span class="mut">挪一格</span>
+  <button class="sq" data-d="-1,0" title="左移一格">←</button><button class="sq" data-d="0,-1" title="上移一格">↑</button><button class="sq" data-d="0,1" title="下移一格">↓</button><button class="sq" data-d="1,0" title="右移一格">→</button>
+  <button id="turn">转 90°</button>
+  <button id="corners" title="自动贴不准时，拖四个黄点对到格子角上">手动对四角</button>
+ </div>
 
-  <!-- 单排控制区 -->
-  <div class="sub" id="rowSub" hidden>
-    <div class="sub-row">
-      <button type="button" id="prevRow">◀ 上一排</button>
-      <strong id="rowLabel">第 1 / 1 排</strong>
-      <button type="button" id="nextRow">下一排 ▶</button>
-      <span class="sub-tip">只亮当前这一排，铺完直接点下一排</span>
-    </div>
+ <div class="row" id="rowBuild">
+  <div class="seg" id="filter">
+   <button data-f="all">全部显示</button><button data-f="color">一种一种铺</button><button data-f="row">一排一排铺</button>
   </div>
+  <div class="now" id="now"><button class="sq" id="prev">◀</button><span id="nowTxt" class="now"></span><button class="sq" id="next">▶</button></div>
+ </div>
+ <div class="row" id="rowRuns"><div id="runs"></div></div>
 
-  <!-- 按砖色分层区 -->
-  <div class="sub" id="colorSub" hidden>
-    <div class="chips" id="colorChips"></div>
-  </div>
+ <div class="row" id="rowView">
+  <div class="now" id="slice"><span class="mut">分块铺</span><button class="sq" id="sL" title="左边一块">◀</button><button class="sq" id="sU" title="上面一块">▲</button><button class="sq" id="sD" title="下面一块">▼</button><button class="sq" id="sR" title="右边一块">▶</button><b id="sTxt"></b><button id="mapBtn" title="看整张图铺到哪了，点一块就跳过去">全图</button></div>
+  <span class="sp"></span>
+  <span class="mut">蓝图深浅</span><input type="range" id="op" min="20" max="100">
+  <button id="hide" title="临时藏起蓝图">藏起来<kbd>F10</kbd></button>
+ </div>
 
-  <!-- 现场光影校准 & 窗口适配 -->
-  <div class="sub" id="calibSub" hidden>
-    <div class="sub-row">
-      <button type="button" id="autoFitBtn" class="on" title="自动检测星布谷地游戏窗口与屏幕分辨率，缩放到最合适大小">🎯 自动适配游戏窗口</button>
-      <button type="button" id="scaleDownBtn" title="整体缩小 3%（保持比例）">－ 缩小</button>
-      <button type="button" id="scaleUpBtn" title="整体放大 3%（保持比例）">＋ 放大</button>
-      <button type="button" id="codesBtn" class="on">显示编号 ✓</button>
-      <span class="sub-tip" id="fitInfoTxt">打开蓝图时已按分辨率自动缩放</span>
-    </div>
-    <div class="sub-row">
-      <button type="button" id="pickGroundBtn">🌱 吸空地颜色</button>
-      <select id="calibTileSel" aria-label="选择已铺好的地砖"></select>
-      <button type="button" id="pickTileBtn">🧱 吸该砖颜色</button>
-      <button type="button" id="resetCalibBtn">重置校准</button>
-      <label class="op-box" title="检错宽松度：偏左更严格，偏右更宽松防误报">
-        容差<input type="range" id="sensRange" min="65" max="140" value="100"><span id="sensVal">标准</span>
-      </label>
-    </div>
-    <div class="sub-tip" id="calibTip">白天/黄昏/夜晚或雪地偏色时：先点「吸空地」点一下游戏地面，再选一块已铺好的砖点「吸该砖色」，识别更准。</div>
-    <div class="err-msg" id="errMsg" hidden></div>
+ <div class="row" id="rowMap" hidden><canvas id="map"></canvas><div class="mut" id="mapTxt"></div></div>
+
+ <div id="more" hidden>
+  <div class="row">
+   <label class="k"><input type="checkbox" data-v="show_codes">砖上显示编号</label>
+   <label class="k"><input type="checkbox" data-v="verify">检查铺得对不对<kbd>F9</kbd></label>
+   <label class="k"><input type="checkbox" data-v="follow">蓝图跟着镜头走</label>
+   <label class="k"><input type="checkbox" data-v="slice_on">分块铺</label>
+   <span class="now" id="sizeBox">每块 <button class="sq" id="szM">−</button><b id="sz"></b><button class="sq" id="szP">＋</button> 排 ×<button class="sq" id="swM">−</button><b id="sw"></b><button class="sq" id="swP">＋</button> 列</span>
   </div>
+  <div class="row">
+   <span class="now">检查严不严 <span class="seg" id="loose"><button data-l="0.75">严</button><button data-l="1">正常</button><button data-l="1.4">松</button></span></span>
+   <label class="k"><input type="checkbox" data-v="recordable"><span>让录屏能拍到蓝图<small>开着时不跟镜头、不查对错</small></span></label>
+  </div>
+  <div class="row">
+   <button id="reset">小窗放回原位</button>
+   <button id="clear">清空进度</button>
+   <button id="main">打开主界面</button>
+   <span class="mut">切换摆位置 / 铺砖：F8</span>
+  </div>
+ </div>
+ </div>
 </div>
-
+<script src="bridge.js"></script>
 <script>
 (() => {
-  const $ = id => document.getElementById(id);
-  const TAURI = window.__TAURI__ || null;
-  const INTERNALS = window.__TAURI_INTERNALS__ || null;
-  const invoke = (cmd, args) => {
-    if (TAURI && TAURI.core && TAURI.core.invoke) return TAURI.core.invoke(cmd, args || {});
-    if (INTERNALS && INTERNALS.invoke) return INTERNALS.invoke(cmd, args || {});
-    return Promise.resolve(null);
-  };
-  const listen = (evt, cb) => {
-    if (TAURI && TAURI.event && TAURI.event.listen) return TAURI.event.listen(evt, cb);
-    return Promise.resolve(() => {});
-  };
+  'use strict';
+  const { S, invoke, send, rowsOf, colsOf, blocks } = PP, $ = id => document.getElementById(id);
+  const set = patch => { Object.assign(S.view, patch); render(); return invoke('update_view', { patch }); };
+  let map = false, more = false, fold = false, msgAt = 0, lastMsg = '', clearAt = 0;
 
-  let bp = null;
-  let view = {
-    locked: false,
-    visible: true,
-    opacity: 0.56,
-    filter_mode: 'all',
-    active_row: 0,
-    active_color: -1,
-    show_codes: true,
-    verify_enabled: false,
-    sensitivity: 1.0,
-    slice_enabled: false,
-    slice_start: 0,
-    slice_size: 12,
-    calib_target: null
-  };
-  let calib = { has_ground: false, tile_count: 0, rgb_gain: [1, 1, 1] };
-  let verify = null;
-  let calibDrawerOpen = false;
-  let verifyTimer = null;
-  let verifyBusy = false;
-
-  function patchView(patch) {
-    return invoke('update_overlay_view', { patch }).then(next => {
-      if (next) {
-        view = next;
-        if (!view.verify_enabled) verify = null;
-        renderUI();
-      }
-      return next;
-    }).catch(() => {});
+  // 一句话说清现在该做什么
+  function hint() {
+    const { view: v, pose, msg, prog } = S;
+    if (pose.st === 'paused') return ['info', '切到别的窗口了，蓝图先收起来。回到游戏会自动出现。'];
+    if (v.visible === false) return ['warn', '蓝图藏起来了，点「显示蓝图」或按 F10 恢复。'];
+    if (v.mode === 'build' && pose.st === 'lost') return ['warn', '蓝图跟丢了。停一下镜头会自动找回，找不回就按 F7。'];
+    const go = v.mode === 'build' && blockLeft() && away();
+    if (go) return ['warn', `这一块在画面${{ 上左: '左上', 上右: '右上', 下左: '左下', 下右: '右下' }[go] || go}方外面，把游戏镜头往那边移就能看到。`];
+    if (msg.text && (msg.kind !== 'ok' || Date.now() - msgAt < 9000)) return [msg.kind, msg.text];
+    if (v.mode !== 'build') return v.snapped ? ['info', '拖动蓝图到要铺的地方，位置对了就点「2 开始铺砖」。'] : ['info', '先点「贴合格子」，让蓝图对上游戏里的格子。'];
+    if (prog.total && prog.correct === prog.total) return ['ok', '全部铺对了，完工！'];
+    if (prog.total && S.view.slice_on && !blockLeft()) return ['ok', '这一块铺完了！点箭头换下一块，或点「全图」挑一块。'];
+    if (prog.wrong) return ['warn', `有 ${prog.wrong} 块铺错了（红框）。点右边数字，错的会闪。`];
+    return ['info', '照着编号铺。鼠标指到哪格，就告诉你那格铺什么。'];
   }
 
-  function computeSlices() {
-    if (!bp || bp.h <= 0) return [{ r0: 0, r1: 0 }];
-    const sz = Math.max(4, Math.min(bp.h, view.slice_size || 12));
-    const step = Math.max(1, sz - 1); // 1-row overlap anchor
-    const out = [];
-    let r0 = 0;
-    while (r0 < bp.h) {
-      const r1 = Math.min(bp.h, r0 + sz);
-      out.push({ r0, r1 });
-      if (r1 >= bp.h) break;
-      r0 += step;
+  // 现在这一块要是不在画面里，说清镜头该往哪边移
+  function away() {
+    const { bp, view: v, pose } = S;
+    if (!bp || !pose.m || !v.slice_on) return '';
+    const [a, b] = rowsOf(bp, v), [c, d] = colsOf(bp, v), W = screen.width, H = screen.height;
+    let seen = 0;
+    for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) {
+      const q = PP.at(pose.m, c + (d - c) * i / 6, a + (b - a) * j / 6);
+      if (q.w > 0 && q.x > 0 && q.x < W && q.y > 0 && q.y < H * 0.88) seen++;
     }
-    return out;
+    if (seen >= 12) return '';
+    const m = PP.at(pose.m, (c + d) / 2, (a + b) / 2), x = m.w > 0 ? m.x / W - 0.5 : 0, y = m.w > 0 ? m.y / H - 0.5 : -1;
+    return (Math.abs(y) > 0.3 ? (y < 0 ? '上' : '下') : '') + (Math.abs(x) > 0.3 ? (x < 0 ? '左' : '右') : '');
   }
 
-  function currentSliceInfo() {
-    const list = computeSlices();
-    const curStart = view.slice_start || 0;
-    let idx = 0;
-    let bestD = Infinity;
-    list.forEach((s, i) => {
-      const d = Math.abs(s.r0 - curStart);
-      if (d < bestD) { bestD = d; idx = i; }
-    });
-    return { list, idx, cur: list[idx] };
-  }
-
-  function fitWindowHeight() {
-    requestAnimationFrame(() => {
-      const h = Math.ceil($('wrap').getBoundingClientRect().height) + 4;
-      const barW = Math.ceil(document.querySelector('.bar').scrollWidth) + 20;
-      const w = Math.max(860, Math.min(1080, barW));
-      invoke('resize_dock', { width: w, height: h }).catch(() => {});
-    });
-  }
-
-  function renderChips() {
-    const box = $('colorChips');
-    const sel = $('calibTileSel');
-    if (!bp || !bp.palette || !bp.palette.length) {
-      box.innerHTML = '<span class="sub-tip">暂无材料</span>';
-      sel.innerHTML = '';
-      return;
-    }
-    box.innerHTML = bp.palette.map((item, idx) => {
-      const on = view.active_color === idx ? ' on' : '';
-      const rgb = `rgb(${item.rgb[0]},${item.rgb[1]},${item.rgb[2]})`;
-      return `<button type="button" class="chip${on}" data-ci="${idx}"><i class="sw" style="background:${rgb}"></i><strong>${item.code}</strong><span>${item.name}</span><small>×${item.count}</small></button>`;
-    }).join('');
-    const prevSel = sel.value;
-    sel.innerHTML = bp.palette.map((item, idx) => `<option value="${idx}">${item.code} ${item.name}</option>`).join('');
-    if (prevSel && bp.palette[+prevSel]) sel.value = prevSel;
-  }
-
-  function renderUI() {
-    const lb = $('lockBtn');
-    if (view.locked) {
-      lb.className = 'lock-btn locked';
-      lb.textContent = '🔒 穿透施工 · 调位置 (F8)';
-    } else {
-      lb.className = 'lock-btn aligning';
-      lb.textContent = '✋ 对齐中 · 点此锁定 (F8)';
-    }
-
-    const fm = view.filter_mode || 'all';
-    [...$('filterSeg').children].forEach(b => b.classList.toggle('on', b.dataset.f === fm));
-
-    $('sliceBtn').classList.toggle('on', !!view.slice_enabled);
-
-    const opPct = Math.round((view.opacity || 0.56) * 100);
-    $('opRange').value = opPct;
-    $('opVal').textContent = opPct + '%';
-
-    $('verifyBtn').classList.toggle('on', !!view.verify_enabled);
-    $('calibDrawerBtn').classList.toggle('on', calibDrawerOpen || !!view.calib_target);
-
-    $('codesBtn').classList.toggle('on', !!view.show_codes);
-    $('codesBtn').textContent = view.show_codes ? '显示编号 ✓' : '显示编号';
-
-    const sens = Math.round((view.sensitivity || 1.0) * 100);
-    $('sensRange').value = sens;
-    $('sensVal').textContent = sens < 90 ? '较严' : sens > 112 ? '宽松' : '标准';
-
-    // Verification badge
-    const vb = $('vBadge');
-    if (view.verify_enabled && verify) {
-      vb.hidden = false;
-      if (verify.wrong_count > 0) {
-        vb.className = 'v-badge has-err';
-        vb.textContent = `✓${verify.correct_count}/${verify.total_required} · ⚠${verify.wrong_count}错`;
-      } else {
-        vb.className = 'v-badge';
-        vb.textContent = `✓ ${verify.correct_count}/${verify.total_required}`;
-      }
-    } else {
-      vb.hidden = true;
-    }
-
-    // Sub-panels
-    $('sliceSub').hidden = !view.slice_enabled;
-    $('rowSub').hidden = fm !== 'row';
-    $('colorSub').hidden = fm !== 'color';
-    $('calibSub').hidden = !calibDrawerOpen;
-
-    if (bp) {
-      const si = currentSliceInfo();
-      $('sliceLabel').textContent = `第 ${si.idx + 1} / ${si.list.length} 块（${si.cur.r0 + 1}–${si.cur.r1} 排）`;
-      $('prevSlice').disabled = si.idx <= 0;
-      $('nextSlice').disabled = si.idx >= si.list.length - 1;
-      const szStr = String(view.slice_size || 12);
-      if ([...$('sliceSizeSel').options].some(o => o.value === szStr)) $('sliceSizeSel').value = szStr;
-
-      const r0 = view.slice_enabled ? si.cur.r0 : 0;
-      const r1 = view.slice_enabled ? si.cur.r1 : bp.h;
-      const curR = Math.max(r0, Math.min(r1 - 1, view.active_row || r0));
-      $('rowLabel').textContent = `第 ${curR + 1} / ${bp.h} 排`;
-
-      $('fitInfoTxt').textContent = view.fit_info || '打开蓝图时已按屏幕/游戏窗口自动缩放';
-
-      const parts = [];
-      if (calib.has_ground) parts.push('已校空地');
-      if (calib.tile_count > 0) parts.push(`已校 ${calib.tile_count} 种砖`);
-      $('calibTip').textContent = parts.length
-        ? `当前状态：${parts.join(' + ')}（可继续补采或点「重置校准」恢复默认）`
-        : '白天/黄昏/夜晚或雪地偏色时：先点「吸空地」点一下游戏地面，再选一块已铺好的砖点「吸该砖色」，识别更准。';
-    }
-
-    renderChips();
-    syncVerifyLoop();
-    fitWindowHeight();
-  }
-
-  function syncVerifyLoop() {
-    if (view.verify_enabled && !verifyTimer) {
-      const tick = async () => {
-        if (!view.verify_enabled || verifyBusy || view.calib_target) return;
-        verifyBusy = true;
-        try {
-          const res = await invoke('run_verify_once');
-          if (res) {
-            verify = res;
-            $('errMsg').hidden = true;
-            renderUI();
-          }
-        } catch (err) {
-          $('errMsg').textContent = String(err);
-          $('errMsg').hidden = false;
-          calibDrawerOpen = true;
-          fitWindowHeight();
-        } finally {
-          verifyBusy = false;
-        }
-      };
-      tick();
-      verifyTimer = setInterval(tick, 750);
-    } else if (!view.verify_enabled && verifyTimer) {
-      clearInterval(verifyTimer);
-      verifyTimer = null;
-      verify = null;
-    }
-  }
-
-  $('lockBtn').onclick = () => patchView({ locked: !view.locked, clear_calib_target: true });
-  $('filterSeg').onclick = e => {
-    const b = e.target.closest('button[data-f]');
-    if (!b) return;
-    const f = b.dataset.f;
-    const patch = { filter_mode: f };
-    if (f === 'color' && (view.active_color < 0) && bp && bp.palette.length) patch.active_color = 0;
-    patchView(patch);
-  };
-  $('sliceBtn').onclick = () => patchView({ slice_enabled: !view.slice_enabled, slice_start: 0 });
-  $('prevSlice').onclick = () => {
-    const si = currentSliceInfo();
-    if (si.idx > 0) patchView({ slice_start: si.list[si.idx - 1].r0 });
-  };
-  $('nextSlice').onclick = () => {
-    const si = currentSliceInfo();
-    if (si.idx < si.list.length - 1) patchView({ slice_start: si.list[si.idx + 1].r0 });
-  };
-  $('sliceSizeSel').onchange = e => {
-    patchView({ slice_size: +e.target.value, slice_start: 0 });
-  };
-  $('opRange').oninput = e => {
-    const v = (+e.target.value) / 100;
-    $('opVal').textContent = e.target.value + '%';
-    patchView({ opacity: v });
-  };
-  $('verifyBtn').onclick = () => patchView({ verify_enabled: !view.verify_enabled });
-  $('calibDrawerBtn').onclick = () => { calibDrawerOpen = !calibDrawerOpen; renderUI(); };
-  $('mainBtn').onclick = () => invoke('show_main').catch(() => {});
-  $('closeBtn').onclick = () => invoke('close_overlay').catch(() => {});
-
-  $('prevRow').onclick = () => {
+  function render() {
+    const { bp, view: v, prog } = S;
     if (!bp) return;
-    const minR = view.slice_enabled ? currentSliceInfo().cur.r0 : 0;
-    patchView({ active_row: Math.max(minR, (view.active_row || minR) - 1) });
-  };
-  $('nextRow').onclick = () => {
-    if (!bp) return;
-    const maxR = (view.slice_enabled ? currentSliceInfo().cur.r1 : bp.h) - 1;
-    patchView({ active_row: Math.min(maxR, (view.active_row || 0) + 1) });
-  };
-  $('colorChips').onclick = e => {
-    const b = e.target.closest('button[data-ci]');
-    if (!b) return;
-    patchView({ active_color: +b.dataset.ci });
-  };
-  $('pickGroundBtn').onclick = () => invoke('start_calibration', { target: { kind: 'ground' } }).catch(() => {});
-  $('pickTileBtn').onclick = () => {
-    const idx = +$('calibTileSel').value;
-    if (Number.isFinite(idx)) invoke('start_calibration', { target: { kind: 'tile', idx } }).catch(() => {});
-  };
-  $('resetCalibBtn').onclick = () => invoke('reset_calibration').catch(() => {});
-  $('codesBtn').onclick = () => patchView({ show_codes: !view.show_codes });
-  $('autoFitBtn').onclick = () => invoke('auto_fit_game_window').then(next => {
-    if (next) { view = next; renderUI(); }
-  }).catch(() => {});
-  $('scaleDownBtn').onclick = () => invoke('scale_overlay', { factor: 0.97 }).then(next => {
-    if (next) { view = next; renderUI(); }
-  }).catch(() => {});
-  $('scaleUpBtn').onclick = () => invoke('scale_overlay', { factor: 1.03 }).then(next => {
-    if (next) { view = next; renderUI(); }
-  }).catch(() => {});
-  $('sensRange').oninput = e => {
-    const v = (+e.target.value) / 100;
-    patchView({ sensitivity: v });
-  };
-
-  function applySnapshot(snap) {
-    if (!snap) return;
-    if (snap.blueprint) bp = snap.blueprint;
-    if (snap.view) view = snap.view;
-    if (snap.calib) calib = snap.calib;
-    renderUI();
+    const build = v.mode === 'build';
+    $('place').classList.toggle('on', !build); $('build').classList.toggle('on', build);
+    const [k, t] = hint(); $('hint').className = k; $('hint').textContent = t; $('hint').title = t;
+    $('score').hidden = v.verify === false || v.recordable;
+    $('score').innerHTML = `<span class="g">✓ ${prog.correct}/${prog.total}</span>` + (prog.wrong ? `<span class="r">✕ ${prog.wrong}</span>` : '') + (prog.unsure ? `<span class="o">? ${prog.unsure}</span>` : '');
+    $('legend').classList.toggle('on', !!v.legend); $('moreBtn').classList.toggle('on', more); $('more').hidden = !more;
+    $('rest').hidden = fold; $('fold').textContent = fold ? '▾' : '▴'; $('fold').title = fold ? '展开全部按钮' : '只留这一行';
+    $('rowPlace').hidden = build; $('rowBuild').hidden = !build;
+    [...$('filter').children].forEach(b => b.classList.toggle('on', b.dataset.f === v.filter));
+    $('now').hidden = v.filter === 'all';
+    $('rowRuns').hidden = !build || v.filter !== 'row';
+    if (v.filter === 'color') {
+      const p = bp.palette[v.color] || bp.palette[0], left = prog.left[v.color] ?? p.count;
+      $('nowTxt').innerHTML = `<img class="t" src="${p.tex}"><b>${p.code}</b> ${p.name} <span class="mut">${p.kind === 'print' ? `共 ${p.count} 块` : left ? `还差 ${left} 块` : '铺完了 ✓'}</span>`;
+    } else if (v.filter === 'row') {
+      $('nowTxt').innerHTML = `<b>第 ${v.row + 1} 排</b><span class="mut">共 ${bp.h} 排，从左往右：</span>`;
+      runs(v.row);
+    }
+    const s = blocks(bp, v), r = rowsOf(bp, v), k2 = colsOf(bp, v), n = s.ys.length * s.xs.length;
+    $('slice').hidden = !v.slice_on;
+    $('sTxt').textContent = `第 ${s.i * s.xs.length + s.j + 1} 块 / 共 ${n} 块`;
+    $('sTxt').title = `第 ${r[0] + 1}～${r[1]} 排，左起第 ${k2[0] + 1}～${k2[1]} 格`;
+    $('sU').disabled = s.i === 0; $('sD').disabled = s.i === s.ys.length - 1; $('sL').disabled = s.j === 0; $('sR').disabled = s.j === s.xs.length - 1;
+    $('sL').hidden = $('sR').hidden = s.xs.length < 2;
+    $('mapBtn').classList.toggle('on', map); $('rowMap').hidden = !map || !v.slice_on; if (map) drawMap();
+    $('op').value = Math.round((v.opacity ?? 0.6) * 100);
+    $('hide').innerHTML = (v.visible === false ? '显示蓝图' : '藏起来') + '<kbd>F10</kbd>'; $('hide').classList.toggle('main', v.visible === false);
+    document.querySelectorAll('[data-v]').forEach(c => { c.checked = !!v[c.dataset.v]; });
+    [...$('loose').children].forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.l - (v.loose ?? 1)) < 0.05));
+    $('sizeBox').hidden = !v.slice_on; $('sz').textContent = v.slice_size; $('sw').textContent = v.slice_w;
+    $('clear').textContent = Date.now() - clearAt < 4000 ? '再点一次，真的清空' : '清空进度';
+  }
+  function runs(y) {
+    const { bp } = S, out = [];
+    const [x0, x1] = colsOf(bp, S.view);
+    for (let x = x0; x < x1;) {
+      const c = bp.cells[y * bp.w + x]; let n = 1;
+      while (x + n < x1 && bp.cells[y * bp.w + x + n] === c) n++;
+      out.push(c < 0 ? `<span class="e">空 ${n} 格</span>` : `<span><img src="${bp.palette[c].tex}"><b>${bp.palette[c].code}</b>×${n}</span>`);
+      x += n;
+    }
+    const h = out.join(''); if ($('runs').dataset.h !== h) { $('runs').innerHTML = h; $('runs').dataset.h = h; }
   }
 
-  window.__PP_DOCK_TEST = {
-    setSnapshot: applySnapshot,
-    setVerify: v => { verify = v; renderUI(); },
-    getState: () => ({ bp, view, calib, verify, calibDrawerOpen })
+  const step = d => {
+    const { bp, view: v } = S;
+    if (v.filter === 'color') return set({ color: (v.color + d + bp.palette.length) % bp.palette.length });
+    const [a, b] = rowsOf(bp, v), n = Math.max(0, Math.min(bp.h - 1, v.row + d));
+    // 走到这一块的尽头就自动换下一块
+    if (v.slice_on && (n < a || n >= b)) { slice(d); return set({ row: n }); }
+    set({ row: n });
   };
-
-  listen('bp-snapshot', e => applySnapshot(e.payload));
-  listen('bp-view', e => {
-    if (!e.payload) return;
-    if (e.payload.view) view = e.payload.view;
-    if (e.payload.calib) calib = e.payload.calib;
-    renderUI();
+  const slice = (d, e = 0) => {
+    const s = blocks(S.bp, S.view), a = s.ys[s.i + d], c = s.xs[s.j + e];
+    if (a && c) set({ slice_start: a[0], slice_col: c[0] });
+  };
+  function blockLeft() {
+    const { bp, prog, view: v } = S, [a, b] = rowsOf(bp, v), [c, d] = colsOf(bp, v);
+    let n = 0;
+    for (let y = a; y < b; y++) for (let x = c; x < d; x++) if (bp.cells[y * bp.w + x] >= 0 && prog.statuses[y * bp.w + x] !== 1) n++;
+    return n;
+  }
+  // 整张图的缩略图：铺好的正常显示，没铺的变暗，铺错的标红，框出当前这一块
+  function drawMap() {
+    const { bp, prog, view: v } = S, k = Math.max(1.5, Math.min(6, 190 / bp.h, 480 / bp.w)), c = $('map'), d = devicePixelRatio || 1;
+    c.width = bp.w * k * d; c.height = bp.h * k * d; c.style.width = bp.w * k + 'px'; c.style.height = bp.h * k + 'px';
+    const g = c.getContext('2d'); g.scale(k * d, k * d); g.fillStyle = '#0d150c'; g.fillRect(0, 0, bp.w, bp.h);
+    bp.cells.forEach((t, i) => {
+      if (t < 0) return;
+      const s = prog.statuses[i]; g.globalAlpha = s === 1 || s === 2 ? 1 : 0.42; g.fillStyle = s === 2 ? '#ff2d22' : `rgb(${bp.palette[t].rgb})`;
+      g.fillRect(i % bp.w, Math.floor(i / bp.w), 1.02, 1.02);
+    });
+    g.globalAlpha = 1;
+    const s = blocks(bp, v); g.lineWidth = 1 / k; g.strokeStyle = 'rgba(255,255,255,.35)';
+    s.ys.forEach(y => s.xs.forEach(x => g.strokeRect(x[0], y[0], x[1] - x[0], y[1] - y[0])));
+    const [a, b] = rowsOf(bp, v), [e, f] = colsOf(bp, v); g.lineWidth = 2.5 / k; g.strokeStyle = '#ffb52e'; g.strokeRect(e, a, f - e, b - a);
+    const left = blockLeft();
+    $('mapTxt').innerHTML = `点一块就跳过去<br>黄框是现在这块：${left ? `还差 ${left} 块砖` : '铺完了 ✓'}<br>第 ${a + 1}～${b} 排，左起第 ${e + 1}～${f} 格<br>暗的是还没铺，红的是铺错`;
+  }
+  $('map').onclick = e => {
+    const r = $('map').getBoundingClientRect(), x = (e.clientX - r.left) / r.width * S.bp.w, y = (e.clientY - r.top) / r.height * S.bp.h, s = blocks(S.bp, S.view);
+    const a = s.ys.find(t => y < t[1]) || s.ys.at(-1), c = s.xs.find(t => x < t[1]) || s.xs.at(-1);
+    set({ slice_start: a[0], slice_col: c[0] });
+  };
+  const on = (id, f) => { $(id).onclick = f; };
+  on('place', () => set({ mode: 'place' })); on('build', () => set({ mode: 'build' }));
+  on('score', () => { send('bp-flash', null); });
+  on('legend', () => set({ legend: !S.view.legend }));
+  on('moreBtn', () => { more = fold || !more; fold = false; render(); });
+  on('fold', () => { fold = !fold; render(); });
+  on('close', () => invoke('close_overlay'));
+  on('snap', () => invoke('snap_now', {}));
+  document.querySelectorAll('[data-d]').forEach(b => { b.onclick = () => { const [dx, dy] = b.dataset.d.split(',').map(Number); invoke('shift_cells', { dx, dy, turns: 0, rev: ++S.rev }); }; });
+  on('turn', () => invoke('shift_cells', { dx: 0, dy: 0, turns: 1, rev: ++S.rev }));
+  on('corners', () => send('bp-corners', null));
+  $('filter').onclick = e => {
+    const f = e.target.dataset.f; if (!f) return;
+    const [a, b] = rowsOf(S.bp, S.view), r = S.view.row;
+    set(f === 'row' && (r < a || r >= b) ? { filter: f, row: a } : { filter: f });
+  };
+  on('prev', () => step(-1)); on('next', () => step(1));
+  on('sU', () => slice(-1)); on('sD', () => slice(1)); on('sL', () => slice(0, -1)); on('sR', () => slice(0, 1));
+  on('mapBtn', () => { map = !map; render(); });
+  let opT; $('op').oninput = () => { S.view.opacity = $('op').value / 100; if (!opT) opT = setTimeout(() => { opT = 0; invoke('update_view', { patch: { opacity: S.view.opacity } }); }, 60); };
+  on('hide', () => set({ visible: S.view.visible === false }));
+  document.querySelectorAll('[data-v]').forEach(c => { c.onchange = () => set({ [c.dataset.v]: c.checked }); });
+  $('loose').onclick = e => { if (e.target.dataset.l) set({ loose: +e.target.dataset.l }); };
+  on('szM', () => set({ slice_size: Math.max(4, S.view.slice_size - 1) })); on('szP', () => set({ slice_size: Math.min(60, S.view.slice_size + 1) }));
+  on('swM', () => set({ slice_w: Math.max(4, S.view.slice_w - 1) })); on('swP', () => set({ slice_w: Math.min(80, S.view.slice_w + 1) }));
+  on('reset', () => invoke('reset_panels'));
+  on('clear', () => {
+    if (Date.now() - clearAt < 4000) { clearAt = 0; invoke('clear_progress'); } else { clearAt = Date.now(); setTimeout(render, 4100); }
+    render();
   });
-  listen('bp-verify', e => {
-    verify = e.payload || null;
-    renderUI();
-  });
+  on('main', () => invoke('show_main'));
 
-  window.addEventListener('keydown', e => {
-    if (e.key === 'F8') { e.preventDefault(); patchView({ locked: !view.locked, clear_calib_target: true }); }
-    else if (e.key === 'F9') { e.preventDefault(); patchView({ verify_enabled: !view.verify_enabled }); }
-    else if (e.key === 'F10') { e.preventDefault(); patchView({ visible: !view.visible }); }
-    else if (e.key === 'Escape') { invoke('close_overlay').catch(() => {}); }
+  PP.start(what => {
+    if (S.msg.text !== lastMsg) { lastMsg = S.msg.text; msgAt = Date.now(); if (S.msg.kind === 'ok') setTimeout(render, 9100); }
+    if (what !== 'cursor' && what !== 'flash') render();
   });
-
-  invoke('get_overlay_snapshot').then(applySnapshot).catch(() => {});
+  PP.autosize('dock', $('root'));
 })();
 </script>
 </body>

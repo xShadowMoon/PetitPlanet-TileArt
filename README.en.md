@@ -26,7 +26,8 @@ Mirror (GitHub Pages, may need a VPN in mainland China): <https://xshadowmoon.gi
 ## 🚀 Quick Start
 
 - **Online:** open <https://xbgd.shadowcary.com/>. Nothing to install. Mirror: <https://xshadowmoon.github.io/PetitPlanet-TileArt/> (GitHub Pages, may need a VPN in mainland China).
-- **Offline:** download `PetitPlanet-TileArt-vX.Y.Z.html` from [Releases](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest) and open it in a browser. The whole app is that one file.
+- **Windows app:** download `PetitPlanet-TileArt.exe` from [Releases](https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest) (Windows 10/11, no installation). It overlays the blueprint on the in-game ground, follows the camera, and marks right and wrong tiles. It only looks at the screen: no memory reading, no game file changes, no simulated input. The app is unsigned, so Windows may ask you to confirm the first launch.
+- **Offline page:** save [index.html](https://raw.githubusercontent.com/xShadowMoon/PetitPlanet-TileArt/main/index.html) and open it in a browser. The whole web app is that one file.
 
 1. **Upload** a picture (click, drag or paste). Drag a box on the original to crop it.
 2. **Set the size.** The aspect ratio stays locked.

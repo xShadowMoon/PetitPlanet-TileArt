@@ -1,740 +1,641 @@
-use crate::homography::Homography;
-use crate::{Blueprint, ScreenQuad, ScreenRect};
+//! 对错检查：逐格看画面里铺的是什么砖，和蓝图比。
+//!
+//! - 比的是整格的颜色分布（平均色 + 明暗/色彩层次），花纹砖、会连成一片的砖都能认。
+//! - 同一画面里同种砖长得几乎一样，所以让长得像的格子互相作证，再结合颜色判断是哪种砖。
+//! - 光线（白天/黄昏/夜晚/雪地反光）由画面自己反推，不需要手动吸色。
+//! - 认不准就标「看不准」，不会硬说你铺错。
+
+use crate::geom::{is_hud, H3};
+use crate::img::rgb_to_lab;
+use crate::Blueprint;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
-/// Per-cell verification classification
-/// 0 = Pending (empty / grass / snow ground), 1 = Correct, 2 = Wrong, 3 = Occluded
-pub const STATUS_PENDING: u8 = 0;
-pub const STATUS_CORRECT: u8 = 1;
-pub const STATUS_WRONG: u8 = 2;
-pub const STATUS_OCCLUDED: u8 = 3;
+pub const EMPTY: u8 = 0;
+pub const CORRECT: u8 = 1;
+pub const WRONG: u8 = 2;
+/// 被界面挡住或不在画面里
+pub const HIDDEN: u8 = 3;
+/// 看不准：颜色太像，或有东西挡着
+pub const UNSURE: u8 = 4;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct LightingCalibration {
-    /// Observed screen RGB of empty ground/grass/snow under current game lighting
-    pub ground_rgb: Option<[f32; 3]>,
-    /// Exact observed screen RGB for specific palette indices
-    pub tile_overrides: HashMap<usize, [f32; 3]>,
-    /// Multiplicative white-balance RGB gain (default [1.0, 1.0, 1.0])
-    pub rgb_gain: [f32; 3],
-    pub has_gain: bool,
+const NQ: usize = 8;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Desc {
+    pub(crate) m: [f32; 3],
+    pub(crate) q: [[f32; NQ]; 3],
+    /// 平均线性 RGB，用来反推光线
+    lin: [f32; 3],
 }
 
-impl LightingCalibration {
-    pub fn new() -> Self {
-        Self {
-            ground_rgb: None,
-            tile_overrides: HashMap::new(),
-            rgb_gain: [1.0, 1.0, 1.0],
-            has_gain: false,
+fn to_lin(v: u8) -> f32 {
+    let c = v as f32 / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+#[inline]
+fn to_srgb(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    255.0 * if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
+pub(crate) fn describe(px: &[[f32; 3]]) -> Desc {
+    // px：线性 RGB
+    let n = px.len().max(1);
+    let mut lab: [Vec<f32>; 3] = [Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n)];
+    let mut lin = [0.0; 3];
+    for p in px {
+        let l = rgb_to_lab([to_srgb(p[0]), to_srgb(p[1]), to_srgb(p[2])]);
+        for k in 0..3 {
+            lab[k].push(l[k]);
+            lin[k] += p[k] / n as f32;
         }
     }
-
-    /// Record a live screen RGB sample for empty ground/grass/snow.
-    pub fn set_ground(&mut self, rgb: [u8; 3]) {
-        self.ground_rgb = Some([rgb[0] as f32, rgb[1] as f32, rgb[2] as f32]);
+    let mut d = Desc { m: [0.0; 3], q: [[0.0; NQ]; 3], lin };
+    for k in 0..3 {
+        let v = &mut lab[k];
+        d.m[k] = v.iter().sum::<f32>() / n as f32;
+        v.sort_by(|a, b| a.total_cmp(b));
+        for i in 0..NQ {
+            // 每段取平均，抗单点噪声
+            let (a, b) = (i * n / NQ, ((i + 1) * n / NQ).max(i * n / NQ + 1).min(n));
+            let s = &v[a.min(n - 1)..b];
+            d.q[k][i] = s.iter().sum::<f32>() / s.len().max(1) as f32 - d.m[k];
+        }
     }
+    d
+}
 
-    /// Record a live screen RGB sample for a specific palette tile and recompute global
-    /// white-balance gain so all other palette colors adapt to daytime/sunset/night lighting.
-    pub fn set_tile_sample(&mut self, tile_idx: usize, observed: [u8; 3], blueprint: &Blueprint) {
-        let obs = [observed[0] as f32, observed[1] as f32, observed[2] as f32];
-        self.tile_overrides.insert(tile_idx, obs);
+/// 两个样子差多少。权重由实机截图量出：同一种砖中位数约 4，不同砖 98% 在 6.7 以上。
+pub fn dist(a: &Desc, b: &Desc) -> f32 {
+    let d = [(a.m[0] - b.m[0]) * 0.5, a.m[1] - b.m[1], a.m[2] - b.m[2]];
+    let base = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let s = |k: usize| (0..NQ).map(|i| (a.q[k][i] - b.q[k][i]).abs()).sum::<f32>() / NQ as f32;
+    base + 0.6 * s(0) + 0.4 * (s(1) + s(2))
+}
 
-        let mut sum = [0.0f32; 3];
-        let mut cnt = [0.0f32; 3];
-        for (&idx, &o) in &self.tile_overrides {
-            if let Some(item) = blueprint.palette.get(idx) {
-                for ch in 0..3 {
-                    let r = item.rgb[ch] as f32;
-                    if r >= 28.0 {
-                        let ratio = (o[ch] / r).clamp(0.55, 1.55);
-                        sum[ch] += ratio;
-                        cnt[ch] += 1.0;
-                    }
-                }
+#[derive(Debug, Clone)]
+struct Tex(Vec<[f32; 3]>);
+
+impl Tex {
+    fn lit(&self, g: [f32; 3]) -> Desc {
+        let v: Vec<[f32; 3]> = self.0.iter().map(|p| [p[0] * g[0], p[1] * g[1], p[2] * g[2]]).collect();
+        describe(&v)
+    }
+    fn mean(&self) -> [f32; 3] {
+        let n = self.0.len() as f32;
+        let mut m = [0.0; 3];
+        for p in &self.0 {
+            for k in 0..3 {
+                m[k] += p[k] / n;
             }
         }
-        let mut gain = [1.0f32; 3];
-        let mut any = false;
-        for ch in 0..3 {
-            if cnt[ch] > 0.0 {
-                gain[ch] = (sum[ch] / cnt[ch]).clamp(0.55, 1.55);
-                any = true;
-            }
-        }
-        self.rgb_gain = gain;
-        self.has_gain = any;
+        m
     }
+}
 
-    pub fn effective_ground(&self, bp: &Blueprint) -> [f32; 3] {
-        if let Some(g) = self.ground_rgb {
-            g
-        } else if self.has_gain {
-            [
-                (bp.ground_rgb[0] as f32 * self.rgb_gain[0]).clamp(0.0, 255.0),
-                (bp.ground_rgb[1] as f32 * self.rgb_gain[1]).clamp(0.0, 255.0),
-                (bp.ground_rgb[2] as f32 * self.rgb_gain[2]).clamp(0.0, 255.0),
-            ]
-        } else {
-            [
-                bp.ground_rgb[0] as f32,
-                bp.ground_rgb[1] as f32,
-                bp.ground_rgb[2] as f32,
-            ]
-        }
-    }
+/// 图标颜色 -> 铺在地上的大致颜色（线性 RGB 的乘加关系，由实机截图拟合）
+const ICON: [(f32, f32); 3] = [(0.957, 0.207), (1.055, 0.201), (1.314, 0.004)];
+/// 同一时刻雪地的颜色，和上面、`real.rs` 是同一套光线
+const SNOW: [f32; 3] = [0.815, 0.829, 0.647];
 
-    pub fn effective_tile(&self, idx: usize, bp: &Blueprint) -> [f32; 3] {
-        if let Some(&o) = self.tile_overrides.get(&idx) {
-            return o;
-        }
-        let raw = bp.palette[idx].rgb;
-        if self.has_gain {
-            [
-                (raw[0] as f32 * self.rgb_gain[0]).clamp(0.0, 255.0),
-                (raw[1] as f32 * self.rgb_gain[1]).clamp(0.0, 255.0),
-                (raw[2] as f32 * self.rgb_gain[2]).clamp(0.0, 255.0),
-            ]
-        } else {
-            [raw[0] as f32, raw[1] as f32, raw[2] as f32]
-        }
+/// 草地，以及草地上自带的黄色叶片斑
+const GRASS: [f32; 3] = [0.321, 0.477, 0.053];
+const LEAF: [f32; 3] = [0.665, 0.528, 0.091];
+
+struct Ref {
+    tex: Tex,
+    /// 颜色估计有多大误差
+    sigma: f32,
+}
+
+fn ref_of(id: &str, px: &[u8], rgb: [u8; 3]) -> Ref {
+    if let Some(r) = crate::real::REAL.iter().find(|r| r.0 == id) {
+        return Ref { tex: Tex(r.1.iter().map(|c| c.map(to_lin)).collect()), sigma: 5.0 };
     }
+    let fix = |c: [u8; 3]| [0, 1, 2].map(|k| (to_lin(c[k]) * ICON[k].0 + ICON[k].1).max(0.004));
+    let tex = if px.len() >= 48 { px.chunks_exact(3).map(|c| fix([c[0], c[1], c[2]])).collect() } else { vec![fix(rgb); 16] };
+    Ref { tex: Tex(tex), sigma: 9.0 }
+}
+
+/// 记住的光线，以及在这种光线下空地和各种砖的样子
+#[derive(Debug, Clone, Default)]
+pub struct Light {
+    pub gain: Option<[f32; 3]>,
+    /// 已经认准的砖的实际颜色修正（相对预计颜色的倍数），跨光线通用
+    learned: Vec<(String, [f32; 3])>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerifyResult {
-    /// Length w * h, values are STATUS_PENDING/CORRECT/WRONG/OCCLUDED
     pub statuses: Vec<u8>,
-    /// Length w * h, -1 if not wrong or unknown, else palette index of detected wrong tile
+    /// 铺错的格子实际像什么：砖序号；不在蓝图里的砖为 -2；没有则 -1
     pub detected: Vec<i32>,
-    pub total_required: usize,
-    pub correct_count: usize,
-    pub wrong_count: usize,
-    pub pending_count: usize,
+    /// detected 为 -2 时的砖名
+    pub other: Vec<Option<String>>,
+    pub total: usize,
+    pub correct: usize,
+    pub wrong: usize,
+    pub unsure: usize,
+    /// 已经看清过光线、能给出判断
+    pub ready: bool,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct VerifyTracker {
-    prev_status: Vec<u8>,
-    wrong_streak: Vec<u8>,
+/// 一格的取样（线性 RGB）
+struct Cell {
+    px: Vec<[f32; 3]>,
+    /// 目标砖；-1 是空地
+    t: i32,
+    at: usize,
 }
 
-impl VerifyTracker {
-    pub fn reset(&mut self) {
-        self.prev_status.clear();
-        self.wrong_streak.clear();
+/// 物品栏展开时，屏幕最底下是一条固定的深灰色
+pub(crate) fn has_tray(rgba: &[u8], w: usize, h: usize) -> bool {
+    let (mut hit, mut n) = (0, 0);
+    for y in [h * 970 / 1000, h * 978 / 1000] {
+        for x in (w / 5..w * 4 / 5).step_by((w / 160).max(1)) {
+            let k = (y * w + x) * 4;
+            n += 1;
+            hit += [54i32, 57, 59].iter().enumerate().all(|(c, v)| (rgba[k + 2 - c] as i32 - v).abs() < 14) as i32;
+        }
+    }
+    hit * 10 > n * 7
+}
+
+/// 物品栏上方有一层向下渐深的阴影（实测到物品栏边只剩 58% 亮度），这里还原回去
+fn unshade(v: f64) -> f32 {
+    let t = ((v - 0.34) / 0.40).clamp(0.0, 1.05);
+    (1.0 / (1.0 - 0.42 * t.powf(1.7))) as f32
+}
+
+/// 取一格里 10x10 个点。None 表示被界面挡住或出了画面。
+pub(crate) fn sample(rgba: &[u8], w: usize, h: usize, hm: &H3, cx: f64, cy: f64, shade: bool) -> Option<Vec<[f32; 3]>> {
+    let mut px = Vec::with_capacity(100);
+    let mut miss = 0;
+    for j in 0..10 {
+        for i in 0..10 {
+            let (u, v) = (cx + 0.11 + 0.78 * (i as f64 + 0.5) / 10.0, cy + 0.11 + 0.78 * (j as f64 + 0.5) / 10.0);
+            if hm.w(u, v) <= 0.02 {
+                return None;
+            }
+            let p = hm.at(u, v);
+            if is_hud(p.0, p.1, w as f64, h as f64) {
+                miss += 1;
+                if miss > 12 {
+                    return None;
+                }
+                continue;
+            }
+            let k = ((p.1 as usize).min(h - 1) * w + (p.0 as usize).min(w - 1)) * 4;
+            let f = if shade { unshade(p.1 / h as f64) } else { 1.0 };
+            px.push(LIN.with(|t| [t[rgba[k] as usize] * f, t[rgba[k + 1] as usize] * f, t[rgba[k + 2] as usize] * f]));
+        }
+    }
+    Some(px)
+}
+
+thread_local! {
+    static LIN: [f32; 256] = std::array::from_fn(|i| to_lin(i as u8));
+}
+
+pub struct Checker {
+    ids: Vec<String>,
+    pal: Vec<Ref>,
+    extra: Vec<(String, Ref)>,
+    /// 各种空地：(线性颜色, 误差)
+    grounds: Vec<([f32; 3], f32)>,
+}
+
+fn clamp_gain(g: [f32; 3]) -> Option<[f32; 3]> {
+    let mx = g[0].max(g[1]).max(g[2]);
+    let mn = g[0].min(g[1]).min(g[2]);
+    (mn > 0.015 && mx < 2.2 && mx / mn < 9.0).then_some(g)
+}
+
+/// 这种光线合不合理：白天偏暖、夜晚偏蓝都正常，偏绿、偏紫就不正常
+fn light_prior(g: [f32; 3]) -> f32 {
+    let l = g.map(|v| v.max(1e-3).ln());
+    let tint = l[1] - 0.5 * (l[0] + l[2]);
+    let warm = l[0] - l[2];
+    let bright = (l[0] + l[1] + l[2]) / 3.0;
+    -(tint / 0.18).powi(2) - (warm / 0.9).powi(2) - (bright / 1.3).powi(2)
+}
+
+const G: usize = 0;
+/// 连最像的都差这么远：不是砖也不是地，多半有人物、家具挡着
+const STRANGE: f32 = -5.5;
+
+struct Pass {
+    /// 每格最像的类别：0 空地，1.. 蓝图里的砖，再往后是别的砖
+    best: Vec<usize>,
+    margin_t: Vec<f32>,
+    margin_g: Vec<f32>,
+    /// 只看颜色有多像
+    top: Vec<f32>,
+    total: f32,
+}
+
+impl Checker {
+    pub fn new(bp: &Blueprint) -> Self {
+        let g = |c: [u8; 3]| c.map(to_lin);
+        Checker {
+            ids: bp.palette.iter().map(|p| p.id.clone()).collect(),
+            pal: bp.palette.iter().map(|p| ref_of(&p.id, &p.px, p.rgb)).collect(),
+            extra: bp
+                .others
+                .iter()
+                .filter(|o| !bp.palette.iter().any(|p| p.id == o.id))
+                .map(|p| (p.name.clone(), ref_of(&p.id, &p.px, p.rgb)))
+                .collect(),
+            grounds: vec![(SNOW, 6.0), (GRASS, 9.0), (g([226, 207, 155]), 12.0), (g([157, 123, 82]), 12.0)],
+        }
     }
 
-    /// Stabilize raw single-frame statuses across active rows [row_start, row_end):
-    /// - Occluded cells retain their last known status
-    /// - Wrong cells require 2 consecutive detections before flashing red
-    pub fn stabilize_slice(
-        &mut self,
-        raw: &mut VerifyResult,
-        bp: &Blueprint,
-        row_start: usize,
-        row_end: usize,
-    ) {
-        let n = raw.statuses.len();
-        if self.prev_status.len() != n {
-            self.prev_status = vec![STATUS_PENDING; n];
-            self.wrong_streak = vec![0; n];
+    fn lit(&self, r: &Ref, g: [f32; 3], fix: [f32; 3], e: f32) -> Desc {
+        let k = [0, 1, 2].map(|i| g[i] * fix[i] * e);
+        r.tex.lit(k)
+    }
+
+    /// 给每一格投票。desc 已按 e 统一曝光。
+    fn vote(&self, cells: &[Cell], desc: &[Desc], w: &Neighbors, g: [f32; 3], e: f32, light: &Light) -> Pass {
+        let np = self.pal.len();
+        let nl = 1 + np + self.extra.len();
+        let fix = |id: &str| light.learned.iter().find(|l| l.0 == id).map(|l| l.1);
+        let mut refs: Vec<(Desc, f32)> = Vec::with_capacity(nl);
+        for (i, r) in self.pal.iter().enumerate() {
+            let f = fix(&self.ids[i]);
+            refs.push((self.lit(r, g, f.unwrap_or([1.0; 3]), e), if f.is_some() { 4.5 } else { r.sigma }));
         }
+        for (_, r) in &self.extra {
+            refs.push((self.lit(r, g, [1.0; 3], e), r.sigma + 1.0));
+        }
+        let mut gr: Vec<(Desc, f32)> = self.grounds.iter().map(|(c, s)| (describe(&[[0, 1, 2].map(|k| c[k] * g[k] * e); 8]), *s)).collect();
+        // 画面里空地的实际样子和某种地面对得上时，就以实际样子为准，标准收紧
+        if let Some(b) = w.bare {
+            if let Some((i, z)) = gr.iter().map(|r| dist(&b, &r.0) / r.1).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)) {
+                if z < 1.5 {
+                    // 其他种类的地面基本可以排除（误差放大到只作兜底）
+                    gr = vec![(b, 4.0), (gr[i].0, 4.5)];
+                    if self.grounds[i].0 == GRASS {
+                        gr.push((describe(&[[0, 1, 2].map(|k| LEAF[k] * g[k] * e); 8]), 7.0));
+                    }
+                }
+            }
+        }
+        let col = |d: &Desc, r: &(Desc, f32)| {
+            let z = dist(d, &r.0) / r.1;
+            -0.5 * (z * z).min(70.0) - 0.5 * (r.1 / 5.0).ln()
+        };
+        let mut out = Pass { best: vec![], margin_t: vec![], margin_g: vec![], top: vec![], total: 0.0 };
+        let mut sc = vec![0.0f32; nl];
+        let mut weight = 0.0f32;
+        for (i, c) in cells.iter().enumerate() {
+            sc[G] = gr.iter().map(|r| col(&desc[i], r)).fold(f32::MIN, f32::max) + w.vote[i][G];
+            for l in 0..nl - 1 {
+                sc[l + 1] = col(&desc[i], &refs[l]) + if l < np { w.vote[i][l + 1] } else { -3.0 };
+            }
+            let (mut b, mut bs) = (0, f32::MIN);
+            for (l, s) in sc.iter().enumerate() {
+                if *s > bs {
+                    bs = *s;
+                    b = l;
+                }
+            }
+            let vote = if b <= np { w.vote[i][b] } else { -3.0 };
+            let own = if c.t >= 0 { sc[c.t as usize + 1] } else { sc[G] };
+            out.best.push(b);
+            out.top.push(bs - vote);
+            out.margin_t.push(bs - own);
+            out.margin_g.push(bs - sc[G]);
+            out.total += bs.max(-9.0) / (1.0 + w.crowd[i]);
+            weight += 1.0 / (1.0 + w.crowd[i]);
+        }
+        out.total /= weight.max(1e-3);
+        out
+    }
 
-        let r0 = row_start.min(bp.h);
-        let r1 = row_end.min(bp.h);
-        let mut correct = 0usize;
-        let mut wrong = 0usize;
-        let mut pending = 0usize;
+    /// hm：格子坐标 -> 画面像素。只检查 [r0, r1) 行。
+    #[allow(clippy::too_many_arguments)]
+    pub fn check(&self, bp: &Blueprint, hm: &H3, rgba: &[u8], w: usize, h: usize, r0: usize, r1: usize, light: &mut Light, loose: f32) -> VerifyResult {
+        let shade = has_tray(rgba, w, h);
+        self.pass(bp, hm, rgba, w, h, r0, r1, light, loose, shade)
+    }
 
-        for cy in 0..bp.h {
-            let in_slice = cy >= r0 && cy < r1;
-            for cx in 0..bp.w {
-                let i = cy * bp.w + cx;
-                if !in_slice || bp.cells.get(i).copied().unwrap_or(-1) < 0 {
-                    raw.statuses[i] = STATUS_PENDING;
-                    raw.detected[i] = -1;
+    #[allow(clippy::too_many_arguments)]
+    fn pass(&self, bp: &Blueprint, hm: &H3, rgba: &[u8], w: usize, h: usize, r0: usize, r1: usize, light: &mut Light, loose: f32, shade: bool) -> VerifyResult {
+        let n = bp.w * bp.h;
+        let mut res = VerifyResult {
+            statuses: vec![HIDDEN; n],
+            detected: vec![-1; n],
+            other: vec![None; n],
+            total: 0, correct: 0, wrong: 0, unsure: 0, ready: false,
+        };
+        let mut cells: Vec<Cell> = Vec::new();
+        // 外面一圈多半是空地，拿来认识空地长什么样
+        for y in r0 as i64 - 1..=r1.min(bp.h) as i64 {
+            for x in -1..=bp.w as i64 {
+                let inside = x >= 0 && y >= r0 as i64 && x < bp.w as i64 && y < r1.min(bp.h) as i64;
+                if let Some(px) = sample(rgba, w, h, hm, x as f64, y as f64, shade) {
+                    let at = if inside { y as usize * bp.w + x as usize } else { usize::MAX };
+                    let t = if inside { bp.cells[at] } else { -1 };
+                    cells.push(Cell { px, t: if (t as usize) < self.pal.len() { t } else { -1 }, at });
+                }
+            }
+        }
+        if !cells.iter().any(|c| c.t >= 0) {
+            return res;
+        }
+        // 统一曝光：让画面里较亮的格子落在固定亮度，白天夜晚就能用同一把尺子
+        let mut lum: Vec<f32> = cells.iter().flat_map(|c| c.px.iter().step_by(5)).map(|p| p[0] * 0.2126 + p[1] * 0.7152 + p[2] * 0.0722).collect();
+        lum.sort_by(|a, b| a.total_cmp(b));
+        let e = 0.72 / lum[lum.len() * 95 / 100].max(0.01);
+        let desc: Vec<Desc> = cells.iter().map(|c| describe(&c.px.iter().map(|p| p.map(|v| v * e)).collect::<Vec<_>>())).collect();
+        let nb = Neighbors::new(&cells, &desc, self.pal.len());
+
+        // 猜光线：每种假设都算一遍总分，取最说得通的
+        let mut hyp: Vec<([f32; 3], f32)> = vec![([1.0; 3], 0.0)];
+        if let Some(g) = light.gain {
+            hyp.push((g, 0.25));
+        }
+        let look = nb.bare;
+        for (c, _) in &self.grounds {
+            if let Some(d) = look {
+                hyp.push(([0, 1, 2].map(|k| d.lin[k] / e / c[k]), 0.0));
+            }
+        }
+        for t in 0..self.pal.len() {
+            if let Some(d) = nb.typical(&cells, &desc, t as i32) {
+                let m = self.pal[t].tex.mean();
+                hyp.push(([0, 1, 2].map(|k| d.lin[k] / e / m[k].max(0.004)), 0.0));
+            }
+        }
+        let mut best: Option<([f32; 3], f32)> = None;
+        for (g, bonus) in hyp {
+            let Some(g) = clamp_gain(g) else { continue };
+            let s = self.vote(&cells, &desc, &nb, g, e, light).total + 0.25 * light_prior(g) + bonus;
+            if best.map_or(true, |b| s > b.1) {
+                best = Some((g, s));
+            }
+        }
+        let Some((mut g, _)) = best else { return res };
+        let mut p = self.vote(&cells, &desc, &nb, g, e, light);
+        for _ in 0..2 {
+            // 用认得准的格子修正光线，每种砖一票
+            let mut r: [Vec<f32>; 3] = Default::default();
+            for l in 0..=self.pal.len() {
+                let v: Vec<usize> = (0..cells.len()).filter(|i| p.best[*i] == l && cells[*i].t + 1 == l as i32).collect();
+                if v.len() < 3 {
                     continue;
                 }
-                let st = raw.statuses[i];
-                let final_st = match st {
-                    STATUS_OCCLUDED => self.prev_status[i],
-                    STATUS_WRONG => {
-                        self.wrong_streak[i] = self.wrong_streak[i].saturating_add(1);
-                        if self.wrong_streak[i] >= 2 {
-                            STATUS_WRONG
-                        } else {
-                            self.prev_status[i]
-                        }
+                let m = if l == G {
+                    let d = mean_lin(&v, &desc);
+                    let Some(c) = self.grounds.iter().min_by(|a, b| {
+                        let f = |c: &[f32; 3]| (0..3).map(|k| (d[k] / e / c[k] / g[k]).ln().powi(2)).sum::<f32>();
+                        f(&a.0).total_cmp(&f(&b.0))
+                    }) else { continue };
+                    if c.1 > 8.0 {
+                        continue;
                     }
-                    STATUS_CORRECT => {
-                        self.wrong_streak[i] = 0;
-                        STATUS_CORRECT
-                    }
-                    _ => {
-                        self.wrong_streak[i] = 0;
-                        STATUS_PENDING
-                    }
-                };
-                raw.statuses[i] = final_st;
-                if final_st != STATUS_WRONG {
-                    raw.detected[i] = -1;
-                }
-                self.prev_status[i] = final_st;
-
-                match final_st {
-                    STATUS_CORRECT => correct += 1,
-                    STATUS_WRONG => wrong += 1,
-                    _ => pending += 1,
-                }
-            }
-        }
-        raw.correct_count = correct;
-        raw.wrong_count = wrong;
-        raw.pending_count = pending;
-    }
-
-    pub fn stabilize(&mut self, raw: &mut VerifyResult, bp: &Blueprint) {
-        self.stabilize_slice(raw, bp, 0, bp.h);
-    }
-}
-
-/// Convert sRGB [0..255] to CIELAB (D65)
-pub fn rgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
-    let lin = |c: f32| {
-        let v = (c / 255.0).clamp(0.0, 1.0);
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let r = lin(rgb[0]);
-    let g = lin(rgb[1]);
-    let b = lin(rgb[2]);
-
-    let x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
-    let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
-    let z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
-
-    let f = |t: f32| {
-        if t > 0.008856 {
-            t.cbrt()
-        } else {
-            7.787 * t + 16.0 / 116.0
-        }
-    };
-    let fx = f(x);
-    let fy = f(y);
-    let fz = f(z);
-    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
-}
-
-#[inline]
-pub fn lab_dist(a: [f32; 3], b: [f32; 3]) -> f32 {
-    let dl = a[0] - b[0];
-    let da = a[1] - b[1];
-    let db = a[2] - b[2];
-    (dl * dl + da * da + db * db).sqrt()
-}
-
-/// Sample a robust mean RGB from a square patch around `(cx_screen, cy_screen)` for
-/// interactive calibration clicks (uses wider patch so patterned tiles like polka-dot or
-/// floral tiles report their true average tile color, not just the center dot).
-pub fn sample_patch_rgba(
-    rgba: &[u8],
-    buf_rect: ScreenRect,
-    cx_screen: f64,
-    cy_screen: f64,
-    radius_px: i32,
-) -> Option<([f32; 3], f32)> {
-    let bw = buf_rect.width as i32;
-    let bh = buf_rect.height as i32;
-    if bw <= 0 || bh <= 0 || rgba.len() < (bw * bh * 4) as usize {
-        return None;
-    }
-
-    let lx = (cx_screen.round() as i32) - buf_rect.x;
-    let ly = (cy_screen.round() as i32) - buf_rect.y;
-    let r = radius_px.clamp(1, 24);
-    let step = (r / 3).max(1);
-
-    let mut samples: Vec<[f32; 3]> = Vec::with_capacity(49);
-    let mut dy = -r;
-    while dy <= r {
-        let py = ly + dy;
-        if py >= 0 && py < bh {
-            let mut dx = -r;
-            while dx <= r {
-                let px = lx + dx;
-                if px >= 0 && px < bw {
-                    let off = ((py * bw + px) * 4) as usize;
-                    samples.push([
-                        rgba[off] as f32,
-                        rgba[off + 1] as f32,
-                        rgba[off + 2] as f32,
-                    ]);
-                }
-                dx += step;
-            }
-        }
-        dy += step;
-    }
-    aggregate_trimmed_mean(&samples)
-}
-
-/// Sample a 5x5 grid across the inner 76% of a perspective-warped tile cell.
-/// Crucial for Petit Planet patterned tiles (e.g. pink/blue tiles with a large white
-/// center circle, floral tiles, bordered stone tiles) whose center alone does not reflect
-/// the tile's palette RGB.
-fn sample_cell_homography(
-    h: &Homography,
-    u0: f64,
-    v0: f64,
-    du: f64,
-    dv: f64,
-    rgba: &[u8],
-    buf_rect: ScreenRect,
-) -> Option<[f32; 3]> {
-    let bw = buf_rect.width as i32;
-    let bh = buf_rect.height as i32;
-    if bw <= 0 || bh <= 0 || rgba.len() < (bw * bh * 4) as usize {
-        return None;
-    }
-
-    // 5x5 grid spanning [0.12 .. 0.88] of the cell along both axes (avoids seam lines)
-    const OFFSETS: [f64; 5] = [0.12, 0.31, 0.50, 0.69, 0.88];
-    let mut samples: Vec<[f32; 3]> = Vec::with_capacity(25);
-    for &oy in &OFFSETS {
-        let v = v0 + oy * dv;
-        for &ox in &OFFSETS {
-            let u = u0 + ox * du;
-            let pt = h.project(u, v);
-            let px = (pt.x.round() as i32) - buf_rect.x;
-            let py = (pt.y.round() as i32) - buf_rect.y;
-            if px >= 0 && px < bw && py >= 0 && py < bh {
-                let off = ((py * bw + px) * 4) as usize;
-                samples.push([
-                    rgba[off] as f32,
-                    rgba[off + 1] as f32,
-                    rgba[off + 2] as f32,
-                ]);
-            }
-        }
-    }
-    aggregate_trimmed_mean(&samples).map(|(rgb, _)| rgb)
-}
-
-fn aggregate_trimmed_mean(samples: &[[f32; 3]]) -> Option<([f32; 3], f32)> {
-    if samples.is_empty() {
-        return None;
-    }
-    // Sort by luminance and trim top/bottom 10% (drops cursor tip / tiny glints while keeping true tile pattern mean)
-    let mut indexed: Vec<(f32, [f32; 3])> = samples
-        .iter()
-        .map(|&rgb| (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2], rgb))
-        .collect();
-    indexed.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    let trim = if indexed.len() >= 10 {
-        indexed.len() / 10
-    } else {
-        0
-    };
-    let slice = &indexed[trim..indexed.len() - trim];
-    let denom = slice.len() as f32;
-    let mut sum = [0.0f32; 3];
-    for &(_, rgb) in slice {
-        sum[0] += rgb[0];
-        sum[1] += rgb[1];
-        sum[2] += rgb[2];
-    }
-    let mean = [sum[0] / denom, sum[1] / denom, sum[2] / denom];
-    let mut spread = 0.0f32;
-    for &(_, rgb) in slice {
-        spread += ((rgb[0] - mean[0]).abs() + (rgb[1] - mean[1]).abs() + (rgb[2] - mean[2]).abs())
-            / 3.0;
-    }
-    Some((mean, spread / denom))
-}
-
-/// Evaluate every non-empty cell inside `[row_start, row_end)` where `quad` maps the
-/// active slice `[0..bp.w) x [row_start..row_end)` onto the screen.
-pub fn verify_frame_slice(
-    bp: &Blueprint,
-    quad: &ScreenQuad,
-    row_start: usize,
-    row_end: usize,
-    rgba: &[u8],
-    buf_rect: ScreenRect,
-    calib: &LightingCalibration,
-    sensitivity: f32,
-) -> Option<VerifyResult> {
-    let h = Homography::from_quad(quad)?;
-    let n = bp.w * bp.h;
-    if bp.w == 0 || bp.h == 0 || bp.cells.len() < n {
-        return None;
-    }
-    let r0 = row_start.min(bp.h);
-    let r1 = row_end.min(bp.h);
-    if r1 <= r0 {
-        return None;
-    }
-    let slice_h = r1 - r0;
-
-    let ground_lab = rgb_to_lab(calib.effective_ground(bp));
-    let pal_labs: Vec<[f32; 3]> = (0..bp.palette.len())
-        .map(|i| rgb_to_lab(calib.effective_tile(i, bp)))
-        .collect();
-
-    let sens = sensitivity.clamp(0.5, 1.5);
-    let correct_thr = 22.0 * sens;
-    let ground_thr = 19.0 * sens;
-
-    let mut statuses = vec![STATUS_PENDING; n];
-    let mut detected = vec![-1i32; n];
-    let mut total_required = 0usize;
-    let mut correct_count = 0usize;
-    let mut wrong_count = 0usize;
-    let mut pending_count = 0usize;
-
-    let du = 1.0 / (bp.w as f64);
-    let dv = 1.0 / (slice_h as f64);
-
-    for (local_y, cy) in (r0..r1).enumerate() {
-        let v0 = (local_y as f64) * dv;
-        for cx in 0..bp.w {
-            let idx = cy * bp.w + cx;
-            let target = bp.cells[idx];
-            if target < 0 || (target as usize) >= pal_labs.len() {
-                continue;
-            }
-            total_required += 1;
-            let u0 = (cx as f64) * du;
-
-            let Some(obs_rgb) = sample_cell_homography(&h, u0, v0, du, dv, rgba, buf_rect) else {
-                statuses[idx] = STATUS_OCCLUDED;
-                pending_count += 1;
-                continue;
-            };
-
-            let obs_lab = rgb_to_lab(obs_rgb);
-            let d_ground = lab_dist(obs_lab, ground_lab);
-            let d_target = lab_dist(obs_lab, pal_labs[target as usize]);
-
-            let mut best_i = target as usize;
-            let mut d_best = d_target;
-            for (pi, &plab) in pal_labs.iter().enumerate() {
-                let d = lab_dist(obs_lab, plab);
-                if d < d_best {
-                    d_best = d;
-                    best_i = pi;
-                }
-            }
-
-            if d_target <= correct_thr && d_target <= d_ground + 2.5 && d_target <= d_best + 4.5 {
-                statuses[idx] = STATUS_CORRECT;
-                correct_count += 1;
-            } else if d_ground <= ground_thr && d_ground < d_target {
-                statuses[idx] = STATUS_PENDING;
-                pending_count += 1;
-            } else if (best_i != target as usize
-                && d_best + 5.0 < d_target
-                && d_best <= correct_thr * 1.25)
-                || (d_ground > ground_thr + 8.0 && d_target > correct_thr + 6.0)
-            {
-                statuses[idx] = STATUS_WRONG;
-                detected[idx] = if best_i != target as usize {
-                    best_i as i32
+                    c.0
                 } else {
-                    -1
+                    self.pal[l - 1].tex.mean()
                 };
-                wrong_count += 1;
-            } else {
-                statuses[idx] = STATUS_PENDING;
-                pending_count += 1;
-            }
-        }
-    }
-
-    Some(VerifyResult {
-        statuses,
-        detected,
-        total_required,
-        correct_count,
-        wrong_count,
-        pending_count,
-    })
-}
-
-/// Convenience wrapper verifying all rows `[0, bp.h)`.
-pub fn verify_frame(
-    bp: &Blueprint,
-    quad: &ScreenQuad,
-    rgba: &[u8],
-    buf_rect: ScreenRect,
-    calib: &LightingCalibration,
-    sensitivity: f32,
-) -> Option<VerifyResult> {
-    verify_frame_slice(bp, quad, 0, bp.h, rgba, buf_rect, calib, sensitivity)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{PaletteItem, Point2D};
-
-    fn sample_bp() -> Blueprint {
-        Blueprint {
-            v: 1,
-            w: 2,
-            h: 2,
-            ground_rgb: [110, 175, 72],
-            palette: vec![
-                PaletteItem {
-                    id: "white".into(),
-                    code: "A".into(),
-                    name: "白石砖".into(),
-                    rgb: [235, 232, 224],
-                    kind: "road".into(),
-                    count: 2,
-                },
-                PaletteItem {
-                    id: "red".into(),
-                    code: "B".into(),
-                    name: "红砖".into(),
-                    rgb: [200, 68, 58],
-                    kind: "road".into(),
-                    count: 1,
-                },
-            ],
-            cells: vec![0, 1, 0, -1],
-            stamps: None,
-        }
-    }
-
-    fn fill_cell(rgba: &mut [u8], bw: usize, cx: usize, cy: usize, cell_px: usize, rgb: [u8; 3]) {
-        for y in cy * cell_px..(cy + 1) * cell_px {
-            for x in cx * cell_px..(cx + 1) * cell_px {
-                let off = (y * bw + x) * 4;
-                rgba[off] = rgb[0];
-                rgba[off + 1] = rgb[1];
-                rgba[off + 2] = rgb[2];
-                rgba[off + 3] = 255;
-            }
-        }
-    }
-
-    #[test]
-    fn verifies_pending_correct_and_wrong_tiles() {
-        let bp = sample_bp();
-        let cell_px = 40;
-        let bw = bp.w * cell_px;
-        let bh = bp.h * cell_px;
-        let mut rgba = vec![0u8; bw * bh * 4];
-        fill_cell(&mut rgba, bw, 0, 0, cell_px, [232, 228, 220]);
-        fill_cell(&mut rgba, bw, 1, 0, cell_px, [235, 230, 222]);
-        fill_cell(&mut rgba, bw, 0, 1, cell_px, [112, 174, 70]);
-        fill_cell(&mut rgba, bw, 1, 1, cell_px, [110, 175, 72]);
-
-        let quad = [
-            Point2D { x: 0.0, y: 0.0 },
-            Point2D { x: bw as f64, y: 0.0 },
-            Point2D { x: bw as f64, y: bh as f64 },
-            Point2D { x: 0.0, y: bh as f64 },
-        ];
-        let rect = ScreenRect {
-            x: 0,
-            y: 0,
-            width: bw as u32,
-            height: bh as u32,
-        };
-        let res = verify_frame(&bp, &quad, &rgba, rect, &LightingCalibration::new(), 1.0).unwrap();
-        assert_eq!(res.total_required, 3);
-        assert_eq!(res.statuses[0], STATUS_CORRECT);
-        assert_eq!(res.statuses[1], STATUS_WRONG);
-        assert_eq!(res.detected[1], 0);
-        assert_eq!(res.statuses[2], STATUS_PENDING);
-    }
-
-    #[test]
-    fn recognizes_real_petit_planet_white_dot_patterned_tiles() {
-        // Real game tiles (like blue/pink polka-dot tiles) have a large white circle in the center!
-        // Whole-cell 5x5 sampling must distinguish blue-dot vs pink-dot accurately.
-        let bp = Blueprint {
-            v: 1,
-            w: 2,
-            h: 1,
-            ground_rgb: [220, 226, 212], // snowy ground
-            palette: vec![
-                PaletteItem {
-                    id: "blue_dot".into(),
-                    code: "A".into(),
-                    name: "蓝点砖".into(),
-                    rgb: [120, 165, 200], // average of blue outer + white center dot
-                    kind: "road".into(),
-                    count: 1,
-                },
-                PaletteItem {
-                    id: "pink_dot".into(),
-                    code: "B".into(),
-                    name: "粉点砖".into(),
-                    rgb: [236, 146, 178], // average of pink outer + white center dot
-                    kind: "road".into(),
-                    count: 1,
-                },
-            ],
-            cells: vec![0, 1],
-            stamps: None,
-        };
-        let cell_px = 60;
-        let bw = 2 * cell_px;
-        let bh = cell_px;
-        let mut rgba = vec![0u8; bw * bh * 4];
-
-        let draw_dot_tile = |rgba: &mut [u8], cx: usize, outer: [u8; 3]| {
-            let x0 = cx * cell_px;
-            let c = (cell_px as f32) * 0.5;
-            let rad = (cell_px as f32) * 0.28;
-            for y in 0..cell_px {
-                for x in 0..cell_px {
-                    let dist = (x as f32 - c).hypot(y as f32 - c);
-                    let rgb = if dist < rad { [242, 242, 240] } else { outer };
-                    let off = (y * bw + x0 + x) * 4;
-                    rgba[off] = rgb[0];
-                    rgba[off + 1] = rgb[1];
-                    rgba[off + 2] = rgb[2];
-                    rgba[off + 3] = 255;
+                let d = mean_lin(&v, &desc);
+                for k in 0..3 {
+                    r[k].push(d[k] / e / m[k].max(0.004));
                 }
             }
-        };
-
-        draw_dot_tile(&mut rgba, 0, [74, 134, 184]); // blue outer + white center dot
-        draw_dot_tile(&mut rgba, 1, [236, 110, 156]); // pink outer + white center dot
-
-        let quad = [
-            Point2D { x: 0.0, y: 0.0 },
-            Point2D { x: bw as f64, y: 0.0 },
-            Point2D { x: bw as f64, y: bh as f64 },
-            Point2D { x: 0.0, y: bh as f64 },
-        ];
-        let rect = ScreenRect {
-            x: 0,
-            y: 0,
-            width: bw as u32,
-            height: bh as u32,
-        };
-        let res = verify_frame(&bp, &quad, &rgba, rect, &LightingCalibration::new(), 1.0).unwrap();
-        assert_eq!(res.statuses[0], STATUS_CORRECT);
-        assert_eq!(res.statuses[1], STATUS_CORRECT);
+            if r[0].is_empty() {
+                break;
+            }
+            let m = [0, 1, 2].map(|k| {
+                r[k].sort_by(|a, b| a.total_cmp(b));
+                r[k][r[k].len() / 2]
+            });
+            let Some(m) = clamp_gain(m) else { break };
+            g = [0, 1, 2].map(|k| (m[k] * g[k]).sqrt());
+            p = self.vote(&cells, &desc, &nb, g, e, light);
+        }
+        light.gain = Some(g);
+        // 认准的砖记下实际颜色，之后哪怕只剩一格也认得
+        for t in (0..self.pal.len()).filter(|t| self.pal[*t].sigma > 5.0) {
+            let v: Vec<usize> = (0..cells.len()).filter(|i| cells[*i].t == t as i32 && p.best[*i] == t + 1 && p.margin_g[*i] > 4.0).collect();
+            if v.len() >= 5 {
+                let (d, m) = (mean_lin(&v, &desc), self.pal[t].tex.mean());
+                let f = [0, 1, 2].map(|k| (d[k] / e / g[k] / m[k].max(0.004)).clamp(0.4, 2.5));
+                let id = &self.ids[t];
+                match light.learned.iter_mut().find(|l| &l.0 == id) {
+                    Some(l) => l.1 = [0, 1, 2].map(|k| l.1[k] * 0.8 + f[k] * 0.2),
+                    None => light.learned.push((id.clone(), f)),
+                }
+            }
+        }
+        res.ready = true;
+        for (i, c) in cells.iter().enumerate() {
+            if c.at == usize::MAX || c.t < 0 {
+                continue;
+            }
+            let stamped = bp.stamps.as_ref().is_some_and(|s| s.get(c.at).is_some_and(|v| v.is_some()));
+            let b = p.best[i];
+            res.statuses[c.at] = if b == c.t as usize + 1 && p.top[i] >= STRANGE {
+                CORRECT
+            } else if p.top[i] < STRANGE {
+                UNSURE
+            } else if b == G {
+                if p.margin_t[i] > 0.8 { EMPTY } else { UNSURE }
+            } else if stamped {
+                // 印花盖住了砖面，样子对不上很正常，不敢说错
+                UNSURE
+            } else if p.margin_t[i] > 3.0 * loose && p.margin_g[i] > 2.0 * loose {
+                if b <= self.pal.len() {
+                    res.detected[c.at] = b as i32 - 1;
+                } else if nb.crowd[i] > 1.2 && nb.mixed[i] {
+                    // 同一种样子散落在好几种目标上：是地面自带的花纹，不是谁铺错了
+                    res.statuses[c.at] = EMPTY;
+                    continue;
+                } else if p.top[i] < -2.6 {
+                    // 蓝图外的砖只有很像才敢点名
+                    res.statuses[c.at] = UNSURE;
+                    continue;
+                } else {
+                    res.detected[c.at] = -2;
+                    res.other[c.at] = Some(self.extra[b - 1 - self.pal.len()].0.clone());
+                }
+                WRONG
+            } else {
+                UNSURE
+            };
+        }
+        res
     }
+}
 
-    #[test]
-    fn verifies_row_slice_independently() {
-        let bp = sample_bp();
-        let cell_px = 40;
-        let bw = bp.w * cell_px;
-        let bh = cell_px; // only 1 row (row 1) mapped to quad!
-        let mut rgba = vec![0u8; bw * bh * 4];
-        // Row 1 has cells [0 (white), -1 (empty)]; place white at (0,0) of slice
-        fill_cell(&mut rgba, bw, 0, 0, cell_px, [234, 230, 224]);
-        fill_cell(&mut rgba, bw, 1, 0, cell_px, [110, 175, 72]);
-
-        let quad = [
-            Point2D { x: 0.0, y: 0.0 },
-            Point2D { x: bw as f64, y: 0.0 },
-            Point2D { x: bw as f64, y: bh as f64 },
-            Point2D { x: 0.0, y: bh as f64 },
-        ];
-        let rect = ScreenRect {
-            x: 0,
-            y: 0,
-            width: bw as u32,
-            height: bh as u32,
-        };
-        let res = verify_frame_slice(&bp, &quad, 1, 2, &rgba, rect, &LightingCalibration::new(), 1.0).unwrap();
-        assert_eq!(res.total_required, 1);
-        assert_eq!(res.statuses[2], STATUS_CORRECT);
-        assert_eq!(res.correct_count, 1);
+fn mean_lin(v: &[usize], d: &[Desc]) -> [f32; 3] {
+    let mut m = [0.0; 3];
+    for i in v {
+        for k in 0..3 {
+            m[k] += d[*i].lin[k] / v.len() as f32;
+        }
     }
+    m
+}
 
-    #[test]
-    fn lighting_calibration_handles_sunset_tint() {
-        let bp = sample_bp();
-        let cell_px = 40;
-        let bw = bp.w * cell_px;
-        let bh = bp.h * cell_px;
-        let mut rgba = vec![0u8; bw * bh * 4];
+/// 「长得一样的格子互相作证」：每格收集和它长得像的其他格子，看它们在蓝图上该是什么。
+struct Neighbors {
+    vote: Vec<Vec<f32>>,
+    bare: Option<Desc>,
+    /// 有多少格和它长得像
+    crowd: Vec<f32>,
+    /// 长得像它的格子，在蓝图上是不是该铺好几种不同的砖
+    mixed: Vec<bool>,
+}
 
-        let tint = |rgb: [u8; 3]| {
-            [
-                (rgb[0] as f32 * 1.05).min(255.0) as u8,
-                (rgb[1] as f32 * 0.78) as u8,
-                (rgb[2] as f32 * 0.62) as u8,
-            ]
-        };
-
-        let sunset_white = tint([235, 232, 224]);
-        let sunset_red = tint([200, 68, 58]);
-        let sunset_grass = tint([110, 175, 72]);
-
-        fill_cell(&mut rgba, bw, 0, 0, cell_px, sunset_white);
-        fill_cell(&mut rgba, bw, 1, 0, cell_px, sunset_red);
-        fill_cell(&mut rgba, bw, 0, 1, cell_px, sunset_grass);
-        fill_cell(&mut rgba, bw, 1, 1, cell_px, sunset_grass);
-
-        let mut calib = LightingCalibration::new();
-        calib.set_ground(sunset_grass);
-        calib.set_tile_sample(0, sunset_white, &bp);
-
-        let quad = [
-            Point2D { x: 0.0, y: 0.0 },
-            Point2D { x: bw as f64, y: 0.0 },
-            Point2D { x: bw as f64, y: bh as f64 },
-            Point2D { x: 0.0, y: bh as f64 },
-        ];
-        let rect = ScreenRect {
-            x: 0,
-            y: 0,
-            width: bw as u32,
-            height: bh as u32,
-        };
-        let res = verify_frame(&bp, &quad, &rgba, rect, &calib, 1.0).unwrap();
-        assert_eq!(res.statuses[0], STATUS_CORRECT);
-        assert_eq!(res.statuses[1], STATUS_CORRECT);
-        assert_eq!(res.statuses[2], STATUS_PENDING);
+impl Neighbors {
+    fn new(cells: &[Cell], desc: &[Desc], np: usize) -> Self {
+        let n = cells.len();
+        let mut cnt = vec![0.0f32; np + 1];
+        for c in cells {
+            cnt[(c.t + 1) as usize] += 1.0;
+        }
+        let prob: Vec<f32> = cnt.iter().map(|c| (c + 0.5) / (n as f32 + 1.0)).collect();
+        let pool: Vec<usize> = (0..n).step_by((n / 700).max(1)).collect();
+        let nt = std::thread::available_parallelism().map_or(2, |v| v.get()).clamp(1, 6);
+        let mut vote = vec![(Vec::new(), 0.0f32, false); n];
+        std::thread::scope(|s| {
+            for (ci, chunk) in vote.chunks_mut(n.div_ceil(nt)).enumerate() {
+                let (pool, prob) = (&pool, &prob);
+                let base = ci * n.div_ceil(nt);
+                s.spawn(move || {
+                    for (o, v) in chunk.iter_mut().enumerate() {
+                        let i = base + o;
+                        let mut by = vec![0.0f32; np + 1];
+                        let mut sum = 0.0;
+                        for &j in pool {
+                            if j != i {
+                                let d = dist(&desc[i], &desc[j]) / 4.2;
+                                if d < 1.5 {
+                                    // 扣掉尾巴：几百格「有点像」加起来不能顶过几格「很像」
+                                    let k = ((-d * d).exp() - 0.105) / 0.895;
+                                    // 蓝图外面可能本来就铺着别的地板，说服力打折
+                                    let k = if cells[j].at == usize::MAX { k * 0.35 } else { k };
+                                    by[(cells[j].t + 1) as usize] += k;
+                                    sum += k;
+                                }
+                            }
+                        }
+                        // 证据到 4 格左右就够了，再多也不加分：整片铺反时得让颜色说了算
+                        let f = if sum > 4.0 { 4.0 / sum } else { 1.0 };
+                        v.1 = sum;
+                        v.2 = by[1..].iter().fold(0.0f32, |a, b| a.max(*b)) < 0.6 * sum;
+                        v.0 = (0..=np)
+                            .map(|l| {
+                                if l == G {
+                                    // 空地可以出现在任何格子上，出现在「本来就该空着」的格子上更说明问题
+                                    return f * by[0] * (0.9 / prob[0].max(0.2)).ln().max(0.35) + 0.4;
+                                }
+                                let hit = by[l] * (0.85 / prob[l] + 0.15).ln();
+                                let miss = (sum - by[l] - by[0]) * 0.15f32.ln() + by[0] * 0.1f32.ln();
+                                f * (hit + miss) + if cells[i].t + 1 == l as i32 { 1.6 } else { 0.0 }
+                            })
+                            .collect();
+                    }
+                });
+            }
+        });
+        let crowd = vote.iter().map(|v| v.1).collect();
+        let mixed = vote.iter().map(|v| v.2).collect();
+        let vote = vote.into_iter().map(|v| v.0).collect();
+        let mut r = Neighbors { vote, bare: None, crowd, mixed };
+        r.bare = r.typical(cells, desc, -1);
+        r
     }
+    /// 目标为 t 的格子里最常见的样子
+    fn typical(&self, cells: &[Cell], desc: &[Desc], t: i32) -> Option<Desc> {
+        let v: Vec<usize> = (0..cells.len()).filter(|i| cells[*i].t == t).collect();
+        let v: Vec<usize> = v.iter().copied().step_by((v.len() / 40).max(1)).collect();
+        v.iter()
+            .map(|a| (v.iter().filter(|b| dist(&desc[*a], &desc[**b]) < 5.0).count(), *a))
+            .max_by_key(|x| x.0)
+            .map(|x| desc[x.1])
+    }
+}
 
-    #[test]
-    fn tracker_debounces_single_frame_wrong_and_occlusion() {
-        let bp = sample_bp();
-        let mut tracker = VerifyTracker::default();
+/// 跨帧稳定：铺错要连续看到两次才报；挡住时保留之前的结论。
+#[derive(Debug, Clone, Default)]
+pub struct Memory {
+    pub status: Vec<u8>,
+    pub detected: Vec<i32>,
+    pub other: Vec<Option<String>>,
+    pend: Vec<(u8, u8)>,
+}
 
-        let mut f1 = VerifyResult {
-            statuses: vec![STATUS_CORRECT, STATUS_WRONG, STATUS_PENDING, STATUS_PENDING],
-            detected: vec![-1, 0, -1, -1],
-            total_required: 3,
-            correct_count: 1,
-            wrong_count: 1,
-            pending_count: 1,
-        };
-        tracker.stabilize(&mut f1, &bp);
-        assert_eq!(f1.statuses[0], STATUS_CORRECT);
-        assert_eq!(f1.statuses[1], STATUS_PENDING);
-
-        let mut f2 = VerifyResult {
-            statuses: vec![STATUS_OCCLUDED, STATUS_WRONG, STATUS_PENDING, STATUS_PENDING],
-            detected: vec![-1, 0, -1, -1],
-            total_required: 3,
-            correct_count: 0,
-            wrong_count: 1,
-            pending_count: 2,
-        };
-        tracker.stabilize(&mut f2, &bp);
-        assert_eq!(f2.statuses[0], STATUS_CORRECT);
-        assert_eq!(f2.statuses[1], STATUS_WRONG);
-        assert_eq!(f2.detected[1], 0);
+impl Memory {
+    pub fn reset(&mut self) {
+        *self = Memory::default();
+    }
+    /// 之前确认铺对的格子，这次有多少变成「不对」。突然大面积变脸说明是位置偏了，不是砖变了。
+    pub fn broken(&self, raw: &VerifyResult) -> bool {
+        let (mut n, mut bad) = (0, 0);
+        for (a, b) in self.status.iter().zip(&raw.statuses) {
+            if *a == CORRECT && *b != HIDDEN {
+                n += 1;
+                bad += (*b != CORRECT) as usize;
+            }
+        }
+        n >= 12 && bad * 2 > n
+    }
+    pub fn merge(&mut self, raw: &mut VerifyResult, bp: &Blueprint) {
+        let n = raw.statuses.len();
+        if self.status.len() != n {
+            self.status = vec![EMPTY; n];
+            self.detected = vec![-1; n];
+            self.other = vec![None; n];
+        }
+        if self.pend.len() != n {
+            self.pend = vec![(EMPTY, 0); n];
+        }
+        let (mut c, mut w, mut u, mut t) = (0, 0, 0, 0);
+        for i in 0..n {
+            if bp.cells[i] < 0 {
+                raw.statuses[i] = EMPTY;
+                self.status[i] = EMPTY;
+                continue;
+            }
+            t += 1;
+            let s = raw.statuses[i];
+            if s != HIDDEN {
+                if s == self.status[i] {
+                    self.pend[i] = (s, 0);
+                    self.detected[i] = raw.detected[i];
+                    self.other[i] = raw.other[i].take();
+                } else {
+                    let p = &mut self.pend[i];
+                    *p = if p.0 == s { (s, p.1 + 1) } else { (s, 1) };
+                    // 「看不准」多半是手、人物、宠物路过，多等几次再改口
+                    let need = match s {
+                        CORRECT => 1,
+                        UNSURE => 4,
+                        _ => 2,
+                    };
+                    if p.1 >= need {
+                        self.status[i] = s;
+                        self.detected[i] = raw.detected[i];
+                        self.other[i] = raw.other[i].take();
+                    }
+                }
+            }
+            match self.status[i] {
+                CORRECT => c += 1,
+                WRONG => w += 1,
+                UNSURE => u += 1,
+                _ => {}
+            }
+        }
+        raw.statuses.clone_from(&self.status);
+        raw.detected.clone_from(&self.detected);
+        raw.other.clone_from(&self.other);
+        raw.total = t;
+        raw.correct = c;
+        raw.wrong = w;
+        raw.unsure = u;
     }
 }

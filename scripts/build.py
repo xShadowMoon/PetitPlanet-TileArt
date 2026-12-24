@@ -23,6 +23,8 @@ style = (SRC / 'style.css').read_text(encoding='utf-8').strip()
 color_js = (SRC / 'color.js').read_text(encoding='utf-8').strip()
 app_js = (SRC / 'app.js').read_text(encoding='utf-8').strip()
 
+demo_js = (SRC / 'demo.js').read_text(encoding='utf-8').strip()
+
 html = (SRC / 'template.html').read_text(encoding='utf-8')
 for token, value in [
     ('/*__STYLE__*/', style),
@@ -32,6 +34,7 @@ for token, value in [
     ('__SAMPLE__', sample_uri),
     ('/*__COLOR_JS__*/', color_js),
     ('/*__APP_JS__*/', app_js),
+    ('/*__DEMO_JS__*/', demo_js),
 ]:
     if token not in html:
         sys.exit(f'src/template.html 缺少占位符: {token}')

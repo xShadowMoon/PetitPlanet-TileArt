@@ -10,13 +10,17 @@ PetitPlanet-TileArt/
 │   ├── style.css         # 样式与浅色/深色主题变量
 │   ├── color.js          # sRGB ↔ Lab 转换与 CIEDE2000 色差计算
 │   ├── app.js            # 图像处理、交互编辑、施工打卡与导入导出逻辑
+│   ├── demo.js           # 网页上的蓝图试玩、电脑版下载入口
 │   ├── palette.json      # 路面、印花和草地的颜色与 32×32 贴图
 │   └── sample.jpg        # 内置「用示例图试试」压缩示例图
 ├── scripts/build.py      # 将 src/ 内联拼成根目录单个 index.html
 ├── tests/
 │   ├── smoke.mjs         # 冒烟测试
+│   ├── demo.mjs          # 蓝图试玩和下载链接的测试
+│   ├── desktop_ui.mjs    # 电脑版悬浮窗界面的测试
 │   ├── cdp.mjs           # 控制无头 Chrome
 │   └── sample.png        # 测试用的示例图
+├── desktop/              # 电脑版（见 desktop/README.md）
 └── docs/                 # 文档和截图
 ```
 
@@ -28,6 +32,7 @@ PetitPlanet-TileArt/
 python scripts/build.py          # 生成 index.html
 python scripts/build.py --check  # 检查 index.html 是不是最新
 node tests/smoke.mjs             # 测试主要功能
+node tests/demo.mjs              # 测试网页上的蓝图试玩
 ```
 
 ## 转换原理
@@ -57,5 +62,6 @@ node tests/smoke.mjs             # 测试主要功能
 ## 发布
 
 - `xbgd.shadowcary.com`：Cloudflare Workers 静态资源，配置在 `wrangler.jsonc`。Cloudflare 连着本仓库，推送到 `main` 后自动把根目录的 `index.html` 发布上去，大约半分钟生效；网页不会被浏览器长时间缓存，刷新就是新版。
+- 部署时会顺便下载 GitHub 最新 Release 里的 `PetitPlanet-TileArt.exe` 放到网站上，国内下载快。所以**先发 Release，再推 `main`**；Release 里的文件名不能改，网页的下载按钮靠它找最新版。
 - GitHub Pages（`xshadowmoon.github.io/PetitPlanet-TileArt`）作为备用地址，照常从 `main` 发布。
 - 所以改了 `src/` 记得先运行 `python scripts/build.py` 再提交，CI 也会检查。

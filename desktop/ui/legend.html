@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>地砖编号图</title>
+<link rel="stylesheet" href="panel.css">
+<style>
+#root{width:236px;padding:6px}
+header{display:flex;align-items:center;gap:4px;cursor:move}
+header b{flex:1;font-size:14px;pointer-events:none}
+header button{min-height:28px;padding:0 9px;font-size:13px}
+#list{max-height:372px;overflow-y:auto;margin-top:6px;display:grid;gap:3px;scrollbar-width:thin;scrollbar-color:#6b7d64 transparent}
+#list button{display:grid;grid-template-columns:34px 30px 1fr;gap:8px;align-items:center;text-align:left;min-height:42px;padding:3px 8px 3px 4px;background:rgba(255,255,255,.06);width:100%}
+#list button:hover{background:rgba(255,255,255,.16)}
+#list button.sel{background:#3f6b2a;border-color:#8ed25f}
+#list button.here{border-color:#ffb52e;box-shadow:0 0 0 1px #ffb52e}
+#list img{width:34px;height:34px;border-radius:6px;display:block}
+#list i{font-style:normal;font-weight:800;font-size:20px;text-align:center}
+#list span{font-size:13px;line-height:1.25;white-space:normal}
+#list small{display:block;color:#b6c8ae;font-size:12px}
+#list .fin{opacity:.55}
+#foot{font-size:12px;color:#a9bba1;padding:5px 4px 1px}
+</style>
+</head>
+<body>
+<div id="root" class="panel">
+ <header data-tauri-drag-region><span class="grip" data-tauri-drag-region>⋮⋮</span><b>地砖编号图</b><button id="fold">收起</button><button id="x" title="关掉编号图">✕</button></header>
+ <div id="body"><div id="list"></div><div id="foot"></div></div>
+</div>
+<script src="bridge.js"></script>
+<script>
+(() => {
+  'use strict';
+  const { S, invoke } = PP, $ = id => document.getElementById(id);
+  let fold = false;
+  function build() {
+    const { bp } = S; if (!bp) return;
+    $('list').innerHTML = bp.palette.map((p, i) => `<button data-i="${i}" title="点一下只看这种砖"><img src="${p.tex}"><i>${p.code}</i><span>${p.name}<small></small></span></button>`).join('');
+    mark();
+  }
+  function mark() {
+    const { bp, view: v, prog, cursor: c } = S; if (!bp) return;
+    const only = v.filter === 'color' ? v.color : -1;
+    const here = c && v.mode === 'build' ? bp.cells[c[1] * bp.w + c[0]] : -1;
+    [...$('list').children].forEach((b, i) => {
+      const p = bp.palette[i], left = prog.left[i] ?? p.count, fin = !left && p.kind !== 'print';
+      b.classList.toggle('sel', i === only); b.classList.toggle('here', i === here); b.classList.toggle('fin', fin);
+      const t = p.kind === 'print' ? `共 ${p.count} 块，贴在路面上` : fin ? '铺完了 ✓' : `还差 ${left} 块`, s = b.querySelector('small');
+      if (s.textContent !== t) s.textContent = t;
+      if (i === here && !b.matches(':hover')) b.scrollIntoView({ block: 'nearest' });
+    });
+    $('foot').textContent = only >= 0 ? '再点一下，显示全部' : '点一种，就只看这种砖';
+  }
+  $('list').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const i = +b.dataset.i, patch = S.view.filter === 'color' && S.view.color === i ? { filter: 'all' } : { filter: 'color', color: i };
+    Object.assign(S.view, patch); mark(); invoke('update_view', { patch });
+  };
+  $('fold').onclick = () => { fold = !fold; $('body').hidden = fold; $('fold').textContent = fold ? '展开' : '收起'; };
+  $('x').onclick = () => invoke('update_view', { patch: { legend: false } });
+  PP.start(what => what === 'snapshot' ? build() : what === 'pose' || what === 'flash' || what === 'corners' ? 0 : mark());
+  PP.autosize('legend', $('root'));
+})();
+</script>
+</body>
+</html>

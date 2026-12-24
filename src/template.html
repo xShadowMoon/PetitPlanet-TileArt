@@ -24,6 +24,8 @@
   </div>
   <div class="hdr-acts">
    <button type="button" class="hdr-btn hdr-desk" id="hdrOverlayBtn" hidden title="将当前作品投射为游戏内半透明蓝图悬浮窗">🪟 游戏蓝图</button>
+   <button type="button" class="hdr-btn web-only" data-demo title="看看电脑版怎么把蓝图铺在游戏地面上">电脑版</button>
+   <a class="hdr-btn web-only" href="https://github.com/xShadowMoon/PetitPlanet-TileArt" target="_blank" rel="noopener">GitHub</a>
    <button type="button" class="hdr-btn" id="hdrLoadProj" title="读取之前保存的 .json 工程">读取工程</button>
    <button type="button" class="hdr-btn" id="themeBtn" title="切换浅色/深色主题">主题：自动</button>
   </div>
@@ -50,12 +52,22 @@
    <span class="hero-cta">选择图片</span>
    <small>也可直接拖拽图片到这里，或按 Ctrl+V 粘贴</small>
   </label>
+  <button type="button" class="resume-btn" id="resumeOverlayBtn" hidden></button>
   <p class="up-msg" id="upMsg" hidden></p>
   <div class="hero-links">
    <button type="button" class="sm" id="trySampleEmpty">用示例图体验</button>
    <button type="button" class="sm" id="loadProjEmpty">读取工程文件</button>
   </div>
  </div>
+ <section class="desk-card web-only" aria-labelledby="deskTitle">
+  <h3 id="deskTitle">电脑版：蓝图直接铺在游戏地面上</h3>
+  <p>自动贴住格子，跟着镜头走；铺对打勾，铺错画红框。</p>
+  <div class="desk-acts">
+   <button type="button" data-demo>先在网页上试试</button>
+   <a class="btn-dl" data-dl href="https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest">下载 Windows 版</a>
+  </div>
+  <small>免费开源，约 10 MB，不用安装。只看屏幕画面，不读内存、不改游戏。<a href="https://github.com/xShadowMoon/PetitPlanet-TileArt" target="_blank" rel="noopener">在 GitHub 查看源码</a></small>
+ </section>
 </div>
 
 <!-- 左侧 3 标签紧凑工作台 -->
@@ -198,7 +210,7 @@
     <label class="chk"><input type="checkbox" id="dither">抖动（过渡细腻但更难铺）</label>
     <hr class="sep">
     <label class="chk"><input type="checkbox" id="autoCrop" checked>上传自动裁黑边 / 留白</label>
-    <label class="chk"><input type="checkbox" id="autoTune" checked>上传自动匹配最优参数</label>
+    <label class="chk"><input type="checkbox" id="autoTune" checked>上传时自动调好设置</label>
    </div>
   </details>
  </div>
@@ -326,7 +338,11 @@
  </div>
 
  <div class="auto-bar" id="autoBar" hidden>
-  <span id="autoBarTxt"></span>
+  <span id="autoBarTxt" role="status"></span>
+  <span class="auto-kinds" id="autoKinds" title="认错了就点对的那个，会按它重新调">
+   <button type="button" data-kind="anime">插画</button><button type="button" data-kind="photo">照片</button><button type="button" data-kind="sticker">简单图案</button><button type="button" data-kind="lineart">线稿</button>
+  </span>
+  <button type="button" class="auto-undo" id="autoUndo">改回原来的设置</button>
   <button type="button" class="sm" id="autoBarClose" aria-label="关闭提示">×</button>
  </div>
 
@@ -433,6 +449,15 @@
 
 <button type="button" class="mob-top" id="mobTop" hidden>↑ 看效果图</button>
 <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="mtitle"><div class="box"><div class="mhead"><div><strong id="mtitle">长按或右键图片保存</strong><div class="hint" id="msub" style="margin:2px 0 0">已尝试自动下载；若未触发，可长按或右键下方图片保存</div></div><button type="button" id="mclose" class="sm">关闭</button></div><div class="mbody"><img id="mimg" alt="生成的图片"><pre id="mtxt" hidden></pre></div></div></div>
+<div class="modal" id="demo" role="dialog" aria-modal="true" aria-labelledby="demoTitle"><div class="box demo-box">
+ <div class="mhead"><div><strong id="demoTitle">试试照着蓝图铺</strong><div class="hint">这里的地面是模拟的，电脑版会叠在真正的游戏画面上</div></div><button type="button" id="demoClose" class="sm">关闭</button></div>
+ <div class="demo-top"><span id="demoHint" aria-live="polite"></span><span id="demoScore"></span></div>
+ <div class="demo-main">
+  <div class="demo-stage" id="demoStage"><div class="demo-cam" id="demoCam"><canvas id="demoGround"></canvas><canvas id="demoBlue" class="loose"></canvas></div></div>
+  <div class="demo-side"><b>地砖编号图</b><div id="demoKinds"></div><label><input type="checkbox" id="demoOnly">只看手里这种</label></div>
+ </div>
+ <div class="demo-foot"><button type="button" id="demoSnap">贴合格子</button><button type="button" id="demoAuto">自动铺给我看</button><button type="button" id="demoReset">重来</button><a class="btn-dl" data-dl href="https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest">下载 Windows 版</a></div>
+</div></div>
 <script type="application/json" id="palette">__PALETTE__</script>
 <script type="application/json" id="flowers">__FLOWERS__</script>
 <script type="text/plain" id="sampleImg">__SAMPLE__</script>
@@ -440,6 +465,7 @@
 {
 /*__COLOR_JS__*/
 /*__APP_JS__*/
+/*__DEMO_JS__*/
 }
 </script>
 </body>

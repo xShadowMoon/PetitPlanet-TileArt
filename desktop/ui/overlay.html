@@ -2,616 +2,281 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>星布谷地蓝图叠加层</title>
 <style>
-  html, body {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    background: transparent;
-    user-select: none;
-    -webkit-user-select: none;
-    font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
-  }
-  canvas {
-    position: fixed;
-    inset: 0;
-    width: 100vw;
-    height: 100vh;
-    display: block;
-  }
-  .banner {
-    position: fixed;
-    left: 50%;
-    transform: translateX(-50%);
-    pointer-events: none;
-    background: rgba(24, 38, 22, 0.88);
-    color: #fff;
-    padding: 8px 16px;
-    border-radius: 999px;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: .2px;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, .28);
-    border: 1.5px solid rgba(139, 214, 96, .65);
-    white-space: nowrap;
-    z-index: 10;
-  }
-  .banner.top { top: 82px; border-color: #ff9f43; background: rgba(45, 28, 12, 0.92); }
-  .banner.bot { bottom: 26px; }
-  .banner[hidden] { display: none; }
-  .esc-btn {
-    position: fixed;
-    top: 16px;
-    right: 18px;
-    z-index: 20;
-    background: rgba(24, 38, 22, 0.88);
-    color: #fff;
-    border: 1.5px solid rgba(255, 255, 255, 0.45);
-    border-radius: 999px;
-    padding: 7px 14px;
-    font: 700 13px/1.2 inherit;
-    cursor: pointer;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, .28);
-  }
-  .esc-btn:hover { background: #d94136; border-color: #fff; }
-  .esc-btn[hidden] { display: none; }
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:"Microsoft YaHei","PingFang SC",sans-serif;user-select:none}
+body.place{cursor:grab}
+body.place.drag{cursor:grabbing}
+canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;pointer-events:none}
+#stage{position:absolute;inset:0;overflow:hidden;transition:opacity .15s}
+#stage.dim{opacity:.18}
+#stage.off,#tip.off,.off{display:none!important}
+#marks.flash{animation:fl .4s 6 alternate}
+@keyframes fl{to{opacity:.15}}
+.ring{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:4px solid #ff3b30;border-radius:50%;animation:ring .8s 3 ease-out;pointer-events:none;opacity:0}
+@keyframes ring{0%{transform:scale(.3);opacity:1}100%{transform:scale(1.5);opacity:0}}
+.hd{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:#ffb52e;border:3px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.6);cursor:move}
+#tip{position:absolute;left:0;top:0;pointer-events:none;background:rgba(18,28,18,.93);color:#fff;border-radius:10px;padding:7px 11px 7px 8px;display:flex;gap:9px;align-items:center;font-size:14px;line-height:1.35;box-shadow:0 3px 14px rgba(0,0,0,.4);white-space:nowrap}
+#tip img{width:36px;height:36px;border-radius:6px;display:block}
+#tip b{font-size:16px}
+#tip small{display:block;font-size:12px;color:#c3d3bc}
+#tip.bad{box-shadow:0 0 0 2px #ff5b50,0 3px 14px rgba(0,0,0,.4)}
+#tip.done{box-shadow:0 0 0 2px #58c46a,0 3px 14px rgba(0,0,0,.4)}
+#pill{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none;background:rgba(18,28,18,.9);color:#fff;font-size:16px;padding:12px 22px;border-radius:14px;text-align:center;line-height:1.5}
+#arrow{position:absolute;pointer-events:none;background:#ffb52e;color:#2b1c00;font-weight:700;font-size:15px;padding:8px 14px;border-radius:999px;transform:translate(-50%,-50%);box-shadow:0 2px 10px rgba(0,0,0,.4);display:flex;gap:8px;align-items:center}
+#arrow i{font-style:normal;display:inline-block;font-size:18px;line-height:1}
 </style>
 </head>
 <body>
-<canvas id="ov"></canvas>
-<button type="button" class="esc-btn" id="escCloseBtn" hidden>✕ 退出蓝图 (Esc)</button>
-<div class="banner top" id="calibBanner" hidden></div>
-<div class="banner bot" id="alignHint" hidden>拖动蓝图移位置 · 拖 4 个圆点贴合地面斜视角 · 滚轮缩放 · 方向键微调 · 按 F8 锁定穿透开始铺砖</div>
+<div id="stage"><canvas id="tiles"></canvas><canvas id="marks"></canvas></div>
+<div id="hands"></div>
+<div id="tip" class="off"></div>
+<div id="arrow" class="off"><i>➤</i><span>要铺的地方在这边</span></div>
+<div id="pill" class="off"></div>
+<script src="bridge.js"></script>
 <script>
 (() => {
-  const cv = document.getElementById('ov');
-  const ctx = cv.getContext('2d');
-  const calibBanner = document.getElementById('calibBanner');
-  const alignHint = document.getElementById('alignHint');
-  const escCloseBtn = document.getElementById('escCloseBtn');
-  escCloseBtn.addEventListener('click', () => invoke('close_overlay').catch(() => {}));
+  'use strict';
+  const { S, invoke, mul, inv, at, move, scale, fit4, rowsOf, colsOf } = PP;
+  const $ = id => document.getElementById(id);
+  const stage = $('stage'), tiles = $('tiles'), marks = $('marks'), tip = $('tip'), hands = $('hands');
+  const imgs = new Map();
+  let C = 48, drag = null, corners = false, manual = false, queued = 0;
 
-  const TAURI = window.__TAURI__ || null;
-  const INTERNALS = window.__TAURI_INTERNALS__ || null;
-  const invoke = (cmd, args) => {
-    if (TAURI && TAURI.core && TAURI.core.invoke) return TAURI.core.invoke(cmd, args || {});
-    if (INTERNALS && INTERNALS.invoke) return INTERNALS.invoke(cmd, args || {});
-    return Promise.resolve(null);
+  const img = src => {
+    if (!src) return null;
+    let i = imgs.get(src);
+    if (!i) { i = new Image(); i.onload = () => later(); i.src = src; imgs.set(src, i); }
+    return i.complete && i.naturalWidth ? i : null;
   };
-  const listen = (evt, cb) => {
-    if (TAURI && TAURI.event && TAURI.event.listen) return TAURI.event.listen(evt, cb);
-    return Promise.resolve(() => {});
-  };
+  const later = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; draw(); }); };
+  const status = i => S.view.verify !== false && S.prog.statuses.length ? S.prog.statuses[i] : 0;
+  const box = (g, x, y, r) => { g.beginPath(); g.roundRect(x, y, C - 2 * (x % C), C - 2 * (y % C), r); };
 
-  let bp = null;
-  let view = {
-    locked: false,
-    visible: true,
-    opacity: 0.56,
-    filter_mode: 'all',
-    active_row: 0,
-    active_color: -1,
-    show_codes: true,
-    verify_enabled: false,
-    calib_target: null,
-    quad: null
-  };
-  let verify = null; // { statuses, detected, total_required, correct_count, wrong_count, pending_count }
-
-  // Drag state
-  let dragMode = null; // null | 'corner' | 'move'
-  let dragCornerIdx = -1;
-  let hoverCornerIdx = -1;
-  let dragStart = { x: 0, y: 0 };
-  let quadStart = null;
-  let syncTimer = null;
-
-  const CORNER_LABELS = ['左上', '右上', '右下', '左下'];
-  const HANDLE_R = 13;
-
-  // Exact same closed-form unit-square -> quad homography as blueprint-core/src/homography.rs
-  function solveHomography(q) {
-    if (!q || q.length !== 4) return null;
-    const x0 = q[0].x, y0 = q[0].y;
-    const x1 = q[1].x, y1 = q[1].y;
-    const x2 = q[2].x, y2 = q[2].y;
-    const x3 = q[3].x, y3 = q[3].y;
-
-    const dx1 = x1 - x2, dx2 = x3 - x2;
-    const sx = x0 - x1 + x2 - x3;
-    const dy1 = y1 - y2, dy2 = y3 - y2;
-    const sy = y0 - y1 + y2 - y3;
-    const det = dx1 * dy2 - dx2 * dy1;
-    if (Math.abs(det) < 1e-6) return null;
-
-    let g = 0, h = 0;
-    if (Math.abs(sx) >= 1e-9 || Math.abs(sy) >= 1e-9) {
-      g = (sx * dy2 - sy * dx2) / det;
-      h = (dx1 * sy - dy1 * sx) / det;
-    }
-    const a = x1 - x0 + g * x1;
-    const b = x3 - x0 + h * x3;
-    const c = x0;
-    const d = y1 - y0 + g * y1;
-    const e = y3 - y0 + h * y3;
-    const f = y0;
-    return { a, b, c, d, e, f, g, h };
-  }
-
-  function proj(H, u, v) {
-    const w = H.g * u + H.h * v + 1;
-    const den = Math.abs(w) < 1e-9 ? 1e-9 : w;
-    return {
-      x: (H.a * u + H.b * v + H.c) / den,
-      y: (H.d * u + H.e * v + H.f) / den
+  // 格子内容画在平面画布上，再整张按透视贴到地面；镜头动时只改贴法，不用重画
+  function draw() {
+    const { bp, view: v } = S;
+    if (!bp) return;
+    const [r0, r1] = rowsOf(bp, v), [c0, c1] = colsOf(bp, v), n = r1 - r0, wide = c1 - c0;
+    C = Math.max(16, Math.min(84, Math.floor(Math.min(Math.sqrt(14e6 / (wide * n)), 8000 / Math.max(wide, n)))));
+    for (const c of [tiles, marks]) { c.width = wide * C; c.height = n * C; }
+    const g = tiles.getContext('2d'), k = marks.getContext('2d');
+    const pal = bp.palette, byCode = new Map(pal.map((p, i) => [p.code, i]));
+    const text = (s, x, y, px, fill, edge) => {
+      k.font = `800 ${Math.round(px)}px "Microsoft YaHei",sans-serif`;
+      k.lineJoin = 'round'; k.lineWidth = px * 0.24; k.strokeStyle = edge; k.strokeText(s, x, y);
+      k.fillStyle = fill; k.fillText(s, x, y);
     };
-  }
-
-  function pointInQuad(px, py, q) {
-    let inside = false;
-    for (let i = 0, j = 3; i < 4; j = i++) {
-      const xi = q[i].x, yi = q[i].y, xj = q[j].x, yj = q[j].y;
-      const hit = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-9) + xi);
-      if (hit) inside = !inside;
-    }
-    return inside;
-  }
-
-  function resizeCanvas() {
-    const dpr = window.devicePixelRatio || 1;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
-      cv.width = Math.round(w * dpr);
-      cv.height = Math.round(h * dpr);
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    render();
-  }
-
-  function syncCursorAndBanners() {
-    escCloseBtn.hidden = !!view.locked;
-    if (view.calib_target) {
-      cv.style.cursor = 'crosshair';
-      alignHint.hidden = true;
-      if (view.calib_target.kind === 'ground') {
-        calibBanner.textContent = '🎯 采色校准：请直接点击游戏画面中的【空草地 / 空地】（按 Esc 取消）';
-      } else {
-        const idx = view.calib_target.idx;
-        const item = bp && bp.palette[idx];
-        const label = item ? `${item.code} ${item.name}` : '目标地砖';
-        calibBanner.textContent = `🎯 采色校准：请直接点击游戏里已铺好的【${label}】（按 Esc 取消）`;
+    k.textAlign = 'center'; k.textBaseline = 'middle';
+    k.strokeStyle = 'rgba(255,255,255,.9)'; k.lineWidth = Math.max(3, C * 0.06);
+    k.strokeRect(k.lineWidth / 2, k.lineWidth / 2, marks.width - k.lineWidth, marks.height - k.lineWidth);
+    for (let y = r0; y < r1; y++) for (let x = c0; x < c1; x++) {
+      const i = y * bp.w + x, c = bp.cells[i], st = bp.stamps && bp.stamps[i];
+      if (c < 0 && !st) continue;
+      const X = (x - c0) * C, Y = (y - r0) * C, s = c < 0 ? 0 : status(i);
+      const sc = st ? byCode.get(st.code) : -1;
+      const pick = v.filter === 'color' ? c === v.color || sc === v.color : v.filter === 'row' ? y === v.row : true;
+      // 铺对的不再盖住，露出游戏里真实的砖
+      if (c >= 0 && s !== 1) {
+        g.globalAlpha = pick || s === 2 ? 1 : 0.16;
+        const im = img(pal[c].tex);
+        if (im) g.drawImage(im, X, Y, C, C); else { g.fillStyle = `rgb(${pal[c].rgb})`; g.fillRect(X, Y, C, C); }
+        g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1; g.strokeRect(X + 0.5, Y + 0.5, C - 1, C - 1);
       }
-      calibBanner.hidden = false;
-      return;
-    }
-    calibBanner.hidden = true;
-    alignHint.hidden = !!view.locked || !bp;
-    if (view.locked) {
-      cv.style.cursor = 'default';
-    } else if (hoverCornerIdx >= 0) {
-      cv.style.cursor = 'grab';
-    } else if (dragMode) {
-      cv.style.cursor = 'grabbing';
-    } else {
-      cv.style.cursor = 'move';
-    }
-  }
-
-  function cellLuminance(rgb) {
-    return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-  }
-
-  function activeRowRange() {
-    if (!bp) return [0, 0];
-    if (!view.slice_enabled) return [0, bp.h];
-    const sz = Math.max(4, Math.min(bp.h, view.slice_size || 12));
-    const r0 = Math.max(0, Math.min(bp.h - 1, view.slice_start || 0));
-    const r1 = Math.min(bp.h, r0 + sz);
-    return [r0, Math.max(r0 + 1, r1)];
-  }
-
-  function render() {
-    const W = window.innerWidth;
-    const H_px = window.innerHeight;
-    ctx.clearRect(0, 0, W, H_px);
-    syncCursorAndBanners();
-
-    if (!bp || !view.visible || !view.quad) return;
-    const H = solveHomography(view.quad);
-    if (!H) return;
-
-    const gw = bp.w;
-    const [r0, r1] = activeRowRange();
-    const gh = r1 - r0;
-    if (gh <= 0) return;
-
-    const invW = 1 / gw, invH = 1 / gh;
-    const op = Math.max(0.1, Math.min(0.95, view.opacity || 0.56));
-    const fm = view.filter_mode || 'all';
-    const actRow = Math.max(r0, Math.min(r1 - 1, view.active_row || r0));
-    const actCol = view.active_color;
-    const useVerify = !!view.verify_enabled && !!verify && verify.statuses && verify.statuses.length === gw * bp.h;
-
-    // Precompute perspective vertex grid (gw+1) x (gh+1) for the active slice [r0..r1)
-    const cols1 = gw + 1;
-    const gx = new Float64Array(cols1 * (gh + 1));
-    const gy = new Float64Array(cols1 * (gh + 1));
-    for (let ly = 0; ly <= gh; ly++) {
-      const v = ly * invH;
-      for (let x = 0; x <= gw; x++) {
-        const p = proj(H, x * invW, v);
-        const k = ly * cols1 + x;
-        gx[k] = p.x;
-        gy[k] = p.y;
+      if (st) {
+        k.globalAlpha = pick ? 0.92 : 0.2;
+        const im = img(st.tex);
+        if (im) k.drawImage(im, X, Y, C, C);
       }
-    }
-
-    // Subtle outer boundary so player keeps spatial orientation
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(view.quad[0].x, view.quad[0].y);
-    ctx.lineTo(view.quad[1].x, view.quad[1].y);
-    ctx.lineTo(view.quad[2].x, view.quad[2].y);
-    ctx.lineTo(view.quad[3].x, view.quad[3].y);
-    ctx.closePath();
-    if (!view.locked) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(91, 164, 55, 0.95)';
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([8, 5]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    } else {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Draw cells in active slice [r0..r1)
-    const pulse = 0.65 + 0.35 * Math.sin(performance.now() / 220);
-    let anyWrong = false;
-
-    for (let ly = 0; ly < gh; ly++) {
-      const cy = r0 + ly;
-      if (fm === 'row' && cy !== actRow) continue;
-      for (let x = 0; x < gw; x++) {
-        const idx = cy * gw + x;
-        const pid = bp.cells[idx];
-        if (pid < 0 || pid >= bp.palette.length) continue;
-        if (fm === 'color' && actCol >= 0 && pid !== actCol) continue;
-
-        const item = bp.palette[pid];
-        const k00 = ly * cols1 + x;
-        const k10 = k00 + 1;
-        const k11 = (ly + 1) * cols1 + x + 1;
-        const k01 = (ly + 1) * cols1 + x;
-
-        const x0 = gx[k00], y0 = gy[k00];
-        const x1 = gx[k10], y1 = gy[k10];
-        const x2 = gx[k11], y2 = gy[k11];
-        const x3 = gx[k01], y3 = gy[k01];
-
-        const st = useVerify ? verify.statuses[idx] : 0;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.lineTo(x3, y3);
-        ctx.closePath();
-
-        if (st === 1) {
-          ctx.fillStyle = `rgba(76, 185, 76, ${Math.min(0.16, op * 0.25).toFixed(3)})`;
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(84, 210, 84, 0.45)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        } else if (st === 2) {
-          anyWrong = true;
-          ctx.fillStyle = `rgba(255, 59, 48, ${(0.28 * pulse).toFixed(3)})`;
-          ctx.fill();
-          ctx.strokeStyle = `rgba(255, 59, 48, ${(0.72 + 0.28 * pulse).toFixed(3)})`;
-          ctx.lineWidth = 2.6;
-          ctx.stroke();
-        } else {
-          const [r, g, b] = item.rgb;
-          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${op.toFixed(3)})`;
-          ctx.fill();
-          ctx.strokeStyle = `rgba(20, 32, 18, ${(op * 0.45).toFixed(3)})`;
-          ctx.lineWidth = 0.85;
-          ctx.stroke();
+      k.globalAlpha = 1;
+      if (s === 1) {
+        k.strokeStyle = 'rgba(0,60,20,.75)'; k.lineCap = k.lineJoin = 'round';
+        for (const [w, col] of [[C * 0.13, 'rgba(0,50,18,.8)'], [C * 0.075, '#5be07a']]) {
+          k.lineWidth = w; k.strokeStyle = col;
+          k.beginPath(); k.moveTo(X + C * 0.70, Y + C * 0.83); k.lineTo(X + C * 0.78, Y + C * 0.90); k.lineTo(X + C * 0.92, Y + C * 0.73); k.stroke();
         }
-
-        const cx = (x0 + x1 + x2 + x3) * 0.25;
-        const cy_px = (y0 + y1 + y2 + y3) * 0.25;
-        const span = Math.min(Math.hypot(x1 - x0, y1 - y0), Math.hypot(x3 - x0, y3 - y0));
-
-        if (span >= 14) {
-          if (st === 1) {
-            ctx.fillStyle = 'rgba(72, 224, 92, 0.9)';
-            ctx.font = `700 ${Math.max(10, Math.min(18, Math.round(span * 0.48)))}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('✓', cx, cy_px);
-          } else if (st === 2) {
-            const fs = Math.max(10, Math.min(16, Math.round(span * 0.42)));
-            ctx.font = `800 ${fs}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = 'rgba(130, 12, 8, 0.92)';
-            const label = span >= 26 ? `错→${item.code}` : item.code;
-            ctx.strokeText(label, cx, cy_px);
-            ctx.fillStyle = '#fff';
-            ctx.fillText(label, cx, cy_px);
-          } else if (view.show_codes) {
-            const fs = Math.max(9, Math.min(15, Math.round(span * 0.44)));
-            ctx.font = `700 ${fs}px sans-serif`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            const dark = cellLuminance(item.rgb) > 145;
-            ctx.fillStyle = dark ? `rgba(20, 32, 18, ${Math.min(0.92, op + 0.3).toFixed(2)})` : `rgba(255, 255, 255, ${Math.min(0.95, op + 0.35).toFixed(2)})`;
-            ctx.fillText(item.code, cx, cy_px);
-          }
-        }
+      } else if (s === 2) {
+        k.lineWidth = C * 0.11; k.strokeStyle = '#ff2d22'; k.lineCap = 'round';
+        k.strokeRect(X + C * 0.055, Y + C * 0.055, C * 0.89, C * 0.89);
+        k.fillStyle = '#ff2d22'; k.beginPath(); k.arc(X + C * 0.80, Y + C * 0.20, C * 0.18, 0, 7); k.fill();
+        k.strokeStyle = '#fff'; k.lineWidth = C * 0.065;
+        k.beginPath(); k.moveTo(X + C * 0.735, Y + C * 0.135); k.lineTo(X + C * 0.865, Y + C * 0.265); k.moveTo(X + C * 0.865, Y + C * 0.135); k.lineTo(X + C * 0.735, Y + C * 0.265); k.stroke();
+      } else if (s === 4 && pick) {
+        k.lineWidth = C * 0.05; k.strokeStyle = '#ff9f1c'; k.setLineDash([C * 0.14, C * 0.1]);
+        k.strokeRect(X + C * 0.06, Y + C * 0.06, C * 0.88, C * 0.88); k.setLineDash([]);
+        text('?', X + C * 0.82, Y + C * 0.2, C * 0.26, '#ffb84d', 'rgba(50,25,0,.9)');
       }
+      if (c >= 0 && s !== 1 && (s === 2 || (v.show_codes !== false && pick))) text(pal[c].code, X + C * 0.5, Y + C * 0.53, C * 0.44, '#fff', s === 2 ? 'rgba(130,0,0,.95)' : 'rgba(10,25,10,.85)');
+      if (st && v.show_codes !== false && pick) text(st.code, X + C * 0.2, Y + C * 0.2, C * 0.26, '#ffe27a', 'rgba(10,25,10,.9)');
     }
-
-    // When in slice mode on Section 2+ (r0 > 0), gently outline Row 0 (the 1-row overlap anchor!)
-    // so the player can effortlessly align it onto the last already-built row after panning down.
-    if (view.slice_enabled && r0 > 0 && !view.locked) {
-      const y0i = 0, y1i = cols1;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(gx[y0i], gy[y0i]);
-      ctx.lineTo(gx[y0i + gw], gy[y0i + gw]);
-      ctx.lineTo(gx[y1i + gw], gy[y1i + gw]);
-      ctx.lineTo(gx[y1i], gy[y1i]);
-      ctx.closePath();
-      ctx.strokeStyle = 'rgba(255, 196, 0, 0.95)';
-      ctx.lineWidth = 2.6;
-      ctx.stroke();
-      const midTop = proj(H, 0.5, 0);
-      ctx.fillStyle = 'rgba(45, 28, 8, 0.88)';
-      const badgeW = 224;
-      ctx.beginPath();
-      ctx.roundRect(midTop.x - badgeW / 2, midTop.y - 26, badgeW, 22, 999);
-      ctx.fill();
-      ctx.fillStyle = '#ffd60a';
-      ctx.font = '700 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`▲ 第 ${r0 + 1} 排为衔接锚点（对齐已铺的上一排）`, midTop.x, midTop.y - 15);
-      ctx.restore();
+    if (v.filter === 'row' && v.row >= r0 && v.row < r1) {
+      k.strokeStyle = '#ffd23e'; k.lineWidth = C * 0.09; k.strokeRect(C * 0.045, (v.row - r0) * C + C * 0.045, marks.width - C * 0.09, C * 0.91);
     }
-
-    // Highlight active row band clearly when in single-row mode
-    if (fm === 'row' && actRow >= r0 && actRow < r1) {
-      const ly = actRow - r0;
-      const y0i = ly * cols1, y1i = (ly + 1) * cols1;
-      ctx.beginPath();
-      ctx.moveTo(gx[y0i], gy[y0i]);
-      ctx.lineTo(gx[y0i + gw], gy[y0i + gw]);
-      ctx.lineTo(gx[y1i + gw], gy[y1i + gw]);
-      ctx.lineTo(gx[y1i], gy[y1i]);
-      ctx.closePath();
-      ctx.strokeStyle = 'rgba(255, 214, 10, 0.92)';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-    }
-
-    // Every-5 guide lines & 4 corner handles in align mode
-    if (!view.locked && !view.calib_target) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.lineWidth = 1.2;
-      for (let x = 5; x < gw; x += 5) {
-        const p0 = proj(H, x * invW, 0), p1 = proj(H, x * invW, 1);
-        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-      }
-      for (let ly = 1; ly < gh; ly++) {
-        if ((r0 + ly) % 5 !== 0) continue;
-        const p0 = proj(H, 0, ly * invH), p1 = proj(H, 1, ly * invH);
-        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-      }
-      ctx.restore();
-
-      const sliceTag = view.slice_enabled ? `第 ${r0 + 1}–${r1} 排` : `全图 ${bp.h} 排`;
-      for (let i = 0; i < 4; i++) {
-        const p = view.quad[i];
-        const active = (dragMode === 'corner' && dragCornerIdx === i) || hoverCornerIdx === i;
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, active ? HANDLE_R + 2 : HANDLE_R, 0, Math.PI * 2);
-        ctx.fillStyle = active ? '#e55d51' : '#5ba437';
-        ctx.fill();
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = '#ffffff';
-        ctx.stroke();
-
-        ctx.font = '700 11px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#fff';
-        ctx.fillText(String(i + 1), p.x, p.y + 0.5);
-
-        const lx = p.x + (i === 0 || i === 3 ? -32 : 32);
-        const ly_lbl = p.y + (i < 2 ? -20 : 20);
-        ctx.fillStyle = 'rgba(24, 38, 22, 0.82)';
-        ctx.beginPath();
-        ctx.roundRect(lx - 18, ly_lbl - 10, 36, 20, 6);
-        ctx.fill();
-        ctx.fillStyle = '#fff';
-        ctx.fillText(CORNER_LABELS[i], lx, ly_lbl + 0.5);
-        ctx.restore();
-      }
-      alignHint.textContent = `当前：${sliceTag} · 拖动内部移位置 · 拖 4 角贴合斜视角 · 滚轮缩放 · 按 F8 锁定穿透开始铺砖`;
-    }
-
-    if (anyWrong) {
-      requestAnimationFrame(render);
-    }
+    place();
   }
 
-  function scheduleQuadCommit() {
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => {
-      if (view.quad) {
-        invoke('update_overlay_view', { patch: { quad: view.quad } }).catch(() => {});
-      }
-    }, 60);
+  function place() {
+    const { bp, view: v, pose: p } = S;
+    const show = !!(bp && p.m && v.visible !== false && p.st !== 'paused');
+    stage.classList.toggle('off', !show);
+    stage.classList.toggle('dim', p.st === 'lost');
+    tiles.style.opacity = v.opacity ?? 0.6;
+    document.body.classList.toggle('place', v.mode === 'place');
+    const pill = $('pill');
+    pill.classList.toggle('off', !(show && p.st === 'lost'));
+    if (p.st === 'lost') pill.innerHTML = '镜头转得太快，蓝图跟丢了<br>停一下，正在自动找回…';
+    if (!show) { hands.innerHTML = ''; $('arrow').classList.add('off'); tip.classList.add('off'); return; }
+    const [r0, r1] = rowsOf(bp, v), [c0, c1] = colsOf(bp, v);
+    const m = mul(mul(p.m, move(c0, r0)), scale(1 / C));
+    const css = `matrix3d(${m[0]},${m[3]},0,${m[6]},${m[1]},${m[4]},0,${m[7]},0,0,1,0,${m[2]},${m[5]},0,${m[8]})`;
+    tiles.style.transform = marks.style.transform = css;
+    const cs = [[c0, r0], [c1, r0], [c1, r1], [c0, r1]].map(c => at(p.m, ...c));
+    drawHands(cs, v);
+    drawArrow(c0, c1, r0, r1);
+    drawTip();
   }
 
-  function hitCorner(x, y) {
-    if (!view.quad) return -1;
-    for (let i = 0; i < 4; i++) {
-      if (Math.hypot(x - view.quad[i].x, y - view.quad[i].y) <= HANDLE_R + 7) return i;
+  function drawHands(cs, v) {
+    const want = v.mode === 'place' && (corners || !v.snapped);
+    if (!want) { hands.innerHTML = ''; return; }
+    while (hands.children.length < 4) {
+      const d = document.createElement('div'); d.className = 'hd'; d.dataset.i = hands.children.length; d.title = '拖到游戏里对应的格子角上'; hands.append(d);
     }
-    return -1;
+    cs.forEach((c, i) => { hands.children[i].style.left = c.x + 'px'; hands.children[i].style.top = c.y + 'px'; hands.children[i].hidden = c.w <= 0; });
   }
 
-  cv.addEventListener('pointerdown', async e => {
-    if (view.calib_target) {
-      e.preventDefault();
-      try {
-        await invoke('sample_calibration_point', { logicalX: e.clientX, logicalY: e.clientY });
-      } catch (err) {
-        calibBanner.textContent = '采色失败：' + String(err);
-      }
-      return;
+  // 要铺的那块跑到画面外了，指个方向
+  function drawArrow(c0, c1, r0, r1) {
+    const a = $('arrow'), W = innerWidth, H = innerHeight, p = S.pose;
+    let seen = 0;
+    for (let j = 0; j <= 10; j++) for (let i = 0; i <= 10; i++) {
+      const q = at(p.m, c0 + (c1 - c0) * i / 10, r0 + (r1 - r0) * j / 10);
+      if (q.w > 0 && q.x > 0 && q.y > 0 && q.x < W && q.y < H) seen++;
     }
-    if (view.locked || !view.quad) return;
-    const ci = hitCorner(e.clientX, e.clientY);
-    if (ci >= 0) {
-      dragMode = 'corner';
-      dragCornerIdx = ci;
-      dragStart = { x: e.clientX, y: e.clientY };
-      quadStart = view.quad.map(p => ({ x: p.x, y: p.y }));
-      cv.setPointerCapture(e.pointerId);
-      render();
-      return;
-    }
-    if (pointInQuad(e.clientX, e.clientY, view.quad)) {
-      dragMode = 'move';
-      dragStart = { x: e.clientX, y: e.clientY };
-      quadStart = view.quad.map(p => ({ x: p.x, y: p.y }));
-      cv.setPointerCapture(e.pointerId);
-      render();
-    }
-  });
-
-  cv.addEventListener('pointermove', e => {
-    if (view.locked || view.calib_target || !view.quad) return;
-    if (!dragMode) {
-      const ci = hitCorner(e.clientX, e.clientY);
-      if (ci !== hoverCornerIdx) {
-        hoverCornerIdx = ci;
-        render();
-      }
-      return;
-    }
-    const dx = e.clientX - dragStart.x;
-    const dy = e.clientY - dragStart.y;
-    if (dragMode === 'corner' && dragCornerIdx >= 0) {
-      view.quad[dragCornerIdx] = {
-        x: quadStart[dragCornerIdx].x + dx,
-        y: quadStart[dragCornerIdx].y + dy
-      };
-    } else if (dragMode === 'move') {
-      view.quad = quadStart.map(p => ({ x: p.x + dx, y: p.y + dy }));
-    }
-    verify = null;
-    render();
-    scheduleQuadCommit();
-  });
-
-  cv.addEventListener('pointerup', e => {
-    if (!dragMode) return;
-    dragMode = null;
-    dragCornerIdx = -1;
-    try { cv.releasePointerCapture(e.pointerId); } catch {}
-    render();
-    if (view.quad) {
-      invoke('update_overlay_view', { patch: { quad: view.quad } }).catch(() => {});
-    }
-  });
-
-  // Wheel scales quad cleanly around its centroid while in align mode
-  cv.addEventListener('wheel', e => {
-    if (view.locked || view.calib_target || !view.quad) return;
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.05 : 1 / 1.05;
-    let cx = 0, cy = 0;
-    for (const p of view.quad) { cx += p.x; cy += p.y; }
-    cx *= 0.25; cy *= 0.25;
-    view.quad = view.quad.map(p => ({
-      x: cx + (p.x - cx) * factor,
-      y: cy + (p.y - cy) * factor
-    }));
-    verify = null;
-    render();
-    scheduleQuadCommit();
-  }, { passive: false });
-
-  // Keyboard nudge, Esc cancel/exit, and F8/F9/F10 fallback if global hotkey was taken by another app
-  window.addEventListener('keydown', e => {
-    if (e.key === 'F8') { e.preventDefault(); invoke('update_overlay_view', { patch: { locked: !view.locked, clear_calib_target: true } }).catch(() => {}); return; }
-    if (e.key === 'F9') { e.preventDefault(); invoke('update_overlay_view', { patch: { verify_enabled: !view.verify_enabled } }).catch(() => {}); return; }
-    if (e.key === 'F10') { e.preventDefault(); invoke('update_overlay_view', { patch: { visible: !view.visible } }).catch(() => {}); return; }
-    if (e.key === 'Escape') {
-      if (view.calib_target) {
-        invoke('cancel_calibration').catch(() => {});
-      } else {
-        invoke('close_overlay').catch(() => {});
-      }
-      return;
-    }
-    if (view.locked || !view.quad) return;
-    const step = e.shiftKey ? 10 : 1;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); invoke('nudge_overlay', { dx: -step, dy: 0 }); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); invoke('nudge_overlay', { dx: step, dy: 0 }); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); invoke('nudge_overlay', { dx: 0, dy: -step }); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); invoke('nudge_overlay', { dx: 0, dy: step }); }
-  });
-
-  function applySnapshot(snap) {
-    if (!snap) return;
-    if (snap.blueprint) bp = snap.blueprint;
-    if (snap.view) view = snap.view;
-    if (!view.verify_enabled) verify = null;
-    render();
+    const off = seen > 0 || p.st !== 'ok';
+    a.classList.toggle('off', off);
+    if (off) return;
+    const q = at(p.m, (c0 + c1) / 2, (r0 + r1) / 2), f = q.w > 0 ? 1 : -1;
+    const t = Math.atan2((q.y - H / 2) * f, (q.x - W / 2) * f), c = Math.cos(t), s = Math.sin(t);
+    const k = Math.min((W / 2 - 130) / Math.abs(c || 1e-6), (H / 2 - 150) / Math.abs(s || 1e-6));
+    a.style.left = W / 2 + c * k + 'px'; a.style.top = H / 2 + s * k + 'px';
+    a.firstElementChild.style.transform = `rotate(${t}rad)`;
   }
 
-  // Hook for automated browser tests
-  window.__PP_OVERLAY_TEST = {
-    setSnapshot: applySnapshot,
-    setVerify: v => { verify = v; render(); },
-    getState: () => ({ bp, view, verify })
+  // 指着哪格，就告诉这格该铺什么
+  function drawTip() {
+    const c = S.cursor, { bp, view: v, prog } = S;
+    const hide = !c || !bp || v.mode !== 'build' || S.pose.st !== 'ok' || !S.pose.m;
+    tip.classList.toggle('off', hide);
+    if (hide) return;
+    const [x, y] = c, i = y * bp.w + x, t = bp.cells[i], st = bp.stamps && bp.stamps[i], s = t < 0 ? 0 : status(i);
+    const pos = `第 ${y + 1} 排 · 左起第 ${x + 1} 格`;
+    let html;
+    const stampLine = st ? `<small>上面再贴 <b style="font-size:12px">${st.code}</b> ${st.name}${st.rot ? `（转 ${st.rot}°）` : ''}</small>` : '';
+    if (t < 0) html = st ? `<img src="${st.tex}"><div><b>${st.code}</b> ${st.name}${st.rot ? `（转 ${st.rot}°）` : ''}<small>${pos}</small></div>` : `<div>这格空着，不用铺<small>${pos}</small></div>`;
+    else {
+      const p = bp.palette[t], left = prog.left[t];
+      let run = 1;
+      while (x + run < bp.w && bp.cells[i + run] === t) run++;
+      if (s === 1) html = `<img src="${p.tex}"><div>✓ 铺对了：<b>${p.code}</b> ${p.name}<small>${pos}</small>${stampLine}</div>`;
+      else if (s === 2) {
+        const d = prog.detected[i], now = d >= 0 ? bp.palette[d].name : prog.other[i];
+        html = `<img src="${p.tex}"><div>✕ 铺错了，换成 <b>${p.code}</b> ${p.name}<small>${now ? `现在看着像 ${now} · ` : ''}${pos}</small></div>`;
+      } else html = `<img src="${p.tex}"><div>铺 <b>${p.code}</b> ${p.name}<small>${run > 1 ? `往右连着 ${run} 块 · ` : ''}还差 ${left ?? p.count} 块 · ${pos}</small>${stampLine}</div>`;
+    }
+    if (tip.dataset.h !== html) { tip.innerHTML = html; tip.dataset.h = html; }
+    tip.classList.toggle('bad', s === 2); tip.classList.toggle('done', s === 1);
+    const a = at(S.pose.m, x + 1, y + 1), w = tip.offsetWidth, h = tip.offsetHeight;
+    const X = a.x + 14 + w > innerWidth ? at(S.pose.m, x, y).x - 14 - w : a.x + 14;
+    tip.style.transform = `translate(${Math.round(Math.max(4, X))}px,${Math.round(Math.max(4, Math.min(innerHeight - h - 4, a.y + 8)))}px)`;
+  }
+
+  function flash() {
+    const { bp, prog, pose } = S;
+    if (!bp || !pose.m) return;
+    marks.classList.remove('flash'); void marks.offsetWidth; marks.classList.add('flash');
+    let n = 0;
+    prog.statuses.forEach((s, i) => {
+      if (s !== 2 || n >= 60) return;
+      const p = at(pose.m, i % bp.w + 0.5, Math.floor(i / bp.w) + 0.5);
+      if (p.w <= 0) return;
+      n++;
+      const d = document.createElement('div'); d.className = 'ring'; d.style.left = p.x + 'px'; d.style.top = p.y + 'px';
+      document.body.append(d); setTimeout(() => d.remove(), 2500);
+    });
+  }
+
+  // ---- 摆位置 ----
+  let sendT = 0;
+  const sendPose = now => {
+    const go = () => { sendT = 0; invoke('set_pose', { m: S.pose.m, rev: S.rev }); };
+    if (now) { clearTimeout(sendT); go(); } else if (!sendT) sendT = setTimeout(go, 40);
   };
-
-  window.addEventListener('resize', resizeCanvas);
-  resizeCanvas();
-
-  listen('bp-snapshot', e => applySnapshot(e.payload));
-  listen('bp-view', e => {
-    if (e.payload && e.payload.view) {
-      view = e.payload.view;
-      if (!view.verify_enabled) verify = null;
-      render();
-    }
+  const free = m => { S.rev++; S.pose = { ...S.pose, m, rev: S.rev }; S.view.snapped = false; place(); };
+  const cells = (dx, dy) => {
+    if (!dx && !dy) return;
+    S.rev++; S.pose = { ...S.pose, m: mul(S.pose.m, move(dx, dy)), rev: S.rev }; place();
+    invoke('shift_cells', { dx, dy, turns: 0, rev: S.rev });
+  };
+  addEventListener('pointerdown', e => {
+    if (e.button || S.view.mode !== 'place' || !S.pose.m) return;
+    const i = e.target.dataset?.i, m = S.pose.m;
+    const [r0, r1] = rowsOf(S.bp, S.view), [c0, c1] = colsOf(S.bp, S.view), src = [[c0, r0], [c1, r0], [c1, r1], [c0, r1]].map(([x, y]) => ({ x, y }));
+    drag = { x: e.clientX, y: e.clientY, m, moved: false };
+    if (i !== undefined) Object.assign(drag, { corner: +i, src, dst: src.map(p => at(m, p.x, p.y)) });
+    else if (S.view.snapped) { const v = inv(m); Object.assign(drag, { v, q: at(v, e.clientX, e.clientY), sx: 0, sy: 0 }); }
+    document.body.classList.add('drag');
+    document.body.setPointerCapture?.(e.pointerId);
   });
-  listen('bp-verify', e => {
-    verify = e.payload || null;
-    render();
+  addEventListener('pointermove', e => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    drag.moved = true;
+    if (drag.corner !== undefined) {
+      const dst = drag.dst.map((p, i) => i === drag.corner ? { x: p.x + dx, y: p.y + dy } : p), m = fit4(drag.src, dst);
+      if (m && dst.every((p, i) => at(m, drag.src[i].x, drag.src[i].y).w > 0)) { manual = true; free(m); sendPose(); }
+    } else if (drag.v) {
+      const q = at(drag.v, e.clientX, e.clientY);
+      if (q.w <= 0) return;
+      const tx = Math.round(q.x - drag.q.x), ty = Math.round(q.y - drag.q.y);
+      cells(tx - drag.sx, ty - drag.sy); drag.sx = tx; drag.sy = ty;
+    } else { free(mul(move(dx, dy), drag.m)); sendPose(); }
   });
+  const end = () => {
+    if (!drag) return;
+    const d = drag; drag = null; document.body.classList.remove('drag');
+    if (!d.moved || d.v) return;
+    sendPose(true);
+    // 随手拖到大概位置后，自动吸到最近的格子；正在手动对四角时不抢
+    if (d.corner === undefined && !manual) invoke('snap_now', { quiet: true });
+  };
+  addEventListener('pointerup', end); addEventListener('pointercancel', end);
+  addEventListener('wheel', e => {
+    if (S.view.mode !== 'place' || S.view.snapped || !S.pose.m) return;
+    const k = e.deltaY < 0 ? 1.04 : 1 / 1.04;
+    free(mul(mul(mul(move(e.clientX, e.clientY), scale(k)), move(-e.clientX, -e.clientY)), S.pose.m)); sendPose();
+  }, { passive: true });
+  addEventListener('keydown', e => {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d || S.view.mode !== 'place' || !S.pose.m) return;
+    e.preventDefault();
+    if (S.view.snapped) cells(...d); else { free(mul(move(d[0] * 2, d[1] * 2), S.pose.m)); sendPose(true); }
+  });
+  addEventListener('resize', place);
 
-  invoke('get_overlay_snapshot').then(applySnapshot).catch(() => {});
+  let was = '';
+  PP.start(what => {
+    if (what === 'flash') return flash();
+    if (what === 'corners') { corners = !corners; return place(); }
+    if (S.view.snapped) { if (!was) corners = false; manual = false; }
+    was = S.view.snapped;
+    if (what === 'cursor') drawTip();
+    else if (what === 'pose') place();
+    else draw();
+  });
+  window.__PP_OVERLAY = { get C() { return C; }, draw, place };
 })();
 </script>
 </body>

@@ -1,4 +1,9 @@
-pub mod homography;
+pub mod geom;
+pub mod img;
+pub mod locate;
+mod real;
+pub mod snap;
+pub mod track;
 pub mod verify;
 
 use serde::{Deserialize, Serialize};
@@ -13,6 +18,12 @@ pub struct PaletteItem {
     pub kind: String,
     #[serde(default)]
     pub count: usize,
+    /// 16x16 贴图的 RGB 字节，用来认砖；没有就只按 rgb
+    #[serde(default)]
+    pub px: Vec<u8>,
+    /// 贴图地址，只给界面显示用
+    #[serde(default)]
+    pub tex: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +32,8 @@ pub struct StampItem {
     pub name: String,
     #[serde(default)]
     pub rot: i32,
+    #[serde(default)]
+    pub tex: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,27 +48,11 @@ pub struct Blueprint {
     pub cells: Vec<i32>,
     #[serde(default)]
     pub stamps: Option<Vec<Option<StampItem>>>,
+    /// 蓝图没用到的其他路面，铺错时用来说出铺成了什么
+    #[serde(default)]
+    pub others: Vec<PaletteItem>,
 }
 
 fn default_version() -> u32 {
     1
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct Point2D {
-    pub x: f64,
-    pub y: f64,
-}
-
-/// Screen-space quadrilateral corners in clockwise order:
-/// [top-left, top-right, bottom-right, bottom-left]
-pub type ScreenQuad = [Point2D; 4];
-
-/// Bounding box in physical screen pixels (left, top, width, height)
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub struct ScreenRect {
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
 }

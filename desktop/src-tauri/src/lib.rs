@@ -1,441 +1,405 @@
-mod capture;
+//! 桌面蓝图：在游戏画面上方叠一层半透明的蓝图。
+//!
+//! 全程只看屏幕：截取游戏画面 → 认出地面格子 → 跟着镜头走 → 逐格看铺得对不对。
+//! 不读游戏内存、不注入、不模拟操作。
 
-use blueprint_core::homography::Homography;
-use blueprint_core::verify::{
-    sample_patch_rgba, verify_frame_slice, LightingCalibration, VerifyResult, VerifyTracker,
-};
-use blueprint_core::{Blueprint, Point2D, ScreenQuad, ScreenRect};
+mod capture;
+mod worker;
+
+use blueprint_core::geom::H3;
+use blueprint_core::locate::turn;
+use blueprint_core::track::Tracker;
+use blueprint_core::verify::{Checker, Light, Memory, CORRECT};
+use blueprint_core::Blueprint;
+use capture::ScreenRect;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use tauri::window::Color;
-use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize,
-    State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
-/// Measured from real 《星布谷地》 build-mode max zoom-out top-down view:
-/// 1 tile ≈ 5.76% of the game window client height (64.8px / 1125px).
-const GAME_MAX_ZOOM_TILE_RATIO: f64 = 0.0576;
+/// 建造模式镜头拉到最远时，一格约占画面高度的 5.76%（实测 64.8 / 1125）
+const FAR_TILE: f64 = 0.0576;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum CalibTarget {
-    Ground,
-    Tile { idx: usize },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OverlayViewState {
-    pub locked: bool,
+#[serde(default)]
+pub struct View {
+    /// "place" 摆位置（鼠标归蓝图） | "build" 铺砖（鼠标穿透给游戏）
+    pub mode: String,
     pub visible: bool,
     pub opacity: f32,
     /// "all" | "color" | "row"
-    pub filter_mode: String,
-    pub active_row: usize,
-    pub active_color: i32,
+    pub filter: String,
+    pub row: usize,
+    pub color: i32,
     pub show_codes: bool,
-    pub verify_enabled: bool,
-    pub sensitivity: f32,
-    /// Row-slice mode for blueprints taller than one game screen
-    pub slice_enabled: bool,
+    pub verify: bool,
+    pub follow: bool,
+    /// 对错判断的宽松程度，1 为标准
+    pub loose: f32,
+    pub slice_on: bool,
     pub slice_start: usize,
     pub slice_size: usize,
-    /// Human-readable status of auto-detected game window / screen resolution
-    pub fit_info: String,
-    pub calib_target: Option<CalibTarget>,
-    /// Logical coordinates inside the overlay window covering [0..bp.w) x active_row_range
-    pub quad: Option<ScreenQuad>,
+    /// 左右方向的分块：从第几列开始、每块几列
+    pub slice_col: usize,
+    pub slice_w: usize,
+    /// 让录屏、截图能拍到蓝图；这时看不到干净的游戏画面，跟随和对错检查会停
+    pub recordable: bool,
+    pub legend: bool,
+    /// 已经贴住游戏的格子
+    pub snapped: bool,
 }
 
-impl Default for OverlayViewState {
+impl Default for View {
     fn default() -> Self {
-        Self {
-            locked: false,
+        View {
+            mode: "place".into(),
             visible: true,
-            opacity: 0.56,
-            filter_mode: "all".into(),
-            active_row: 0,
-            active_color: -1,
+            opacity: 0.62,
+            filter: "all".into(),
+            row: 0,
+            color: 0,
             show_codes: true,
-            verify_enabled: false,
-            sensitivity: 1.0,
-            slice_enabled: false,
+            verify: true,
+            follow: true,
+            loose: 1.0,
+            slice_on: false,
             slice_start: 0,
             slice_size: 12,
-            fit_info: String::new(),
-            calib_target: None,
-            quad: None,
+            slice_col: 0,
+            slice_w: 26,
+            recordable: false,
+            legend: true,
+            snapped: false,
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CalibSummary {
-    pub has_ground: bool,
-    pub tile_count: usize,
-    pub rgb_gain: [f32; 3],
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Patch {
+    mode: Option<String>,
+    visible: Option<bool>,
+    opacity: Option<f32>,
+    filter: Option<String>,
+    row: Option<usize>,
+    color: Option<i32>,
+    show_codes: Option<bool>,
+    verify: Option<bool>,
+    follow: Option<bool>,
+    loose: Option<f32>,
+    slice_on: Option<bool>,
+    slice_start: Option<usize>,
+    slice_size: Option<usize>,
+    slice_col: Option<usize>,
+    slice_w: Option<usize>,
+    recordable: Option<bool>,
+    legend: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OverlaySnapshot {
-    pub blueprint: Option<Blueprint>,
-    pub view: OverlayViewState,
-    pub calib: CalibSummary,
+/// 铺砖进度，给界面用
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Progress {
+    pub statuses: Vec<u8>,
+    pub detected: Vec<i32>,
+    pub other: Vec<Option<String>>,
+    pub total: usize,
+    pub correct: usize,
+    pub wrong: usize,
+    pub unsure: usize,
+    /// 每种砖还差几块
+    pub left: Vec<usize>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ViewPatch {
-    pub locked: Option<bool>,
-    pub visible: Option<bool>,
-    pub opacity: Option<f32>,
-    pub filter_mode: Option<String>,
-    pub active_row: Option<usize>,
-    pub active_color: Option<i32>,
-    pub show_codes: Option<bool>,
-    pub verify_enabled: Option<bool>,
-    pub sensitivity: Option<f32>,
-    pub slice_enabled: Option<bool>,
-    pub slice_start: Option<usize>,
-    pub slice_size: Option<usize>,
-    pub quad: Option<ScreenQuad>,
-    pub clear_calib_target: Option<bool>,
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Pose {
+    /// 蓝图格子 -> 蓝图层页面坐标（CSS 像素）
+    pub m: Option<[f64; 9]>,
+    /// ok | lost | paused | off
+    pub st: &'static str,
+    pub rev: u64,
 }
 
-struct AppState {
-    blueprint: Mutex<Option<Blueprint>>,
-    view: Mutex<OverlayViewState>,
-    calib: Mutex<LightingCalibration>,
-    tracker: Mutex<VerifyTracker>,
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Msg {
+    pub text: String,
+    /// info | ok | warn
+    pub kind: &'static str,
 }
 
-impl Default for AppState {
+#[derive(Serialize)]
+struct Snapshot {
+    blueprint: Option<Arc<Blueprint>>,
+    view: View,
+    pose: Pose,
+    progress: Progress,
+    msg: Msg,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Place {
+    pub ov_pos: PhysicalPosition<i32>,
+    pub ov_size: PhysicalSize<u32>,
+    pub scale: f64,
+    pub game: ScreenRect,
+    pub hwnd: Option<isize>,
+}
+
+impl Default for Place {
     fn default() -> Self {
-        Self {
-            blueprint: Mutex::new(None),
-            view: Mutex::new(OverlayViewState::default()),
-            calib: Mutex::new(LightingCalibration::new()),
-            tracker: Mutex::new(VerifyTracker::default()),
+        Place {
+            ov_pos: PhysicalPosition::new(0, 0),
+            ov_size: PhysicalSize::new(1920, 1040),
+            scale: 1.0,
+            game: ScreenRect { x: 0, y: 0, width: 1920, height: 1040 },
+            hwnd: None,
         }
     }
 }
 
-struct TargetDisplay {
-    ov_pos: PhysicalPosition<i32>,
-    ov_size: PhysicalSize<u32>,
-    scale: f64,
-    /// Physical desktop rect of the detected game window (or fallback monitor work_area)
-    game_rect: ScreenRect,
-    is_game_window: bool,
+#[derive(Default)]
+pub(crate) struct Core {
+    pub open: bool,
+    pub bp: Option<Arc<Blueprint>>,
+    pub checker: Option<Arc<Checker>>,
+    pub view: View,
+    /// 蓝图格子 -> 游戏画面物理像素
+    pub h: Option<H3>,
+    pub rev: u64,
+    /// 蓝图被挪过几次；后台算完发现变了就作废重来
+    pub edits: u64,
+    pub place: Place,
+    pub light: Light,
+    pub mem: Memory,
+    pub st: &'static str,
+    pub msg: Msg,
+    /// 交给后台线程做的事
+    pub want_snap: Option<std::time::Instant>,
+    /// 没认出来还能自动再试几次：窗口切换动画、提示弹窗挡一下很常见
+    pub snap_tries: u8,
+    pub want_anchor: bool,
+    /// 蓝图被手动挪过：下次检查如果大片对不上，就当是换了地方
+    pub moved: bool,
+    pub dirty: bool,
+    pub hotkey_note: String,
 }
 
-fn calib_summary(c: &LightingCalibration) -> CalibSummary {
-    CalibSummary {
-        has_ground: c.ground_rgb.is_some(),
-        tile_count: c.tile_overrides.len(),
-        rgb_gain: c.rgb_gain,
+/// 加锁顺序固定：先 tracker 后 core，避免互相等
+#[derive(Default)]
+pub(crate) struct App {
+    pub tracker: Mutex<Tracker>,
+    pub core: Mutex<Core>,
+}
+
+impl Core {
+    pub fn rows(&self) -> (usize, usize) {
+        let Some(bp) = &self.bp else { return (0, 0) };
+        if !self.view.slice_on {
+            return (0, bp.h);
+        }
+        let r0 = self.view.slice_start.min(bp.h.saturating_sub(1));
+        (r0, (r0 + self.view.slice_size.max(4)).min(bp.h))
+    }
+    /// 当前这一块的列范围；只比一块宽一点点就不切，免得多出一条窄边
+    pub fn cols(&self) -> (usize, usize) {
+        let Some(bp) = &self.bp else { return (0, 0) };
+        let n = self.view.slice_w.max(4);
+        if !self.view.slice_on || bp.w <= n + 2 {
+            return (0, bp.w);
+        }
+        let c0 = self.view.slice_col.min(bp.w - 1);
+        (c0, (c0 + n).min(bp.w))
+    }
+    /// 整张蓝图的范围（格）
+    pub fn whole(&self) -> (f64, f64, f64, f64) {
+        self.bp.as_ref().map_or((0.0, 0.0, 1.0, 1.0), |b| (0.0, 0.0, b.w as f64, b.h as f64))
+    }
+    /// 当前这一块：左、上、右、下（格）
+    pub fn area(&self) -> (f64, f64, f64, f64) {
+        let (r, c) = (self.rows(), self.cols());
+        (c.0 as f64, r.0 as f64, c.1 as f64, r.1 as f64)
+    }
+    /// 游戏画面像素 -> 蓝图层页面坐标
+    pub fn to_css(&self) -> H3 {
+        let p = &self.place;
+        H3::scale(1.0 / p.scale, 1.0 / p.scale).mul(&H3::translate((p.game.x - p.ov_pos.x) as f64, (p.game.y - p.ov_pos.y) as f64))
+    }
+    pub fn pose(&self) -> Pose {
+        Pose { m: self.h.map(|h| self.to_css().mul(&h).normalized().0), st: if self.st.is_empty() { "ok" } else { self.st }, rev: self.rev }
+    }
+    pub fn progress(&self) -> Progress {
+        let Some(bp) = &self.bp else { return Progress::default() };
+        let mut p = Progress { left: bp.palette.iter().map(|_| 0).collect(), ..Default::default() };
+        let have = self.mem.status.len() == bp.cells.len();
+        if have {
+            p.statuses.clone_from(&self.mem.status);
+            p.detected.clone_from(&self.mem.detected);
+            p.other.clone_from(&self.mem.other);
+        }
+        for (i, c) in bp.cells.iter().enumerate() {
+            if *c < 0 {
+                continue;
+            }
+            p.total += 1;
+            let s = if have { self.mem.status[i] } else { 0 };
+            match s {
+                1 => p.correct += 1,
+                2 => p.wrong += 1,
+                4 => p.unsure += 1,
+                _ => {}
+            }
+            if s != CORRECT {
+                if let Some(l) = p.left.get_mut(*c as usize) {
+                    *l += 1;
+                }
+            }
+        }
+        // 印花是另外贴的，不查对错，只报总数
+        for (i, it) in bp.palette.iter().enumerate() {
+            if it.kind == "print" {
+                p.left[i] = it.count;
+            }
+        }
+        p
+    }
+    pub fn say(&mut self, kind: &'static str, text: impl Into<String>) {
+        self.msg = Msg { text: text.into(), kind };
+    }
+    fn snapshot(&self) -> Snapshot {
+        Snapshot { blueprint: self.bp.clone(), view: self.view.clone(), pose: self.pose(), progress: self.progress(), msg: self.msg.clone() }
     }
 }
 
-fn active_row_range(bp: &Blueprint, view: &OverlayViewState) -> (usize, usize) {
-    if !view.slice_enabled || bp.h == 0 {
-        return (0, bp.h);
+pub(crate) fn emit_all(app: &AppHandle) {
+    let s = app.state::<App>().core.lock().unwrap().snapshot();
+    let _ = app.emit("bp-snapshot", &s);
+}
+pub(crate) fn emit_view(app: &AppHandle) {
+    #[derive(Serialize, Clone)]
+    struct V {
+        view: View,
+        pose: Pose,
+        msg: Msg,
     }
-    let sz = view.slice_size.clamp(4, bp.h.max(4));
-    let r0 = view.slice_start.min(bp.h.saturating_sub(1));
-    let r1 = (r0 + sz).min(bp.h);
-    (r0, r1.max(r0 + 1).min(bp.h))
+    let v = {
+        let st = app.state::<App>();
+        let c = st.core.lock().unwrap();
+        V { view: c.view.clone(), pose: c.pose(), msg: c.msg.clone() }
+    };
+    let _ = app.emit("bp-view", &v);
 }
 
-/// Detect the 《星布谷地》 game window if open (supports windowed, borderless, multi-monitor,
-/// and any Windows DPI scale), otherwise fall back to the active monitor's work area.
-fn resolve_target_display(app: &AppHandle) -> TargetDisplay {
-    let detected_game = capture::find_game_window_rect();
+// ---------- 窗口 ----------
 
-    // Pick the monitor containing the game window's center if found
-    let chosen_mon = if let Some(ref gw) = detected_game {
-        let cx = gw.rect.x + (gw.rect.width as i32) / 2;
-        let cy = gw.rect.y + (gw.rect.height as i32) / 2;
-        app.available_monitors()
-            .ok()
-            .and_then(|list| {
-                list.into_iter().find(|m| {
-                    let p = m.position();
-                    let s = m.size();
-                    cx >= p.x && cx < p.x + (s.width as i32) && cy >= p.y && cy < p.y + (s.height as i32)
+/// 找到游戏窗口（窗口化、无边框、多屏、各种缩放都行）；没开游戏时按当前屏幕算
+pub(crate) fn find_place(app: &AppHandle) -> Place {
+    let game = capture::find_game_window_rect();
+    let mon = match &game {
+        Some(g) => {
+            let (cx, cy) = (g.rect.x + g.rect.width as i32 / 2, g.rect.y + g.rect.height as i32 / 2);
+            app.available_monitors()
+                .ok()
+                .and_then(|l| {
+                    l.into_iter().find(|m| {
+                        let (p, s) = (m.position(), m.size());
+                        cx >= p.x && cx < p.x + s.width as i32 && cy >= p.y && cy < p.y + s.height as i32
+                    })
                 })
-            })
-            .or_else(|| app.primary_monitor().ok().flatten())
-    } else {
-        app.get_webview_window("main")
-            .and_then(|w| w.current_monitor().ok().flatten())
-            .or_else(|| app.primary_monitor().ok().flatten())
+                .or_else(|| app.primary_monitor().ok().flatten())
+        }
+        None => app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten()).or_else(|| app.primary_monitor().ok().flatten()),
     };
-
-    let (ov_pos, ov_size, scale) = if let Some(m) = chosen_mon {
-        let wa = m.work_area();
-        let full = m.size();
-        // Strictly smaller than full monitor height to prevent Windows DWM fullscreen opaque bug
-        let safe_h = if wa.size.height >= full.height && full.height > 4 {
-            full.height - 2
+    let mut p = Place::default();
+    if let Some(m) = mon {
+        let (wa, full) = (m.work_area(), m.size());
+        // 比整屏矮 2 像素，避开 Windows 把全屏透明窗口画成黑底的毛病
+        let full_game = game.as_ref().is_some_and(|g| g.rect.height + 4 >= full.height);
+        if full_game {
+            p.ov_pos = *m.position();
+            p.ov_size = PhysicalSize::new(full.width, full.height.saturating_sub(2));
         } else {
-            wa.size.height
-        };
-        (
-            wa.position,
-            PhysicalSize::new(wa.size.width, safe_h),
-            m.scale_factor(),
-        )
-    } else {
-        (
-            PhysicalPosition::new(0, 0),
-            PhysicalSize::new(1920, 1040),
-            1.0,
-        )
-    };
-
-    if let Some(gw) = detected_game {
-        TargetDisplay {
-            ov_pos,
-            ov_size,
-            scale,
-            game_rect: gw.rect,
-            is_game_window: true,
+            p.ov_pos = wa.position;
+            p.ov_size = PhysicalSize::new(wa.size.width, wa.size.height.min(full.height.saturating_sub(2)));
         }
-    } else {
-        TargetDisplay {
-            ov_pos,
-            ov_size,
-            scale,
-            game_rect: ScreenRect {
-                x: ov_pos.x,
-                y: ov_pos.y,
-                width: ov_size.width,
-                height: ov_size.height,
-            },
-            is_game_window: false,
+        p.scale = m.scale_factor();
+    }
+    match game {
+        Some(g) => {
+            p.game = g.rect;
+            p.hwnd = Some(g.hwnd);
         }
+        None => p.game = ScreenRect { x: p.ov_pos.x, y: p.ov_pos.y, width: p.ov_size.width, height: p.ov_size.height },
     }
+    p
 }
 
-/// Auto-calculate the best blueprint quad, tile pixel size, and optimal slice row count
-/// for the detected game window (or monitor) resolution & DPI.
-fn auto_fit_blueprint(
-    bp: &Blueprint,
-    disp: &TargetDisplay,
-    keep_slice_toggle: Option<bool>,
-    custom_slice_size: Option<usize>,
-) -> (ScreenQuad, bool, usize, String) {
-    let gx = ((disp.game_rect.x - disp.ov_pos.x) as f64) / disp.scale;
-    let gy = ((disp.game_rect.y - disp.ov_pos.y) as f64) / disp.scale;
-    let gw = (disp.game_rect.width as f64) / disp.scale;
-    let gh = (disp.game_rect.height as f64) / disp.scale;
-
-    // Reserve top HUD / dock clearance and ~23.5% bottom furniture bar clearance
-    let top_margin = (gh * 0.095).max(58.0);
-    let bot_margin = (gh * 0.235).max(120.0);
-    let avail_h = (gh - top_margin - bot_margin).max(140.0);
-    let avail_w = (gw * 0.88).max(200.0);
-
-    let bw = (bp.w.max(1)) as f64;
-    // Ideal 1-tile logical size at max zoom-out in Petit Planet build mode
-    let ideal_tile = gh * GAME_MAX_ZOOM_TILE_RATIO;
-    let tile_px = ideal_tile.min(avail_w / bw).max(8.0);
-
-    let max_rows_in_view = (avail_h / tile_px).floor().clamp(6.0, 15.0) as usize;
-    let slice_size = custom_slice_size
-        .map(|s| s.clamp(4, bp.h.max(4)))
-        .unwrap_or(max_rows_in_view);
-    let slice_enabled = keep_slice_toggle.unwrap_or(bp.h > max_rows_in_view);
-
-    let visible_rows = if slice_enabled {
-        slice_size.min(bp.h.max(1))
-    } else {
-        bp.h.max(1)
-    };
-
-    // If user explicitly turned off slice mode on a tall blueprint, still keep it inside screen vertically
-    let final_tile = if !slice_enabled {
-        tile_px.min(avail_h / (visible_rows as f64)).max(6.0)
-    } else {
-        tile_px.min(avail_h / (visible_rows as f64)).max(8.0)
-    };
-
-    let w = (bw * final_tile).max(120.0);
-    let h = ((visible_rows as f64) * final_tile).max(80.0);
-    let x0 = gx + (gw - w) * 0.5;
-    let y0 = gy + top_margin + (avail_h - h) * 0.5;
-
-    let quad = [
-        Point2D { x: x0, y: y0 },
-        Point2D { x: x0 + w, y: y0 },
-        Point2D { x: x0 + w, y: y0 + h },
-        Point2D { x: x0, y: y0 + h },
-    ];
-
-    let phys_tile = (final_tile * disp.scale).round() as u32;
-    let info = if disp.is_game_window {
-        format!(
-            "已匹配游戏窗口 {}×{}（单格≈{}px）",
-            disp.game_rect.width, disp.game_rect.height, phys_tile
-        )
-    } else {
-        format!(
-            "按屏幕 {}×{} 自动适配（单格≈{}px）",
-            disp.game_rect.width, disp.game_rect.height, phys_tile
-        )
-    };
-
-    (quad, slice_enabled, slice_size, info)
+/// 还没贴住格子时的初始位置：按镜头拉最远时一格的大小，摆在画面中间
+fn default_pose(p: &Place, (c0, r0, c1, r1): (f64, f64, f64, f64)) -> H3 {
+    let (gw, gh) = (p.game.width as f64, p.game.height as f64);
+    let (top, bot) = (gh * 0.15, gh * 0.74);
+    let (m, n) = ((c1 - c0).max(1.0), (r1 - r0).max(1.0));
+    let t = (gh * FAR_TILE).min(gw * 0.9 / m).min((bot - top) / n).max(6.0);
+    let x0 = (gw - t * m) * 0.5 - t * c0;
+    let y0 = top + (bot - top - t * n) * 0.5;
+    H3([t, 0.0, x0, 0.0, t, y0 - t * r0, 0.0, 0.0, 1.0])
 }
 
-fn rescale_quad_height(q: ScreenQuad, old_rows: usize, new_rows: usize) -> ScreenQuad {
-    if old_rows == 0 || new_rows == 0 || old_rows == new_rows {
-        return q;
-    }
-    let ratio = (new_rows as f64) / (old_rows as f64);
-    [
-        q[0],
-        q[1],
-        Point2D {
-            x: q[1].x + (q[2].x - q[1].x) * ratio,
-            y: q[1].y + (q[2].y - q[1].y) * ratio,
-        },
-        Point2D {
-            x: q[0].x + (q[3].x - q[0].x) * ratio,
-            y: q[0].y + (q[3].y - q[0].y) * ratio,
-        },
-    ]
-}
-
-fn apply_exclude_capture(win: &WebviewWindow) {
+fn hwnd(w: &WebviewWindow) -> *mut core::ffi::c_void {
     #[cfg(windows)]
     {
-        if let Ok(hwnd) = win.hwnd() {
-            capture::set_exclude_from_capture(hwnd.0);
-        }
+        w.hwnd().map(|h| h.0).unwrap_or(core::ptr::null_mut())
     }
     #[cfg(not(windows))]
     {
-        let _ = win;
+        let _ = w;
+        core::ptr::null_mut()
     }
 }
 
-fn raise_dock_above_overlay(app: &AppHandle) {
-    #[cfg(windows)]
-    {
-        if let Some(dock) = app.get_webview_window("dock") {
-            let dock_h = dock.hwnd().map(|h| h.0).unwrap_or(core::ptr::null_mut());
-            let ov_h = app
-                .get_webview_window("overlay")
-                .and_then(|w| w.hwnd().ok())
-                .map(|h| h.0)
-                .unwrap_or(core::ptr::null_mut());
-            capture::bind_dock_above_overlay(dock_h, ov_h);
+/// 控制条、编号图始终压在蓝图层上面
+fn raise_panels(app: &AppHandle) {
+    let ov = app.get_webview_window("overlay").map_or(core::ptr::null_mut(), |w| hwnd(&w));
+    for l in ["legend", "dock"] {
+        if let Some(w) = app.get_webview_window(l) {
+            capture::bind_dock_above_overlay(hwnd(&w), ov);
         }
     }
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-    }
 }
 
-fn apply_overlay_interactivity(app: &AppHandle, view: &OverlayViewState) {
+fn apply_windows(app: &AppHandle, v: &View) {
     if let Some(ov) = app.get_webview_window("overlay") {
-        let click_through = view.locked && view.calib_target.is_none();
-        let _ = ov.set_ignore_cursor_events(click_through);
-        let currently_vis = ov.is_visible().unwrap_or(false);
-        if view.visible && !currently_vis {
+        let _ = ov.set_ignore_cursor_events(v.mode == "build");
+        let vis = ov.is_visible().unwrap_or(false);
+        if v.visible && !vis {
             let _ = ov.show();
-        } else if !view.visible && currently_vis {
+        } else if !v.visible && vis {
             let _ = ov.hide();
         }
-        if view.verify_enabled || view.calib_target.is_some() {
-            apply_exclude_capture(&ov);
+    }
+    if let Some(l) = app.get_webview_window("legend") {
+        let vis = l.is_visible().unwrap_or(false);
+        let want = v.legend && v.visible;
+        if want != vis {
+            let _ = if want { l.show() } else { l.hide() };
         }
     }
-    if let Some(dock) = app.get_webview_window("dock") {
-        let _ = dock.set_always_on_top(true);
-        if view.verify_enabled || view.calib_target.is_some() {
-            apply_exclude_capture(&dock);
+    for l in ["overlay", "dock", "legend"] {
+        if let Some(w) = app.get_webview_window(l) {
+            capture::set_exclude_from_capture(hwnd(&w), !v.recordable);
         }
-        raise_dock_above_overlay(app);
     }
+    raise_panels(app);
 }
 
-fn emit_view(app: &AppHandle, view: &OverlayViewState, calib: &LightingCalibration) {
-    #[derive(Serialize, Clone)]
-    struct ViewEvent {
-        view: OverlayViewState,
-        calib: CalibSummary,
-    }
-    let payload = ViewEvent {
-        view: view.clone(),
-        calib: calib_summary(calib),
-    };
-    let _ = app.emit("bp-view", &payload);
-}
+fn build_windows(app: &AppHandle, p: &Place) -> Result<(), String> {
+    let log = |x: f64| x / p.scale;
+    let (ox, oy) = (log(p.ov_pos.x as f64), log(p.ov_pos.y as f64));
+    let (gx, gy, gw, gh) = (log(p.game.x as f64), log(p.game.y as f64), log(p.game.width as f64), log(p.game.height as f64));
 
-fn emit_snapshot(app: &AppHandle, state: &AppState) {
-    let snap = OverlaySnapshot {
-        blueprint: state.blueprint.lock().unwrap().clone(),
-        view: state.view.lock().unwrap().clone(),
-        calib: calib_summary(&state.calib.lock().unwrap()),
-    };
-    let _ = app.emit("bp-snapshot", &snap);
-}
-
-fn ensure_overlay_windows(app: &AppHandle, disp: &TargetDisplay) -> Result<(), String> {
-    let log_x = (disp.ov_pos.x as f64) / disp.scale;
-    let log_y = (disp.ov_pos.y as f64) / disp.scale;
-    let log_w = (disp.ov_size.width as f64) / disp.scale;
-    let log_h = (disp.ov_size.height as f64) / disp.scale;
-
-    let ov = if let Some(existing) = app.get_webview_window("overlay") {
-        let _ = existing.set_position(disp.ov_pos);
-        let _ = existing.set_size(disp.ov_size);
-        existing
-    } else {
-        let created =
-            WebviewWindowBuilder::new(app, "overlay", WebviewUrl::App("overlay.html".into()))
-                .title("星布谷地蓝图叠加层")
-                .visible(false)
-                .transparent(true)
-                .background_color(Color(0, 0, 0, 0))
-                .decorations(false)
-                .shadow(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .resizable(false)
-                .inner_size(log_w, log_h)
-                .position(log_x, log_y)
-                .build()
-                .map_err(|e| format!("创建蓝图悬浮窗失败：{e}"))?;
-        let _ = created.set_position(disp.ov_pos);
-        let _ = created.set_size(disp.ov_size);
-        let app_clone = app.clone();
-        created.on_window_event(move |ev| {
-            if matches!(ev, tauri::WindowEvent::Focused(true)) {
-                raise_dock_above_overlay(&app_clone);
-            }
-        });
-        created
-    };
-
-    // Center dock neatly near the top of the detected game window (or monitor)
-    let game_log_x = (disp.game_rect.x as f64) / disp.scale;
-    let game_log_y = (disp.game_rect.y as f64) / disp.scale;
-    let game_log_w = (disp.game_rect.width as f64) / disp.scale;
-    let dock_w = 880.0_f64.min((game_log_w - 20.0).max(400.0));
-    let dock_x = (game_log_x + (game_log_w - dock_w) * 0.5).max(log_x + 8.0);
-    let dock_y = (game_log_y + 8.0).max(log_y + 6.0);
-
-    let dock = if let Some(existing) = app.get_webview_window("dock") {
-        let _ = existing.set_position(LogicalPosition::new(dock_x, dock_y));
-        existing
-    } else {
-        WebviewWindowBuilder::new(app, "dock", WebviewUrl::App("dock.html".into()))
-            .title("蓝图控制条")
+    let float = |label: &str, page: &str, title: &str, w: f64, h: f64, x: f64, y: f64| -> Result<WebviewWindow, String> {
+        WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+            .title(title)
             .visible(false)
             .transparent(true)
             .background_color(Color(0, 0, 0, 0))
@@ -444,550 +408,555 @@ fn ensure_overlay_windows(app: &AppHandle, disp: &TargetDisplay) -> Result<(), S
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(false)
-            .inner_size(dock_w, 60.0)
-            .position(dock_x, dock_y)
+            .inner_size(w, h)
+            .position(x, y)
             .build()
-            .map_err(|e| format!("创建控制条失败：{e}"))?
+            .map_err(|e| format!("创建{title}失败：{e}"))
     };
 
-    let _ = ov.show();
-    let _ = dock.show();
-    let _ = dock.set_always_on_top(true);
-    raise_dock_above_overlay(app);
-    let _ = dock.set_focus();
-
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.set_position(p.ov_pos);
+        let _ = ov.set_size(p.ov_size);
+    } else {
+        let ov = float("overlay", "overlay.html", "星布谷地蓝图叠加层", log(p.ov_size.width as f64), log(p.ov_size.height as f64), ox, oy)?;
+        let _ = ov.set_position(p.ov_pos);
+        let _ = ov.set_size(p.ov_size);
+        let a = app.clone();
+        ov.on_window_event(move |ev| {
+            if matches!(ev, tauri::WindowEvent::Focused(true)) {
+                raise_panels(&a);
+            }
+        });
+    }
+    if app.get_webview_window("dock").is_none() {
+        let w = 820.0_f64.min(gw - 20.0);
+        let d = float("dock", "dock.html", "蓝图控制条", w, 120.0, gx + (gw - w) * 0.5, gy + 8.0)?;
+        capture::set_no_activate(hwnd(&d));
+    }
+    if app.get_webview_window("legend").is_none() {
+        // 左侧中部：避开左上角的建造页签和下面的物品栏
+        let l = float("legend", "legend.html", "地砖编号图", 236.0, 420.0_f64.min(gh * 0.56), gx + 10.0, gy + gh * 0.16)?;
+        capture::set_no_activate(hwnd(&l));
+    }
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.show();
+    }
+    if let Some(d) = app.get_webview_window("dock") {
+        let _ = d.show();
+        let _ = d.set_always_on_top(true);
+    }
+    raise_panels(app);
     Ok(())
 }
 
-/// MUST stay `async fn` so Windows WebView2 window creation never deadlocks the UI thread (wry#583).
+// ---------- 存档 ----------
+
+#[derive(Serialize, Deserialize)]
+struct Save {
+    blueprint: Blueprint,
+    view: View,
+    status: Vec<u8>,
+    correct: usize,
+    total: usize,
+}
+
+#[derive(Serialize)]
+struct SaveInfo {
+    w: usize,
+    h: usize,
+    correct: usize,
+    total: usize,
+    /// 距离上次保存过了多少分钟
+    minutes: u64,
+}
+
+fn save_dir(app: &AppHandle) -> Option<PathBuf> {
+    let d = app.path().app_data_dir().ok()?.join("progress");
+    std::fs::create_dir_all(&d).ok()?;
+    Some(d)
+}
+
+/// 同一张蓝图认同一份进度
+fn save_name(bp: &Blueprint) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |b: u8| h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    for v in [bp.w as u32, bp.h as u32] {
+        v.to_le_bytes().into_iter().for_each(&mut eat);
+    }
+    for c in &bp.cells {
+        match bp.palette.get(*c as usize) {
+            Some(p) if *c >= 0 => p.id.bytes().for_each(&mut eat),
+            _ => eat(0),
+        }
+        eat(1);
+    }
+    format!("{h:016x}.json")
+}
+
+pub(crate) fn save_now(app: &AppHandle) {
+    let (bp, view, status, p) = {
+        let st = app.state::<App>();
+        let mut c = st.core.lock().unwrap();
+        if !c.dirty {
+            return;
+        }
+        c.dirty = false;
+        let Some(bp) = c.bp.clone() else { return };
+        (bp, c.view.clone(), c.mem.status.clone(), c.progress())
+    };
+    if p.correct == 0 {
+        return;
+    }
+    let Some(dir) = save_dir(app) else { return };
+    let name = save_name(&bp);
+    let s = Save { blueprint: (*bp).clone(), view, status, correct: p.correct, total: p.total };
+    if let Ok(t) = serde_json::to_vec(&s) {
+        // 先写临时文件再换名，断电也不会留下半截存档
+        let tmp = dir.join(format!("{name}.tmp"));
+        let to = dir.join(name);
+        if std::fs::write(&tmp, &t).is_ok() && std::fs::rename(&tmp, &to).is_err() {
+            // 有的环境不让改名覆盖，退一步直接写
+            let _ = std::fs::write(&to, &t);
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    // 只留最近 12 份
+    let mut all = saves(&dir);
+    while all.len() > 12 {
+        let _ = std::fs::remove_file(all.pop().unwrap().1);
+    }
+}
+
+/// 新的在前
+fn saves(dir: &PathBuf) -> Vec<(std::time::SystemTime, PathBuf)> {
+    let mut v: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v
+}
+
+fn load(path: &PathBuf) -> Option<Save> {
+    let s: Save = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (s.status.len() == s.blueprint.cells.len() && s.blueprint.cells.len() == s.blueprint.w * s.blueprint.h).then_some(s)
+}
+
+#[tauri::command]
+async fn saved_progress(app: AppHandle) -> Option<SaveInfo> {
+    let (t, p) = saves(&save_dir(&app)?).into_iter().next()?;
+    let s = load(&p)?;
+    Some(SaveInfo { w: s.blueprint.w, h: s.blueprint.h, correct: s.correct, total: s.total, minutes: t.elapsed().map_or(0, |d| d.as_secs() / 60) })
+}
+
+// ---------- 命令 ----------
+
+fn check_blueprint(bp: &Blueprint) -> Result<(), String> {
+    if bp.w == 0 || bp.h == 0 || bp.w * bp.h != bp.cells.len() || bp.cells.iter().any(|c| *c >= bp.palette.len() as i32) {
+        return Err("蓝图数据不完整".into());
+    }
+    if !bp.cells.iter().any(|c| *c >= 0) {
+        return Err("这张图没有要铺的砖".into());
+    }
+    Ok(())
+}
+
+async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result<(), String> {
+    check_blueprint(&bp)?;
+    let place = find_place(&app);
+    let saved = saved.or_else(|| load(&save_dir(&app)?.join(save_name(&bp))));
+    {
+        let st = app.state::<App>();
+        let mut tr = st.tracker.lock().unwrap();
+        let mut c = st.core.lock().unwrap();
+        let same = c.bp.as_ref().is_some_and(|o| save_name(o) == save_name(&bp));
+        c.place = place;
+        c.checker = Some(Arc::new(Checker::new(&bp)));
+        if !same || c.h.is_none() {
+            tr.clear();
+            let old = c.view.clone();
+            c.view = View { opacity: old.opacity, show_codes: old.show_codes, legend: old.legend, loose: old.loose, ..View::default() };
+            c.mem = Memory::default();
+            c.light = Light::default();
+            // 一屏放得下就整张显示，放不下自动分块
+            let per = ((0.74 - 0.15) / FAR_TILE) as usize;
+            let wide = ((place.game.width as f64 * 0.86) / (place.game.height as f64 * FAR_TILE)) as usize;
+            c.view.slice_w = wide.clamp(8, 60);
+            c.view.slice_on = bp.h > per + 2 || bp.w > c.view.slice_w + 2;
+            c.view.slice_size = per + 2;
+            if let Some(s) = &saved {
+                c.mem.status.clone_from(&s.status);
+                c.mem.detected = vec![-1; s.status.len()];
+                c.mem.other = vec![None; s.status.len()];
+                c.view.slice_on = s.view.slice_on;
+                c.view.slice_size = s.view.slice_size;
+                c.view.slice_start = s.view.slice_start;
+                c.view.slice_w = s.view.slice_w;
+                c.view.slice_col = s.view.slice_col;
+                c.view.filter.clone_from(&s.view.filter);
+                c.view.row = s.view.row;
+                c.view.color = s.view.color;
+            }
+            c.bp = Some(Arc::new(bp));
+            c.h = Some(default_pose(&place, c.area()));
+        } else {
+            c.bp = Some(Arc::new(bp));
+        }
+        c.view.visible = true;
+        c.view.mode = "place".into();
+        c.open = true;
+        c.st = "ok";
+        c.rev += 1;
+        c.edits += 1;
+        let note = c.hotkey_note.clone();
+        if place.hwnd.is_none() {
+            c.say("warn", "没找到星布谷地的窗口。先打开游戏、进入建造模式，再点「贴合格子」。");
+        } else if !note.is_empty() {
+            c.say("warn", note);
+        } else {
+            c.say("info", "正在找游戏里的格子…");
+        }
+        c.want_snap = Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
+        c.snap_tries = 5;
+    }
+    build_windows(&app, &place)?;
+    let v = app.state::<App>().core.lock().unwrap().view.clone();
+    apply_windows(&app, &v);
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.minimize();
+    }
+    if let Some(h) = place.hwnd {
+        capture::bring_to_front(h);
+    }
+    emit_all(&app);
+    Ok(())
+}
+
+/// 必须是 async：同步命令里建窗口会让 WebView2 卡死（wry#583）
 #[tauri::command]
 async fn open_overlay(app: AppHandle, blueprint: Blueprint) -> Result<(), String> {
-    let disp = resolve_target_display(&app);
-
-    {
-        let state = app.state::<AppState>();
-        let mut bp_guard = state.blueprint.lock().unwrap();
-        let size_changed = bp_guard
-            .as_ref()
-            .map(|old| old.w != blueprint.w || old.h != blueprint.h)
-            .unwrap_or(true);
-        let mut view_guard = state.view.lock().unwrap();
-        if size_changed || view_guard.quad.is_none() {
-            let (quad, slice_en, slice_sz, info) = auto_fit_blueprint(&blueprint, &disp, None, None);
-            view_guard.slice_enabled = slice_en;
-            view_guard.slice_size = slice_sz;
-            view_guard.slice_start = 0;
-            view_guard.quad = Some(quad);
-            view_guard.fit_info = info;
-            view_guard.active_row = 0;
-            view_guard.active_color = if blueprint.palette.is_empty() { -1 } else { 0 };
-        }
-        view_guard.visible = true;
-        view_guard.locked = false;
-        view_guard.calib_target = None;
-        *bp_guard = Some(blueprint);
-        state.tracker.lock().unwrap().reset();
-    }
-
-    ensure_overlay_windows(&app, &disp)?;
-
-    {
-        let state = app.state::<AppState>();
-        let view_guard = state.view.lock().unwrap();
-        apply_overlay_interactivity(&app, &view_guard);
-    }
-
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.minimize();
-    }
-
-    emit_snapshot(&app, &app.state::<AppState>());
-    Ok(())
+    open_with(app, blueprint, None).await
 }
 
-/// One-click re-detect of 《星布谷地》 game window / screen resolution & automatic rescaling.
+/// 不用重新导入图片，直接接着上次的铺
 #[tauri::command]
-fn auto_fit_game_window(app: AppHandle, state: State<AppState>) -> Option<OverlayViewState> {
-    let disp = resolve_target_display(&app);
-    let bp = state.blueprint.lock().unwrap().clone()?;
-
-    // Re-align overlay & dock to the detected game window's monitor & position
-    if let Some(ov) = app.get_webview_window("overlay") {
-        let _ = ov.set_position(disp.ov_pos);
-        let _ = ov.set_size(disp.ov_size);
-    }
-    if let Some(dock) = app.get_webview_window("dock") {
-        let log_x = (disp.ov_pos.x as f64) / disp.scale;
-        let log_y = (disp.ov_pos.y as f64) / disp.scale;
-        let game_log_x = (disp.game_rect.x as f64) / disp.scale;
-        let game_log_y = (disp.game_rect.y as f64) / disp.scale;
-        let game_log_w = (disp.game_rect.width as f64) / disp.scale;
-        let dock_w = dock
-            .outer_size()
-            .map(|s| (s.width as f64) / disp.scale)
-            .unwrap_or(880.0);
-        let dock_x = (game_log_x + (game_log_w - dock_w) * 0.5).max(log_x + 8.0);
-        let dock_y = (game_log_y + 8.0).max(log_y + 6.0);
-        let _ = dock.set_position(LogicalPosition::new(dock_x, dock_y));
-        raise_dock_above_overlay(&app);
-    }
-
-    let (view_clone, calib_clone) = {
-        let mut v = state.view.lock().unwrap();
-        let (quad, slice_en, slice_sz, info) = auto_fit_blueprint(&bp, &disp, None, None);
-        v.slice_enabled = slice_en;
-        v.slice_size = slice_sz;
-        v.slice_start = 0;
-        v.active_row = 0;
-        v.quad = Some(quad);
-        v.fit_info = info;
-        state.tracker.lock().unwrap().reset();
-        (v.clone(), state.calib.lock().unwrap().clone())
-    };
-
-    emit_view(&app, &view_clone, &calib_clone);
-    Some(view_clone)
+async fn resume_overlay(app: AppHandle) -> Result<(), String> {
+    let s = save_dir(&app).and_then(|d| saves(&d).into_iter().next()).and_then(|x| load(&x.1)).ok_or("没有找到上次的进度")?;
+    open_with(app, s.blueprint.clone(), Some(s)).await
 }
 
+/// 主界面改了图：蓝图跟着换。没变的格子保留进度。
 #[tauri::command]
-fn scale_overlay(app: AppHandle, state: State<AppState>, factor: f64) -> Option<OverlayViewState> {
-    let f = factor.clamp(0.75, 1.35);
-    let (view_clone, calib_clone) = {
-        let mut v = state.view.lock().unwrap();
-        let q = v.quad.as_mut()?;
-        let cx = (q[0].x + q[1].x + q[2].x + q[3].x) * 0.25;
-        let cy = (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25;
-        for p in q.iter_mut() {
-            p.x = cx + (p.x - cx) * f;
-            p.y = cy + (p.y - cy) * f;
-        }
-        state.tracker.lock().unwrap().reset();
-        (v.clone(), state.calib.lock().unwrap().clone())
-    };
-    emit_view(&app, &view_clone, &calib_clone);
-    Some(view_clone)
-}
-
-#[tauri::command]
-fn sync_overlay_blueprint(
-    app: AppHandle,
-    state: State<AppState>,
-    blueprint: Blueprint,
-) -> Result<(), String> {
+fn sync_overlay_blueprint(app: AppHandle, state: State<App>, blueprint: Blueprint) -> Result<(), String> {
+    check_blueprint(&blueprint)?;
     {
-        let mut bp_guard = state.blueprint.lock().unwrap();
-        let mut view_guard = state.view.lock().unwrap();
-        if view_guard.slice_start >= blueprint.h && blueprint.h > 0 {
-            view_guard.slice_start = 0;
+        let mut c = state.core.lock().unwrap();
+        if let Some(old) = c.bp.clone() {
+            if save_name(&old) != save_name(&blueprint) {
+                let id = |b: &Blueprint, i: usize| b.palette.get(b.cells[i] as usize).map(|p| p.id.clone());
+                if old.w == blueprint.w && old.h == blueprint.h && c.mem.status.len() == old.cells.len() {
+                    for i in 0..old.cells.len() {
+                        if id(&old, i) != id(&blueprint, i) {
+                            c.mem.status[i] = 0;
+                        }
+                    }
+                } else {
+                    c.mem = Memory::default();
+                    c.view.slice_start = 0;
+                    c.view.slice_col = 0;
+                }
+                c.light = Light::default();
+            }
         }
-        if view_guard.active_row >= blueprint.h && blueprint.h > 0 {
-            view_guard.active_row = blueprint.h - 1;
-        }
-        if view_guard.active_color >= blueprint.palette.len() as i32 {
-            view_guard.active_color = if blueprint.palette.is_empty() { -1 } else { 0 };
-        }
-        *bp_guard = Some(blueprint);
-        state.tracker.lock().unwrap().reset();
+        c.mem.detected = vec![-1; c.mem.status.len()];
+        c.mem.other = vec![None; c.mem.status.len()];
+        c.view.row = c.view.row.min(blueprint.h - 1);
+        c.view.color = c.view.color.min(blueprint.palette.len() as i32 - 1);
+        c.view.slice_start = c.view.slice_start.min(blueprint.h - 1);
+        c.view.slice_col = c.view.slice_col.min(blueprint.w - 1);
+        c.checker = Some(Arc::new(Checker::new(&blueprint)));
+        c.bp = Some(Arc::new(blueprint));
+        c.dirty = true;
     }
-    emit_snapshot(&app, &state);
+    emit_all(&app);
     Ok(())
 }
 
 #[tauri::command]
-fn get_overlay_snapshot(state: State<AppState>) -> OverlaySnapshot {
-    OverlaySnapshot {
-        blueprint: state.blueprint.lock().unwrap().clone(),
-        view: state.view.lock().unwrap().clone(),
-        calib: calib_summary(&state.calib.lock().unwrap()),
+fn get_snapshot(state: State<App>) -> serde_json::Value {
+    serde_json::to_value(state.core.lock().unwrap().snapshot()).unwrap_or_default()
+}
+
+fn set_mode(c: &mut Core, build: bool) {
+    c.view.mode = if build { "build" } else { "place" }.into();
+    if build {
+        c.view.visible = true;
+        c.want_anchor = true;
+        if c.view.snapped {
+            c.say("info", "");
+        } else {
+            c.say("warn", "蓝图还没贴住游戏格子，对错可能不准。点「摆位置」再点「贴合格子」。");
+        }
+    } else {
+        c.say("info", "");
     }
 }
 
 #[tauri::command]
-fn update_overlay_view(
-    app: AppHandle,
-    state: State<AppState>,
-    patch: ViewPatch,
-) -> OverlayViewState {
-    let disp = resolve_target_display(&app);
-
-    let (view_clone, calib_clone) = {
-        let bp_opt = state.blueprint.lock().unwrap().clone();
-        let mut v = state.view.lock().unwrap();
-        let old_range = bp_opt.as_ref().map(|bp| active_row_range(bp, &v));
-        let old_slice_enabled = v.slice_enabled;
-
-        if let Some(x) = patch.locked {
-            v.locked = x;
+fn update_view(app: AppHandle, state: State<App>, patch: Patch) {
+    {
+        let mut tr = state.tracker.lock().unwrap();
+        let mut c = state.core.lock().unwrap();
+        let (before, bcol) = (c.rows(), c.cols());
+        if let Some(m) = &patch.mode {
+            set_mode(&mut c, m == "build");
         }
-        if let Some(x) = patch.visible {
-            v.visible = x;
+        macro_rules! set {
+            ($($f:ident),*) => { $(if let Some(x) = patch.$f.clone() { c.view.$f = x; })* };
         }
+        set!(visible, filter, row, color, show_codes, verify, follow, slice_on, slice_start, slice_col, recordable, legend);
         if let Some(x) = patch.opacity {
-            v.opacity = x.clamp(0.10, 0.95);
+            c.view.opacity = x.clamp(0.15, 1.0);
         }
-        if let Some(x) = patch.filter_mode {
-            v.filter_mode = x;
-        }
-        if let Some(x) = patch.active_row {
-            v.active_row = x;
-        }
-        if let Some(x) = patch.active_color {
-            v.active_color = x;
-        }
-        if let Some(x) = patch.show_codes {
-            v.show_codes = x;
-        }
-        if let Some(x) = patch.verify_enabled {
-            v.verify_enabled = x;
-            if !x {
-                state.tracker.lock().unwrap().reset();
-            }
-        }
-        if let Some(x) = patch.sensitivity {
-            v.sensitivity = x.clamp(0.5, 1.5);
-        }
-        let mut slice_changed = false;
-        if let Some(x) = patch.slice_enabled {
-            if v.slice_enabled != x {
-                v.slice_enabled = x;
-                slice_changed = true;
-            }
+        if let Some(x) = patch.loose {
+            c.view.loose = x.clamp(0.6, 1.8);
         }
         if let Some(x) = patch.slice_size {
-            let clamped = x.clamp(4, 40);
-            if v.slice_size != clamped {
-                v.slice_size = clamped;
-                slice_changed = true;
+            c.view.slice_size = x.clamp(4, 60);
+        }
+        if let Some(x) = patch.slice_w {
+            c.view.slice_w = x.clamp(4, 80);
+        }
+        if patch.follow == Some(true) || patch.recordable == Some(false) {
+            c.want_anchor = true;
+        }
+        if patch.recordable == Some(true) {
+            c.say("warn", "录屏能拍到蓝图了。这期间不会跟随镜头、也不查对错，录完记得关掉。");
+        } else if patch.recordable == Some(false) {
+            c.say("info", "");
+        }
+        let (after, acol) = (c.rows(), c.cols());
+        if before != after || bcol != acol {
+            c.view.row = c.view.row.clamp(after.0, (after.1).max(after.0 + 1) - 1);
+            // 没贴住格子时是手动摆的，新的一块放到原来那块的位置；贴住了就按真实位置，镜头移过去就能看到
+            if !c.view.snapped && (before.0 != after.0 || bcol.0 != acol.0) {
+                let m = H3::translate(bcol.0 as f64 - acol.0 as f64, before.0 as f64 - after.0 as f64);
+                c.h = c.h.map(|h| h.mul(&m));
+                tr.shift(&m);
             }
+            c.rev += 1;
+            c.edits += 1;
         }
-        if let Some(x) = patch.slice_start {
-            if v.slice_start != x {
-                v.slice_start = x;
-                slice_changed = true;
-            }
-        }
-        if let Some(q) = patch.quad {
-            v.quad = Some(q);
-            state.tracker.lock().unwrap().reset();
-        } else if slice_changed {
-            if let Some(ref bp) = bp_opt {
-                let (nr0, nr1) = active_row_range(bp, &v);
-                if v.active_row < nr0 || v.active_row >= nr1 {
-                    v.active_row = nr0;
-                }
-                if v.slice_enabled != old_slice_enabled {
-                    let (quad, _, _, info) =
-                        auto_fit_blueprint(bp, &disp, Some(v.slice_enabled), Some(v.slice_size));
-                    v.quad = Some(quad);
-                    v.fit_info = info;
-                } else if let (Some(q), Some((or0, or1))) = (v.quad, old_range) {
-                    v.quad = Some(rescale_quad_height(q, or1 - or0, nr1 - nr0));
-                }
-                state.tracker.lock().unwrap().reset();
-            }
-        }
-        if patch.clear_calib_target.unwrap_or(false) {
-            v.calib_target = None;
-        }
-        apply_overlay_interactivity(&app, &v);
-        (v.clone(), state.calib.lock().unwrap().clone())
-    };
-    emit_view(&app, &view_clone, &calib_clone);
-    view_clone
-}
-
-#[tauri::command]
-fn reset_overlay_quad(app: AppHandle, state: State<AppState>) -> Option<ScreenQuad> {
-    let disp = resolve_target_display(&app);
-    let bp = state.blueprint.lock().unwrap().clone()?;
-    let (view_clone, calib_clone, quad) = {
-        let mut v = state.view.lock().unwrap();
-        let (quad, _, _, info) =
-            auto_fit_blueprint(&bp, &disp, Some(v.slice_enabled), Some(v.slice_size));
-        v.quad = Some(quad);
-        v.fit_info = info;
-        state.tracker.lock().unwrap().reset();
-        (v.clone(), state.calib.lock().unwrap().clone(), quad)
-    };
-    emit_view(&app, &view_clone, &calib_clone);
-    Some(quad)
-}
-
-#[tauri::command]
-fn nudge_overlay(app: AppHandle, state: State<AppState>, dx: f64, dy: f64) {
-    let (view_clone, calib_clone) = {
-        let mut v = state.view.lock().unwrap();
-        if let Some(ref mut q) = v.quad {
-            for p in q.iter_mut() {
-                p.x += dx;
-                p.y += dy;
-            }
-            state.tracker.lock().unwrap().reset();
-        }
-        (v.clone(), state.calib.lock().unwrap().clone())
-    };
-    emit_view(&app, &view_clone, &calib_clone);
-}
-
-#[tauri::command]
-fn start_calibration(app: AppHandle, state: State<AppState>, target: CalibTarget) {
-    let (view_clone, calib_clone) = {
-        let mut v = state.view.lock().unwrap();
-        v.calib_target = Some(target);
-        v.visible = true;
-        apply_overlay_interactivity(&app, &v);
-        (v.clone(), state.calib.lock().unwrap().clone())
-    };
-    emit_view(&app, &view_clone, &calib_clone);
-}
-
-#[tauri::command]
-fn cancel_calibration(app: AppHandle, state: State<AppState>) {
-    let (view_clone, calib_clone) = {
-        let mut v = state.view.lock().unwrap();
-        v.calib_target = None;
-        apply_overlay_interactivity(&app, &v);
-        (v.clone(), state.calib.lock().unwrap().clone())
-    };
-    emit_view(&app, &view_clone, &calib_clone);
-}
-
-#[tauri::command]
-async fn sample_calibration_point(
-    app: AppHandle,
-    logical_x: f64,
-    logical_y: f64,
-) -> Result<[u8; 3], String> {
-    let ov = app
-        .get_webview_window("overlay")
-        .ok_or_else(|| "蓝图窗口未打开".to_string())?;
-    let origin = ov.outer_position().map_err(|e| e.to_string())?;
-    let scale = ov.scale_factor().map_err(|e| e.to_string())?;
-
-    let phys_x = (origin.x as f64) + logical_x * scale;
-    let phys_y = (origin.y as f64) + logical_y * scale;
-    let rad = (14.0 * scale).round().clamp(10.0, 24.0) as i32;
-    let rect = ScreenRect {
-        x: (phys_x.round() as i32) - rad - 2,
-        y: (phys_y.round() as i32) - rad - 2,
-        width: (rad * 2 + 5) as u32,
-        height: (rad * 2 + 5) as u32,
-    };
-
-    let rgba = capture::capture_region_rgba(rect)?;
-    let (rgb_f, _spread) = sample_patch_rgba(&rgba, rect, phys_x, phys_y, rad)
-        .ok_or_else(|| "采色失败".to_string())?;
-    let sampled = [
-        rgb_f[0].round().clamp(0.0, 255.0) as u8,
-        rgb_f[1].round().clamp(0.0, 255.0) as u8,
-        rgb_f[2].round().clamp(0.0, 255.0) as u8,
-    ];
-
-    let (view_clone, calib_clone) = {
-        let state = app.state::<AppState>();
-        let bp_opt = state.blueprint.lock().unwrap().clone();
-        let mut v = state.view.lock().unwrap();
-        let mut c = state.calib.lock().unwrap();
-        if let Some(target) = v.calib_target.take() {
-            match target {
-                CalibTarget::Ground => c.set_ground(sampled),
-                CalibTarget::Tile { idx } => {
-                    if let Some(ref bp) = bp_opt {
-                        c.set_tile_sample(idx, sampled, bp);
-                    }
-                }
-            }
-        }
-        state.tracker.lock().unwrap().reset();
-        apply_overlay_interactivity(&app, &v);
-        (v.clone(), c.clone())
-    };
-
-    emit_view(&app, &view_clone, &calib_clone);
-    Ok(sampled)
-}
-
-#[tauri::command]
-fn reset_calibration(app: AppHandle, state: State<AppState>) {
-    let (view_clone, calib_clone) = {
-        let mut c = state.calib.lock().unwrap();
-        *c = LightingCalibration::new();
-        state.tracker.lock().unwrap().reset();
-        let mut v = state.view.lock().unwrap();
-        v.calib_target = None;
-        apply_overlay_interactivity(&app, &v);
-        (v.clone(), c.clone())
-    };
-    emit_view(&app, &view_clone, &calib_clone);
-}
-
-#[tauri::command]
-async fn run_verify_once(app: AppHandle) -> Result<VerifyResult, String> {
-    let (bp, quad_log, sensitivity, calib, r0, r1) = {
-        let state = app.state::<AppState>();
-        let bp = state
-            .blueprint
-            .lock()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| "当前没有加载蓝图".to_string())?;
-        let v = state.view.lock().unwrap();
-        let q = v.quad.ok_or_else(|| "蓝图位置尚未初始化".to_string())?;
-        let c = state.calib.lock().unwrap().clone();
-        let (r0, r1) = active_row_range(&bp, &v);
-        (bp, q, v.sensitivity, c, r0, r1)
-    };
-
-    let ov = app
-        .get_webview_window("overlay")
-        .ok_or_else(|| "蓝图窗口未打开".to_string())?;
-    let origin = ov.outer_position().map_err(|e| e.to_string())?;
-    let scale = ov.scale_factor().map_err(|e| e.to_string())?;
-
-    let phys_quad: ScreenQuad = [
-        Point2D {
-            x: (origin.x as f64) + quad_log[0].x * scale,
-            y: (origin.y as f64) + quad_log[0].y * scale,
-        },
-        Point2D {
-            x: (origin.x as f64) + quad_log[1].x * scale,
-            y: (origin.y as f64) + quad_log[1].y * scale,
-        },
-        Point2D {
-            x: (origin.x as f64) + quad_log[2].x * scale,
-            y: (origin.y as f64) + quad_log[2].y * scale,
-        },
-        Point2D {
-            x: (origin.x as f64) + quad_log[3].x * scale,
-            y: (origin.y as f64) + quad_log[3].y * scale,
-        },
-    ];
-
-    let rect = Homography::quad_bounds(&phys_quad, 8);
-    let rgba = capture::capture_region_rgba(rect)?;
-    let mut res = verify_frame_slice(&bp, &phys_quad, r0, r1, &rgba, rect, &calib, sensitivity)
-        .ok_or_else(|| "蓝图四角无效，请重新调整四角位置".to_string())?;
-    {
-        let state = app.state::<AppState>();
-        state.tracker.lock().unwrap().stabilize_slice(&mut res, &bp, r0, r1);
+        c.dirty = true;
+        let v = c.view.clone();
+        drop(c);
+        drop(tr);
+        apply_windows(&app, &v);
     }
-    let _ = app.emit("bp-verify", &res);
-    Ok(res)
+    emit_view(&app);
+}
+
+/// 蓝图整格挪动 / 转 90°
+#[tauri::command]
+fn shift_cells(app: AppHandle, state: State<App>, dx: i32, dy: i32, turns: Option<usize>, rev: u64) {
+    {
+        let mut tr = state.tracker.lock().unwrap();
+        let mut c = state.core.lock().unwrap();
+        let mut m = H3::translate(dx as f64, dy as f64);
+        if let Some(k) = turns.filter(|k| k % 4 > 0) {
+            // 绕当前这一块的中心转，中心取整格，转完仍然对得上格子
+            let a = c.area();
+            let (cx, cy) = (((a.0 + a.2) * 0.5).floor(), ((a.1 + a.3) * 0.5).floor());
+            m = m.mul(&H3::translate(cx, cy)).mul(&turn(k)).mul(&H3::translate(-cx, -cy));
+        }
+        c.h = c.h.map(|h| h.mul(&m));
+        tr.shift(&m);
+        c.rev = c.rev.max(rev);
+        c.edits += 1;
+        c.moved = true;
+    }
+    emit_view(&app);
+}
+
+/// 手动摆放：直接给出 蓝图格子 -> 页面坐标
+#[tauri::command]
+fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
+    {
+        let mut tr = state.tracker.lock().unwrap();
+        let mut c = state.core.lock().unwrap();
+        let Some(inv) = c.to_css().inv() else { return };
+        if !m.iter().all(|v| v.is_finite()) || H3(m).inv().is_none() {
+            return;
+        }
+        c.h = Some(inv.mul(&H3(m)));
+        c.view.snapped = false;
+        c.rev = c.rev.max(rev);
+        c.edits += 1;
+        c.want_anchor = true;
+        tr.clear();
+        c.moved = true;
+    }
+    emit_view(&app);
+}
+
+/// 贴合格子：重新从画面里认格子
+#[tauri::command]
+fn snap_now(app: AppHandle, state: State<App>, quiet: Option<bool>) {
+    request_snap(&mut state.core.lock().unwrap(), quiet.unwrap_or(false));
+    emit_view(&app);
+}
+
+fn request_snap(c: &mut Core, quiet: bool) {
+    if c.view.recordable {
+        c.say("warn", "「录屏能拍到蓝图」开着时看不到干净的游戏画面，先在「更多」里关掉它。");
+        return;
+    }
+    c.want_snap = Some(std::time::Instant::now());
+    c.snap_tries = 2;
+    if !quiet {
+        c.say("info", "正在找游戏里的格子…");
+    }
+}
+
+/// 不管之前铺到哪，从零开始检查
+#[tauri::command]
+fn clear_progress(app: AppHandle, state: State<App>) {
+    let file = {
+        let mut c = state.core.lock().unwrap();
+        c.mem = Memory::default();
+        c.light = Light::default();
+        c.dirty = false;
+        c.say("info", "已清空，重新开始检查。");
+        c.bp.as_ref().map(|b| save_name(b))
+    };
+    if let (Some(d), Some(f)) = (save_dir(&app), file) {
+        let _ = std::fs::remove_file(d.join(f));
+    }
+    emit_all(&app);
 }
 
 #[tauri::command]
-fn resize_dock(app: AppHandle, width: f64, height: f64) {
-    if let Some(dock) = app.get_webview_window("dock") {
-        let w = width.clamp(320.0, 1120.0);
-        let h = height.clamp(48.0, 360.0);
-        let _ = dock.set_size(LogicalSize::new(w, h));
+fn resize_panel(app: AppHandle, label: String, width: f64, height: f64) {
+    if label == "dock" || label == "legend" {
+        if let Some(w) = app.get_webview_window(&label) {
+            let _ = w.set_size(LogicalSize::new(width.clamp(60.0, 1200.0), height.clamp(36.0, 900.0)));
+        }
+    }
+}
+
+/// 控制条和编号图拖丢了，放回默认位置
+#[tauri::command]
+fn reset_panels(app: AppHandle) {
+    let p = find_place(&app);
+    let (gx, gy) = (p.game.x as f64 / p.scale, p.game.y as f64 / p.scale);
+    let (gw, gh) = (p.game.width as f64 / p.scale, p.game.height as f64 / p.scale);
+    if let Some(d) = app.get_webview_window("dock") {
+        let w = d.outer_size().map_or(820.0, |s| s.width as f64 / p.scale);
+        let _ = d.set_position(LogicalPosition::new(gx + (gw - w) * 0.5, gy + 8.0));
+    }
+    if let Some(l) = app.get_webview_window("legend") {
+        let _ = l.set_position(LogicalPosition::new(gx + 10.0, gy + gh * 0.16));
     }
 }
 
 #[tauri::command]
 fn show_main(app: AppHandle) {
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.unminimize();
-        let _ = main_win.show();
-        let _ = main_win.set_focus();
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.unminimize();
+        let _ = m.show();
+        let _ = m.set_focus();
     }
 }
 
 #[tauri::command]
-fn close_overlay(app: AppHandle, state: State<AppState>) {
-    {
-        let mut v = state.view.lock().unwrap();
-        v.verify_enabled = false;
-        v.calib_target = None;
-        state.tracker.lock().unwrap().reset();
+fn close_overlay(app: AppHandle, state: State<App>) {
+    state.core.lock().unwrap().open = false;
+    state.tracker.lock().unwrap().clear();
+    state.core.lock().unwrap().want_anchor = true;
+    save_now(&app);
+    for l in ["overlay", "dock", "legend"] {
+        if let Some(w) = app.get_webview_window(l) {
+            let _ = w.hide();
+        }
     }
-    if let Some(ov) = app.get_webview_window("overlay") {
-        let _ = ov.hide();
-    }
-    if let Some(dock) = app.get_webview_window("dock") {
-        let _ = dock.hide();
-    }
+    let _ = app.emit("bp-closed", ());
     show_main(app);
 }
 
-#[tauri::command]
-fn reset_dock_position(app: AppHandle) {
-    let disp = resolve_target_display(&app);
-    let log_x = (disp.ov_pos.x as f64) / disp.scale;
-    let log_y = (disp.ov_pos.y as f64) / disp.scale;
-    let game_log_x = (disp.game_rect.x as f64) / disp.scale;
-    let game_log_y = (disp.game_rect.y as f64) / disp.scale;
-    let game_log_w = (disp.game_rect.width as f64) / disp.scale;
-    if let Some(dock) = app.get_webview_window("dock") {
-        let dock_w = dock
-            .outer_size()
-            .map(|s| (s.width as f64) / disp.scale)
-            .unwrap_or(880.0);
-        let x = (game_log_x + (game_log_w - dock_w) * 0.5).max(log_x + 8.0);
-        let y = (game_log_y + 8.0).max(log_y + 6.0);
-        let _ = dock.set_position(LogicalPosition::new(x, y));
-    }
+fn on_hotkey(app: &AppHandle, key: Code) {
+    let v = {
+        let st = app.state::<App>();
+        let mut c = st.core.lock().unwrap();
+        if !c.open {
+            return;
+        }
+        match key {
+            Code::F7 => request_snap(&mut c, false),
+            Code::F8 => {
+                let b = c.view.mode != "build";
+                set_mode(&mut c, b);
+            }
+            Code::F9 => c.view.verify = !c.view.verify,
+            Code::F10 => c.view.visible = !c.view.visible,
+            _ => return,
+        }
+        c.view.clone()
+    };
+    apply_windows(app, &v);
+    emit_view(app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(AppState::default())
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app.clone())))
+        .manage(App::default())
         .setup(|app| {
-            let handle = app.handle().clone();
+            let h = app.handle().clone();
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
-                    .with_handler(move |app_h, shortcut, event| {
-                        if event.state() != ShortcutState::Pressed {
-                            return;
+                    .with_handler(|a, s, e| {
+                        if e.state() == ShortcutState::Pressed {
+                            on_hotkey(a, s.key);
                         }
-                        let state = app_h.state::<AppState>();
-                        let (view_clone, calib_clone) = {
-                            let mut v = state.view.lock().unwrap();
-                            if shortcut.key == Code::F8 {
-                                v.locked = !v.locked;
-                                if v.locked {
-                                    v.calib_target = None;
-                                }
-                            } else if shortcut.key == Code::F9 {
-                                v.verify_enabled = !v.verify_enabled;
-                                if !v.verify_enabled {
-                                    state.tracker.lock().unwrap().reset();
-                                }
-                            } else if shortcut.key == Code::F10 {
-                                v.visible = !v.visible;
-                            } else {
-                                return;
-                            }
-                            apply_overlay_interactivity(app_h, &v);
-                            (v.clone(), state.calib.lock().unwrap().clone())
-                        };
-                        emit_view(app_h, &view_clone, &calib_clone);
                     })
                     .build(),
             )?;
-
-            let _ = handle.global_shortcut().register(Shortcut::new(None, Code::F8));
-            let _ = handle.global_shortcut().register(Shortcut::new(None, Code::F9));
-            let _ = handle.global_shortcut().register(Shortcut::new(None, Code::F10));
+            let mut bad = Vec::new();
+            for (k, n) in [(Code::F7, "F7"), (Code::F8, "F8"), (Code::F9, "F9"), (Code::F10, "F10")] {
+                if h.global_shortcut().register(Shortcut::new(None, k)).is_err() {
+                    bad.push(n);
+                }
+            }
+            if !bad.is_empty() {
+                h.state::<App>().core.lock().unwrap().hotkey_note = format!("快捷键 {} 被别的程序占用了（多半是旧版本还没关掉），先用按钮操作也一样。", bad.join("、"));
+            }
+            worker::start(h);
             Ok(())
+        })
+        .on_window_event(|w, ev| {
+            // 关掉主窗口就是退出整个程序，不留看不见的后台
+            if w.label() == "main" && matches!(ev, tauri::WindowEvent::CloseRequested { .. }) {
+                save_now(w.app_handle());
+                w.app_handle().exit(0);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             open_overlay,
-            auto_fit_game_window,
-            scale_overlay,
+            resume_overlay,
+            saved_progress,
             sync_overlay_blueprint,
-            get_overlay_snapshot,
-            update_overlay_view,
-            reset_overlay_quad,
-            nudge_overlay,
-            start_calibration,
-            cancel_calibration,
-            sample_calibration_point,
-            reset_calibration,
-            run_verify_once,
-            resize_dock,
-            reset_dock_position,
+            get_snapshot,
+            update_view,
+            shift_cells,
+            set_pose,
+            snap_now,
+            clear_progress,
+            resize_panel,
+            reset_panels,
             show_main,
             close_overlay,
         ])

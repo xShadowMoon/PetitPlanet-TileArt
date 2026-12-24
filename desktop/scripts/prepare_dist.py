@@ -27,8 +27,8 @@ def copy_frontend() -> None:
         src = ROOT / name
         if src.exists():
             shutil.copy2(src, DIST / name)
-    for html in ("overlay.html", "dock.html"):
-        shutil.copy2(UI / html, DIST / html)
+    for f in sorted(UI.iterdir()):
+        shutil.copy2(f, DIST / f.name)
     print(f"Prepared {DIST} ({len(list(DIST.iterdir()))} files)")
 
 

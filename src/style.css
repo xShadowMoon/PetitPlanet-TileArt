@@ -141,10 +141,16 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .tabs{display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line);flex-wrap:wrap;align-items:center}
 .tabs button{border:0;background:transparent;min-height:36px;padding:6px 14px;font-size:14px;font-weight:600;color:var(--mut)}
 .tabs button.on{background:var(--grass);color:#fff}
-.auto-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;background:var(--drop-on);border-bottom:1px solid var(--line);font-size:13px;color:var(--deep);line-height:1.4}
+.auto-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;padding:7px 12px;background:var(--drop-on);border-bottom:1px solid var(--line);font-size:13px;color:var(--deep);line-height:1.45}
 .auto-bar[hidden]{display:none}
-.auto-bar button{min-height:24px;padding:0 7px;font-size:13px;background:transparent;border-color:transparent;color:var(--mut);flex:none}
-.auto-bar button:hover{color:var(--ink)}
+#autoBarTxt{flex:1 1 300px}
+.auto-bar button{min-height:28px;padding:2px 9px;font-size:13px;flex:none}
+.auto-kinds{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--card)}
+.auto-kinds button{border:0;background:transparent;border-radius:7px;color:var(--mut)}
+.auto-kinds button.on{background:var(--grass);color:#fff;font-weight:700}
+.auto-bar .auto-undo{background:var(--card);border-color:var(--grass);color:var(--deep);font-weight:700}
+.auto-bar .auto-undo[hidden]{display:none}
+#autoBarClose{background:transparent;border-color:transparent;color:var(--mut)}
 
 /* 施工图顶部条 & 专注单排视图 */
 .planbar{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--bg);font-size:13px}
@@ -224,7 +230,8 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .acts{display:flex;gap:8px;flex-wrap:wrap;padding:6px 14px 14px;align-items:center}
 .pri-desk{background:linear-gradient(135deg,#2d9d63,#1e7e5b);border-color:#1e7e5b;color:#fff;font-weight:700;box-shadow:0 3px 10px rgba(30,126,91,.24)}
 .pri-desk:hover{filter:brightness(1.06)}
-.pri-desk[hidden],.hdr-desk[hidden]{display:none}
+.resume-btn{width:100%;margin-top:12px;min-height:42px;border-color:#1e7e5b;color:var(--deep);font-weight:700}
+.resume-btn[hidden],.pri-desk[hidden],.hdr-desk[hidden]{display:none}
 .hdr-desk{background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.55);font-weight:700}
 .menu-wrap{position:relative}
 .pop-menu{position:absolute;bottom:calc(100% + 6px);left:0;min-width:190px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 8px 28px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:3px;z-index:12}
@@ -280,3 +287,49 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
  .mob-top{display:inline-flex;align-items:center;justify-content:center;position:fixed;right:14px;bottom:14px;z-index:8;min-height:40px;padding:6px 14px;border-radius:999px;background:var(--deep);color:#fff;border:0;font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.28)}
  .mob-top[hidden]{display:none}
 }
+
+/* 电脑版入口与网页试玩 */
+[hidden].web-only{display:none!important}
+a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
+.desk-card{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 24px;text-align:center;box-shadow:var(--shadow)}
+.desk-card h3{font-size:16px;margin:0 0 4px}
+.desk-card p{margin:0 0 12px;font-size:14px;color:var(--mut)}
+.desk-card small{display:block;margin-top:12px;font-size:12px;color:var(--mut)}
+.desk-card small a{color:var(--deep);margin-left:6px;white-space:nowrap}
+.desk-acts{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+.btn-dl{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:7px 16px;border-radius:10px;background:#1e7e5b;color:#fff;font-size:14px;font-weight:700;text-decoration:none}
+.btn-dl:hover{filter:brightness(1.08)}
+.btn-dl:focus-visible,a.hdr-btn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.modal .demo-box{width:min(96vw,920px)}
+.demo-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;min-height:46px;font-size:14px}
+#demoScore{display:flex;gap:10px;flex:none;font-variant-numeric:tabular-nums}
+#demoScore .g{color:var(--deep)}#demoScore .r{color:var(--acc)}
+.demo-main{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:12px;padding:0 14px}
+.demo-stage{position:relative;height:min(52vh,430px);min-height:270px;overflow:hidden;border-radius:12px;background:linear-gradient(#a9d3e6,#86b257 45%);touch-action:none;cursor:crosshair;user-select:none}
+.demo-cam{position:absolute;left:50%;top:50%;transform-style:preserve-3d}
+.demo-cam canvas{position:absolute;pointer-events:none}
+#demoGround{inset:0;width:100%;height:100%}
+#demoBlue{transition:transform .7s cubic-bezier(.3,1.25,.5,1);transform:translateZ(1px)}
+#demoBlue.loose{transform:translate3d(-54px,34px,30px) rotate(9deg) scale(.84)}
+.demo-side{display:flex;flex-direction:column;gap:8px;font-size:13px}
+#demoKinds{display:grid;gap:6px}
+#demoKinds button{display:flex;align-items:center;gap:8px;text-align:left;padding:6px 8px;width:100%}
+#demoKinds button.on{border-color:var(--grass);box-shadow:inset 0 0 0 1px var(--grass)}
+#demoKinds button.at{background:var(--drop-on)}
+#demoKinds img{width:30px;height:30px;border-radius:6px;margin:0;flex:none}
+#demoKinds b{font-size:17px}
+#demoKinds small{display:block;color:var(--mut);font-size:12px}
+.demo-foot{display:flex;gap:8px;flex-wrap:wrap;padding:12px 14px 14px}
+.demo-foot .btn-dl{margin-left:auto}
+@media(max-width:640px){
+ .hdr-acts .web-only{display:none}
+ .demo-main{grid-template-columns:minmax(0,1fr)}
+ .demo-stage{height:42vh}
+ #demoKinds{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #demoKinds button{flex-wrap:wrap;gap:4px 6px;font-size:12px;align-content:flex-start}
+ #demoKinds span{flex-basis:100%}
+ .demo-foot .btn-dl{margin-left:0;flex:1 1 100%}
+}
+#demoClose{flex:none;white-space:nowrap}
+@media(max-width:360px){#hdrLoadProj{display:none}}
+@media(prefers-reduced-motion:reduce){#demoBlue{transition:none}}

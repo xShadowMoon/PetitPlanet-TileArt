@@ -1,20 +1,26 @@
-use blueprint_core::ScreenRect;
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScreenRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
 
 /// Mark a Windows HWND as excluded from desktop capture (WDA_EXCLUDEFROMCAPTURE = 0x11)
 /// so BitBlt / screen-verification sees 100% pure underlying game pixels without any
 /// color contamination from our own translucent blueprint overlay.
 #[cfg(windows)]
-pub fn set_exclude_from_capture(hwnd_raw: *mut core::ffi::c_void) -> bool {
+pub fn set_exclude_from_capture(hwnd_raw: *mut core::ffi::c_void, on: bool) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity;
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
     if hwnd_raw.is_null() {
         return false;
     }
-    unsafe { SetWindowDisplayAffinity(hwnd_raw, WDA_EXCLUDEFROMCAPTURE) != 0 }
+    unsafe { SetWindowDisplayAffinity(hwnd_raw, if on { WDA_EXCLUDEFROMCAPTURE } else { 0 }) != 0 }
 }
 
 #[cfg(not(windows))]
-pub fn set_exclude_from_capture(_hwnd_raw: *mut core::ffi::c_void) -> bool {
+pub fn set_exclude_from_capture(_hwnd_raw: *mut core::ffi::c_void, _on: bool) -> bool {
     false
 }
 
@@ -56,10 +62,76 @@ pub fn bind_dock_above_overlay(
 ) {
 }
 
+/// 点按钮时不抢走游戏的焦点
+#[cfg(windows)]
+pub fn set_no_activate(hwnd: *mut core::ffi::c_void) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE};
+    if !hwnd.is_null() {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE as isize);
+        }
+    }
+}
+#[cfg(not(windows))]
+pub fn set_no_activate(_hwnd: *mut core::ffi::c_void) {}
+
+/// 鼠标位置（桌面物理像素）
+#[cfg(windows)]
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+    let mut p = POINT { x: 0, y: 0 };
+    (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
+}
+#[cfg(not(windows))]
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    None
+}
+
+/// 当前最前面的窗口是不是游戏或本程序
+#[cfg(windows)]
+pub fn front_is_game_or_self(game: isize) -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        let f = GetForegroundWindow();
+        if f.is_null() || f as isize == game {
+            return true;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(f, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+#[cfg(not(windows))]
+pub fn front_is_game_or_self(_game: isize) -> bool {
+    true
+}
+
+/// 把游戏切到最前
+#[cfg(windows)]
+pub fn bring_to_front(hwnd: isize) {
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd as _);
+    }
+}
+#[cfg(not(windows))]
+pub fn bring_to_front(_hwnd: isize) {}
+
+/// 标题得基本就是游戏名，才算游戏窗口：网页、聊天窗口的标题里也常带着游戏名
+fn is_game_title(title: &str) -> bool {
+    // 开发测试用：指定别的窗口当游戏
+    if let Ok(t) = std::env::var("PP_GAME_TITLE") {
+        return title == t;
+    }
+    let t: String = title.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+    t == "petitplanet" || (t.contains("星布谷地") && t.chars().count() <= 8 && !t.contains("地砖画"))
+}
+
 /// Detected game window client rect in physical desktop pixels.
 #[derive(Debug, Clone)]
 pub struct DetectedWindow {
-    pub title: String,
+    pub hwnd: isize,
     pub rect: ScreenRect,
 }
 
@@ -92,23 +164,7 @@ pub fn find_game_window_rect() -> Option<DetectedWindow> {
         if copied <= 0 {
             return 1;
         }
-        let title = String::from_utf16_lossy(&buf[..copied as usize]);
-        let lower = title.to_lowercase();
-
-        // Skip our own app windows & browser tabs
-        if title.contains("地砖画")
-            || title.contains("蓝图叠加层")
-            || title.contains("蓝图控制条")
-            || lower.contains("chrome")
-            || lower.contains("edge")
-            || lower.contains("firefox")
-            || lower.contains("bilibili")
-        {
-            return 1;
-        }
-
-        let is_game = title.contains("星布谷地") || lower.contains("petit planet") || lower.contains("petitplanet");
-        if !is_game {
+        if !is_game_title(&String::from_utf16_lossy(&buf[..copied as usize])) {
             return 1;
         }
 
@@ -131,7 +187,7 @@ pub fn find_game_window_rect() -> Option<DetectedWindow> {
         if area > ctx.best_area {
             ctx.best_area = area;
             ctx.best = Some(DetectedWindow {
-                title,
+                hwnd: hwnd as isize,
                 rect: ScreenRect {
                     x: tl.x,
                     y: tl.y,
@@ -225,11 +281,8 @@ pub fn capture_region_rgba(rect: ScreenRect) -> Result<Vec<u8>, String> {
         if ok != 0 {
             let src = core::slice::from_raw_parts(bits as *const u8, byte_len);
             // Convert BGRA -> RGBA
-            for i in (0..byte_len).step_by(4) {
-                rgba[i] = src[i + 2];
-                rgba[i + 1] = src[i + 1];
-                rgba[i + 2] = src[i];
-                rgba[i + 3] = 255;
+            for (d, s) in rgba.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                d.copy_from_slice(&[s[2], s[1], s[0], 255]);
             }
         }
 
@@ -248,4 +301,18 @@ pub fn capture_region_rgba(rect: ScreenRect) -> Result<Vec<u8>, String> {
 #[cfg(not(windows))]
 pub fn capture_region_rgba(_rect: ScreenRect) -> Result<Vec<u8>, String> {
     Err("实时屏幕地板检测目前仅支持 Windows PC".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_game_title;
+    #[test]
+    fn only_the_game_itself_counts() {
+        for t in ["星布谷地", "Petit Planet", "PetitPlanet", "云·星布谷地"] {
+            assert!(is_game_title(t), "{t}");
+        }
+        for t in ["Petit planet tiles 投影建造工具 — Claude", "星布谷地地砖画生成器 · 蓝图助手", "星布谷地蓝图叠加层", "星布谷地攻略 - 哔哩哔哩", "Petit Planet Wiki - Edge"] {
+            assert!(!is_game_title(t), "{t}");
+        }
+    }
 }

@@ -397,7 +397,36 @@ try {
   assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), true);
   await click('#reTune');
   assert.equal(await b.ev(`return document.getElementById('autoBar').hidden`), false);
-  await click('#autoTune'); ok('上传自动识别图片类型并匹配最优参数（含黑底半身二次元去背）');
+
+  await click('#autoTune');
+  // 白底白发角色：不能当成过曝去压暗，也不能关掉去背景
+  const put = draw => b.ev(`
+    const c = document.createElement('canvas'); c.width = 240; c.height = 240; const g = c.getContext('2d'); ${draw}
+    const bin = atob(c.toDataURL('image/png').split(',')[1]), u8 = Uint8Array.from(bin, x => x.charCodeAt(0));
+    const dt = new DataTransfer(); dt.items.add(new File([u8], 'a.png', { type: 'image/png' }));
+    const inp = document.getElementById('file'); inp.files = dt.files; inp.dispatchEvent(new Event('change'));`).then(() => b.wait(900));
+  const cfg = () => b.ev(`const v = id => +document.getElementById(id).value, c = id => document.getElementById(id).checked; return { bg: c('bg'), bri: v('bri'), con: v('con'), k: v('k'), tol: v('tol'), long: Math.max(v('w'), v('h')), clean: c('clean'), mode: document.querySelector('#modeTabs .on').dataset.m }`);
+  const white = `g.fillStyle='#fff';g.fillRect(0,0,240,240);g.lineWidth=5;g.strokeStyle='#3a3048';
+    for(const [x,y,r,f] of [[120,95,70,'#f4f1f8'],[120,110,46,'#fdeee6'],[120,195,38,'#fafafc']]){g.beginPath();g.arc(x,y,r,0,7);g.fillStyle=f;g.fill();g.stroke()}
+    g.fillStyle='#5a86d8';g.fillRect(96,104,12,18);g.fillRect(132,104,12,18);g.fillStyle='#e8637e';g.fillRect(108,170,24,14);`;
+  await put(white);
+  let t = await cfg(); assert.equal(t.bg, true); assert.equal(t.bri, 0); assert.equal(t.mode, 'color');
+  // 中间亮四周暗的渐变底：抠不干净就不抠，不能留一圈脏底
+  await put(`const r=g.createRadialGradient(120,120,10,120,120,170);r.addColorStop(0,'#3c3552');r.addColorStop(1,'#000');g.fillStyle=r;g.fillRect(0,0,240,240);g.fillStyle='#e8a33a';g.fillRect(95,95,50,50);`);
+  t = await cfg(); assert.ok(!t.bg || t.tol > 13, '渐变底不该用默认容差硬抠');
+  // 改过的习惯设置换图后保留；看得见改了什么；一键改回；认错可以换类型
+  await b.ev(`const w = document.getElementById('w'); w.value = 50; w.dispatchEvent(new Event('input')); w.dispatchEvent(new Event('change')); const k = document.getElementById('k'); k.value = 7; k.dispatchEvent(new Event('input')); k.dispatchEvent(new Event('change'));`);
+  await b.wait(400); const mine = await cfg();
+  await put(white); t = await cfg();
+  assert.equal(t.long, 50); assert.equal(t.k, 7); assert.equal(t.bg, true);
+  assert.match(await b.ev(`return document.getElementById('autoBarTxt').textContent`), /你改过的.*颜色数.*没动/);
+  await click('[data-kind=photo]'); await b.wait(500);
+  assert.equal(await b.ev(`return document.querySelector('#autoKinds .on').dataset.kind`), 'photo'); assert.equal((await cfg()).k, 14);
+  await click('#autoUndo'); await b.wait(500);
+  assert.deepEqual(await cfg(), mine); assert.equal(await b.ev(`return document.getElementById('autoUndo').hidden`), true);
+  await click('#flipX'); await b.wait(300); await click('#reTune'); await b.wait(500);
+  assert.equal(await b.ev(`return document.getElementById('flipX').classList.contains('on')`), true, '重新调优不该把用户翻好的方向弄丢');
+  ok('上传自动调好设置：黑底、白底、渐变底、过曝都判得对，能看到改动、换类型、一键改回，手动改过的保留');
 
   for (const v of ['orig', 'pix', 'tile', 'plan']) { await click(`[data-v=${v}]`); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0); }
   ok('四个视图');

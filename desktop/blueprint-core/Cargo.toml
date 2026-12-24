@@ -6,3 +6,6 @@ description = "Pure-Rust perspective homography and perceptual CIELAB floor-tile
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"

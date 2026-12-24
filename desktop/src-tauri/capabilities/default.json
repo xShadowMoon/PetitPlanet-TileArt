@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for main workbench, transparent blueprint overlay, and floating dock",
-  "windows": ["main", "overlay", "dock"],
+  "windows": ["main", "overlay", "dock", "legend"],
   "permissions": [
     "core:default",
     "core:event:default",

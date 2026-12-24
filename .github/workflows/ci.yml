@@ -22,7 +22,9 @@ jobs:
       - name: Check that index.html is up to date
         run: python scripts/build.py --check
       - name: Smoke test (Web)
-        run: node tests/smoke.mjs
+        run: |
+          node tests/smoke.mjs
+          node tests/demo.mjs
       - name: Test desktop UI (Overlay & Dock)
         run: |
           python desktop/scripts/prepare_dist.py

@@ -1,0 +1,3 @@
+# 特征比对大量用到 popcnt；2009 年以后的 CPU 都支持
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v2"]

@@ -130,7 +130,8 @@ const S = {
   mode: 'color', lineSrc: 'auto', lineThick: 1,
   lineStyle: 'road', fieldCorner: 'arc', fieldBase: 'solid',
   lineTile: 'path-urban-asphalt', lineFill: 'grass', fieldFloor: 'path-urban-asphalt',
-  lineKey: null, lineBase: null, lineMask: null, overlay: null
+  lineKey: null, lineBase: null, lineMask: null, overlay: null,
+  tuneBefore: null, tuneAuto: null, tuneKeep: {}
 };
 S.on = new Set(S.roadOn);
 
@@ -486,7 +487,7 @@ function detectSubjectCrop(im, forceTight) {
 }
 
 // ---- 智能图片识别与自动匹配最优参数（纯本地 ~15ms）----
-function analyzeImage(im) {
+function analyzeImage(im, force) {
   const c = cropBox() || { x: 0, y: 0, w: im.naturalWidth, h: im.naturalHeight };
   const sc = Math.min(1, 128 / Math.max(1, c.w, c.h));
   const sw = Math.max(8, Math.round(c.w * sc)), sh = Math.max(8, Math.round(c.h * sc));
@@ -585,7 +586,14 @@ function analyzeImage(im) {
     for (let y = cy0; y < cy1; y++) for (let x = cx0; x < cx1; x++) {
       cTot++; if (bgM[y * sw + x]) cEat++;
     }
-    return { bgM, floodRatio: tail / N, centerEaten: cTot ? cEat / cTot : 0 };
+    // 抠图边界有多少是「糊」的：两边颜色几乎一样，说明断在渐变里（光晕、暗角），不是断在主体轮廓上
+    let rim = 0, soft = 0;
+    const px = i => labI(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    for (let y = 1; y < sh - 1; y++) for (let x = 1; x < sw - 1; x++) {
+      const i = y * sw + x; if (bgM[i]) continue;
+      for (const j of [i - 1, i + 1, i - sw, i + sw]) if (bgM[j]) { rim++; if (d2(px(i), px(j)) < 20) soft++; break; }
+    }
+    return { bgM, floodRatio: tail / N, centerEaten: cTot ? cEat / cTot : 0, soft: rim ? soft / rim : 0 };
   };
 
   let bgMode = 'off', bgTol = 13, solidBgMask = null;
@@ -593,7 +601,14 @@ function analyzeImage(im) {
     bgMode = 'transp'; bgTol = 13;
   } else if (hasCleanSolidBg && bgRefLab) {
     const f13 = simFlood(13);
-    if (f13.floodRatio <= 0.76 && f13.centerEaten <= 0.45) {
+    // 断在渐变里就放宽容差再试；还是不行就别抠，免得留下一大块脏底
+    const wide = f13.soft > 0.2 && [20, 26].map(t => ({ t, f: simFlood(t) }))
+      .find(({ f }) => f.soft < 0.12 && f.floodRatio <= 0.76 && f.centerEaten <= Math.max(0.2, f13.centerEaten + 0.06));
+    if (wide) {
+      bgMode = 'solid'; bgTol = wide.t; solidBgMask = wide.f.bgM;
+    } else if (f13.soft > 0.2) {
+      bgMode = 'bleed';
+    } else if (f13.floodRatio <= 0.76 && f13.centerEaten <= 0.45) {
       bgMode = 'solid'; bgTol = 13; solidBgMask = f13.bgM;
     } else {
       const f7 = simFlood(7);
@@ -692,28 +707,44 @@ function analyzeImage(im) {
   const safeIn = Math.max(1, innerN);
   const flatRatio = flatCnt / safeIn, edgeRatio = edgeCnt / safeIn;
 
+  // 细深色线条（两侧都比自己亮）：手绘勾线多，照片里很少
+  let ridge = 0;
+  const LL = new Float32Array(N);
+  for (let i = 0; i < N; i++) LL[i] = labI(d[i * 4], d[i * 4 + 1], d[i * 4 + 2])[0];
+  for (let y = 2; y < sh - 2; y++) for (let x = 2; x < sw - 2; x++) {
+    const i = y * sw + x; if (!fgMask[i]) continue;
+    const l = LL[i] + 14;
+    if ((LL[i - 2] > l && LL[i + 2] > l) || (LL[i - 2 * sw] > l && LL[i + 2 * sw] > l)) ridge++;
+  }
+  const ridgeRatio = ridge / safeFg;
+  // 除去接近纯白的部分，剩下的画面最暗的一成有多亮：真过曝的图整张都发白，几乎没有深色
+  let contN = 0, inkN = 0; for (let v = 0; v <= 92; v++) { contN += lHist[v]; if (v < 35) inkN += lHist[v]; }
+  let darkL = 92;
+  for (let v = 0, acc = 0; v <= 92; v++) { acc += lHist[v]; if (acc >= contN * 0.1) { darkL = v; break; } }
+
   // 4. 综合决策出最优推荐方案
   const isLineArt = (allChromaLow / safeOp >= 0.88) && (paperCnt / safeOp >= 0.52) &&
     (inkCnt / safeOp >= 0.012) && (inkCnt / safeOp <= 0.42) && (midGrayCnt / safeOp < 0.20);
 
-  if (isLineArt) {
+  if (force ? force === 'lineart' : isLineArt) {
     return {
       kind: 'lineart', label: '黑白线稿',
-      mode: 'line', lineSrc: 'ink', lineSens: 50, lineThick: 1,
+      mode: 'line', lineSrc: isLineArt ? 'ink' : 'auto', lineSens: 50, lineThick: 1,
       size: (inkCnt / safeOp > 0.06 || edgeRatio > 0.12) ? 64 : 56,
       bg: isTranspPng || hasCleanSolidBg, tol: 13,
       bri: 0, con: 0, sat: 0,
-      reasons: ['切到线条画模式', '深色线稿提取']
+      reasons: ['切到线条画模式']
     };
   }
 
   const hasSolid = bgMode === 'solid' || bgMode === 'tight';
-  let style = 'photo', baseLabel = '实拍 / 场景图';
-  if ((isTranspPng || hasSolid) && majorBins <= 16 && top6Cover >= 0.72 && flatRatio >= 0.50) {
-    style = 'sticker'; baseLabel = '纯色简图 / 表情包';
-  } else if (flatRatio >= 0.34 || majorBins <= 24 || (satRatio >= 0.35 && flatRatio >= 0.24) || (hasSolid && edgeRatio >= 0.14)) {
-    style = 'anime'; baseLabel = '二次元 / 插画';
-  }
+  const cut = isTranspPng || hasSolid;
+  let style = 'photo';
+  if (force) style = force;
+  else if (cut && majorBins <= 16 && top6Cover >= 0.72 && flatRatio >= 0.50) style = 'sticker';
+  // 抠好底的角色图、有勾线的图按插画处理；没有勾线的大片渐变多半是照片或壁纸
+  else if (cut || ridgeRatio >= 0.07 || (flatRatio >= 0.5 && majorBins <= 24 && ridgeRatio >= 0.03)) style = 'anime';
+  const baseLabel = { photo: '照片 / 场景', anime: '插画 / 角色', sticker: '简单图案' }[style];
 
   let k = 12, det = 55, size = 64, lineart = true;
   if (style === 'sticker') {
@@ -730,28 +761,23 @@ function analyzeImage(im) {
 
   let bri = 0, con = 0, label = baseLabel;
   const reasons = [];
-  const isOverexp = style !== 'sticker' && majorBins >= 10 && (
+  // 白发、白衣、白底都不算过曝：要整张发白、几乎没有深色才压暗
+  const isOverexp = style !== 'sticker' && !cut && majorBins >= 10 && darkL >= 52 && inkN < safeFg * 0.008 && (
     (overexpFrac >= 0.15 && meanL >= 70 && p95L >= 94) ||
     (overexpFrac >= 0.26 && nearWhiteFrac >= 0.38)
   );
   const isUnderexp = !isOverexp && style !== 'sticker' && meanL < 30 && underexpFrac >= 0.30 && p95L < 72;
 
   if (isOverexp) {
-    if (!isTranspPng) bg = false;
-    bri = -Math.round(Math.min(24, Math.max(10, (meanL - 62) * 0.7 + overexpFrac * 22)));
+    bri = -Math.round(Math.min(18, Math.max(8, (meanL - 66) * 0.6 + overexpFrac * 14)));
     con = Math.round(Math.min(16, Math.max(8, 6 + overexpFrac * 22)));
-    label = style === 'photo' ? '过曝实拍图' : '过曝插画';
-    if (!isTranspPng) reasons.push('关去背防误抠');
-    reasons.push(`亮度 ${bri} · 对比 +${con}`);
+    label += '（过曝）';
+    reasons.push('原图发白，压暗一点');
   } else if (isUnderexp) {
     bri = Math.round(Math.min(20, Math.max(10, (36 - meanL) * 0.85)));
     con = 8;
-    label = style === 'photo' ? '偏暗场景图' : '偏暗插画';
-    reasons.push(`亮度 +${bri} · 对比 +${con}`);
-  } else {
-    if (bg) reasons.push(tol < 13 ? `去背(容差${tol}防误吃)` : '开启去背景');
-    else reasons.push('关闭自动去背');
-    reasons.push(`${k}色`);
+    label += '（偏暗）';
+    reasons.push('原图偏暗，提亮一点');
   }
 
   return {
@@ -761,53 +787,75 @@ function analyzeImage(im) {
   };
 }
 
-function showAutoBar(text) {
-  const bar = $('autoBar'), txt = $('autoBarTxt');
-  if (!bar || !txt) return;
-  if (!text) { bar.hidden = true; txt.textContent = ''; return; }
-  txt.textContent = text;
-  bar.hidden = false;
+function showAutoBar(text, kind) {
+  const bar = $('autoBar');
+  bar.hidden = !text;
+  $('autoBarTxt').textContent = text || '';
+  $('autoUndo').hidden = !text || !S.tuneBefore;
+  [...$('autoKinds').children].forEach(b => b.classList.toggle('on', b.dataset.kind === kind));
 }
 
-function applyAutoTune() {
+// 智能调参会动到的所有设置。long 是长边格数：换了图比例会变，按长边记才还原得回来
+const TUNE_VAL = { k: '颜色数', det: '细节保留', tol: '去背容差', bri: '亮度', con: '对比度', sat: '饱和度', lineSens: '线条灵敏度' };
+const TUNE_CHK = { bg: '去背景', grass: '草地算颜色', clear: '近看也清楚', gamut: '色域适配', sepTone: '近似色拉开', lineart: '细线稿增强', clean: '清理杂点', dither: '抖动', lineClean: '清理散点' };
+const TUNE_S = ['mode', 'lineStyle', 'lineSrc', 'lineThick'];
+// 这几项是个人习惯，不随图变：手动改过就一直沿用，换图也不覆盖
+const TUNE_KEEP = ['long', 'k', 'det', 'clear', 'gamut', 'sepTone', 'lineart', 'clean', 'dither', 'grass'];
+function readTune() {
+  const o = { long: Math.max(+$('w').value || 48, +$('h').value || 48) };
+  for (const id in TUNE_VAL) o[id] = +$(id).value;
+  for (const id in TUNE_CHK) o[id] = $(id).checked;
+  for (const id of TUNE_S) o[id] = S[id];
+  return o;
+}
+function writeTune(o) {
+  const VAL_TXT = { k: 'kv', det: 'detv', tol: 'tolv', bri: 'briv', con: 'conv', sat: 'satv', lineSens: 'lineSensV' };
+  for (const id in TUNE_VAL) if (id in o) { $(id).value = o[id]; $(VAL_TXT[id]).textContent = $(id).value; }
+  if ('tol' in o) { $('wandTol').value = o.tol; $('wandTolV').textContent = $('wandTol').value; }
+  for (const id in TUNE_CHK) if (id in o) $(id).checked = o[id];
+  for (const id of TUNE_S) if (id in o) S[id] = o[id];
+  if ('long' in o) { const side = effRatio() <= 1 ? 'w' : 'h'; $(side).value = o.long; sizeFromRatio(side); }
+  syncBgTolUI(); syncLineUI();
+}
+
+// again：用户主动点「智能调优」或换识别类型，全部重算；否则是刚上传，沿用手动改过的习惯设置
+function applyAutoTune(kind, again) {
   if (!S.img) return null;
-  const p = analyzeImage(S.img);
-  resetAdjState();
-  $('bri').value = p.bri || 0; $('briv').textContent = String(p.bri || 0);
-  $('con').value = p.con || 0; $('conv').textContent = String(p.con || 0);
-  $('sat').value = p.sat || 0; $('satv').textContent = String(p.sat || 0);
-  $('bg').checked = !!p.bg;
-  const tolV = p.tol ?? 13;
-  $('tol').value = tolV; $('tolv').textContent = String(tolV);
-  if ($('wandTol')) { $('wandTol').value = tolV; $('wandTolV').textContent = String(tolV); }
-  syncBgTolUI();
-  $('grass').checked = false;
-  if (p.mode === 'line') {
-    S.mode = 'line';
-    S.lineStyle = 'road';
-    S.lineSrc = p.lineSrc || 'ink';
-    S.lineThick = p.lineThick || 1;
-    $('lineSens').value = p.lineSens ?? 50; $('lineSensV').textContent = String($('lineSens').value);
-    $('lineClean').checked = true;
-    syncLineUI();
-  } else {
-    S.mode = 'color';
-    $('k').value = p.k; $('kv').textContent = String(p.k);
-    $('det').value = p.det; $('detv').textContent = String(p.det);
-    $('clear').checked = !!p.clear;
-    $('gamut').checked = p.gamut !== false;
-    $('sepTone').checked = p.sepTone !== false;
-    $('lineart').checked = p.lineart !== false;
-    $('clean').checked = p.clean !== false;
-    $('dither').checked = !!p.dither;
-    syncLineUI();
+  const p = analyzeImage(S.img, kind), now = readTune();
+  if (!S.tuneBefore) S.tuneBefore = now;
+  const kept = {};
+  if (again) S.tuneKeep = {};
+  else if (S.tuneAuto) {
+    for (const id of TUNE_KEEP) if (S.tuneBefore[id] !== S.tuneAuto[id]) S.tuneKeep[id] = S.tuneBefore[id];
+    Object.assign(kept, S.tuneKeep);
   }
-  const r = effRatio();
-  if (r <= 1) { $('w').value = p.size; sizeFromRatio('w'); }
-  else { $('h').value = p.size; sizeFromRatio('h'); }
-  const szTxt = `${$('w').value}×${$('h').value}`;
-  showAutoBar(`✨ 已按「${p.label}」自动调优：${p.reasons.join(' · ')} · ${szTxt} 格（可随时手动改）`);
+  const want = { long: p.size, tol: p.tol ?? 13, bri: p.bri, con: p.con, sat: p.sat, bg: !!p.bg, grass: false };
+  if (p.mode === 'line') Object.assign(want, { mode: 'line', lineStyle: 'road', lineSrc: p.lineSrc, lineThick: p.lineThick, lineSens: p.lineSens, lineClean: true });
+  else Object.assign(want, { mode: 'color', k: p.k, det: p.det, clear: p.clear, gamut: p.gamut, sepTone: p.sepTone, lineart: p.lineart, clean: p.clean, dither: p.dither });
+  writeTune({ ...S.tuneBefore, ...want, ...kept });
+  const after = readTune();
+  S.tuneAuto = { ...S.tuneBefore, ...want };
+  // 一句话说清改了什么
+  const was = S.tuneBefore, diff = [];
+  if (was.mode !== after.mode) diff.push(after.mode === 'line' ? '改用线条画' : '改用彩色像素画');
+  diff.push(`大小 ${$('w').value}×${$('h').value}`);
+  const useful = after.mode === 'line' ? ['lineSens', 'lineClean', 'bg'] : Object.keys({ ...TUNE_VAL, ...TUNE_CHK }).filter(id => !id.startsWith('line') || id === 'lineart');
+  for (const id of useful) {
+    if (was[id] === after[id] || (id === 'tol' && !after.bg)) continue;
+    diff.push(id in TUNE_CHK ? `${after[id] ? '开' : '关'}${TUNE_CHK[id]}` : `${TUNE_VAL[id]} ${was[id]}→${after[id]}`);
+  }
+  const keepTxt = Object.keys(kept).map(id => id === 'long' ? '大小' : TUNE_VAL[id] || TUNE_CHK[id]);
+  const why = p.reasons.length ? `（${p.reasons.join('，')}）` : '';
+  showAutoBar(`看着像「${p.label}」${why}，已调好：${diff.join('、')}。${keepTxt.length ? `你改过的${keepTxt.join('、')}没动。` : ''}`, p.kind);
   return p;
+}
+function undoAutoTune() {
+  if (!S.tuneBefore) return;
+  const old = S.tuneBefore;
+  writeTune(old);
+  S.tuneBefore = null;
+  showAutoBar('已改回调整之前的设置。认错类型的话，点左边换一个再试。', '');
+  run();
 }
 
 // ---- 左侧 3 标签检查器与条件显隐 ----
@@ -864,6 +912,7 @@ function loadImageUrl(url, revokeAfter, onDone, onFail) {
     $('workspace').classList.remove('is-empty');
     if (onDone) { showAutoBar(''); onDone(im); }
     else {
+      S.tuneBefore = readTune();
       resetAdjState();
       const auto = $('autoCrop').checked ? detectSubjectCrop(im, false) : null;
       S.crop = auto;
@@ -954,8 +1003,11 @@ if ($('autoTune')) {
   $('autoTune').checked = lsGet('pt_autoTune') !== '0';
   $('autoTune').onchange = () => lsSet('pt_autoTune', $('autoTune').checked ? null : '0');
 }
-if ($('reTune')) $('reTune').onclick = () => { if (S.img) { applyAutoTune(); run(); } };
-if ($('autoBarClose')) $('autoBarClose').onclick = () => showAutoBar('');
+const retune = kind => { if (S.img) { applyAutoTune(kind, true); run(); } };
+$('reTune').onclick = () => { S.tuneBefore = readTune(); retune(); };
+$('autoKinds').onclick = e => { const k = e.target.dataset.kind; if (k) retune(k); };
+$('autoUndo').onclick = undoAutoTune;
+$('autoBarClose').onclick = () => showAutoBar('');
 
 // 底部「更多保存 / 工程」弹出菜单
 function closeExportMenu() {
@@ -3437,40 +3489,49 @@ $('projFile').onchange = async e => {
 };
 
 // ---- 桌面端（Tauri）游戏内蓝图悬浮窗桥接 ----
+// 16×16 的贴图颜色，桌面端靠它认出地上铺的是哪种砖。会长边的路面取中间那块，成片铺开时看到的就是它
+const pxCache = new Map();
+function tilePx(p) {
+  if (pxCache.has(p.id)) return pxCache.get(p.id);
+  const im = [INNER[p.id], TEX[p.id]].find(i => i && i.complete && i.naturalWidth);
+  if (!im) return [];
+  const c = document.createElement('canvas'); c.width = c.height = 16;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.fillStyle = rgbHex(p.rgb); g.fillRect(0, 0, 16, 16);
+  g.drawImage(im, 0, 0, 16, 16);
+  const d = g.getImageData(0, 0, 16, 16).data, out = [];
+  for (let i = 0; i < d.length; i += 4) out.push(d[i], d[i + 1], d[i + 2]);
+  pxCache.set(p.id, out);
+  return out;
+}
+// 印花按游戏里的朝向画成透明底小图，悬浮蓝图直接贴
+const stampCache = new Map();
+function stampTex(o) {
+  const k = o.kind + '|' + (o.rot || 0);
+  if (!stampCache.has(k)) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    drawFieldStroke(c.getContext('2d'), 0, 0, 64, o, true);
+    stampCache.set(k, c.toDataURL('image/png'));
+  }
+  return stampCache.get(k);
+}
 function buildBlueprintPayload() {
   if (!S.pix || !S.res) return null;
   const { W, H } = S.pix;
-  const C = codes();
-  const used = C.filter(c => c.p.kind !== 'grass');
-  const idxMap = new Map();
-  const palette = used.map((c, idx) => {
-    idxMap.set(c.p, idx);
-    return {
-      id: c.p.id,
-      code: c.c,
-      name: c.p.name,
-      rgb: c.p.rgb.map(v => Math.round(v)),
-      kind: c.p.kind || 'road',
-      count: c.n
-    };
+  const used = codes().filter(c => c.p.kind !== 'grass');
+  const item = (p, code, count) => ({
+    id: p.id, code, name: p.name, rgb: p.rgb.map(v => Math.round(v)),
+    kind: p.kind || 'road', count, px: tilePx(p), tex: p.tex
   });
-  const cells = new Array(W * H);
-  for (let i = 0; i < W * H; i++) {
-    const p = S.res[i];
-    cells[i] = p && p.kind !== 'grass' && idxMap.has(p) ? idxMap.get(p) : -1;
-  }
+  const idxMap = new Map(used.map((c, i) => [c.p, i]));
+  const palette = used.map(c => item(c.p, c.c, c.n));
+  const cells = S.res.map(p => p.kind !== 'grass' && idxMap.has(p) ? idxMap.get(p) : -1);
   const stamps = S.overlay && S.overlay.some(Boolean)
-    ? S.overlay.map(o => o ? { code: idxMap.has(o.p) ? palette[idxMap.get(o.p)].code : '·', name: o.p.name, rot: o.rot || 0 } : null)
+    ? S.overlay.map(o => o ? { code: idxMap.has(o.p) ? palette[idxMap.get(o.p)].code : '·', name: o.p.name, rot: o.rot || 0, tex: stampTex(o) } : null)
     : null;
-  return {
-    v: 1,
-    w: W,
-    h: H,
-    ground_rgb: S.groundRgb.map(v => Math.round(v)),
-    palette,
-    cells,
-    stamps
-  };
+  const others = PAL.filter(p => p.kind === 'road' && !idxMap.has(p)).map(p => ({ ...item(p, '', 0), tex: '' }));
+  return { v: 1, w: W, h: H, ground_rgb: S.groundRgb.map(v => Math.round(v)), palette, cells: Array.from(cells), stamps, others };
 }
 window.__PP_BUILD_BLUEPRINT = buildBlueprintPayload;
 
@@ -3480,31 +3541,43 @@ function tauriInvoke(cmd, args) {
   if (!IS_DESKTOP) return Promise.resolve(null);
   return window.__TAURI_INTERNALS__.invoke(cmd, args || {});
 }
+let syncTimer;
 function syncDesktopBlueprint() {
   if (!IS_DESKTOP || !desktopOverlayActive) return;
-  const bp = buildBlueprintPayload();
-  if (bp) tauriInvoke('sync_overlay_blueprint', { blueprint: bp }).catch(() => {});
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => {
+    const bp = buildBlueprintPayload();
+    if (bp) tauriInvoke('sync_overlay_blueprint', { blueprint: bp }).catch(() => {});
+  }, 250);
 }
 if (IS_DESKTOP) {
-  const openBtn = $('openOverlayBtn'), hdrBtn = $('hdrOverlayBtn');
-  if (openBtn) openBtn.hidden = false;
-  if (hdrBtn) hdrBtn.hidden = false;
-  const launch = async () => {
-    const bp = buildBlueprintPayload();
-    if (!bp) {
-      $('hov').textContent = '请先上传一张图片或点击「用示例图体验」后再开启游戏蓝图';
-      return;
-    }
-    try {
-      desktopOverlayActive = true;
-      await tauriInvoke('open_overlay', { blueprint: bp });
-    } catch (err) {
-      desktopOverlayActive = false;
-      $('hov').textContent = '打开游戏蓝图失败：' + (err && err.message ? err.message : String(err));
-    }
+  const btns = [$('openOverlayBtn'), $('hdrOverlayBtn')];
+  btns.forEach(b => { b.hidden = false; });
+  const fail = err => {
+    desktopOverlayActive = false;
+    showUpMsg('打开游戏蓝图失败：' + (err && err.message ? err.message : String(err)), false);
   };
-  if (openBtn) openBtn.onclick = launch;
-  if (hdrBtn) hdrBtn.onclick = launch;
+  const launch = async () => {
+    // 贴图没加载完就认不准砖，等它们都好
+    await Promise.all([...Object.values(TEX), ...Object.values(INNER)].map(i => i.complete ? null : i.decode().catch(() => null)));
+    const bp = buildBlueprintPayload();
+    if (!bp) { showUpMsg('请先选一张图片，或点「用示例图体验」，再开启游戏蓝图', false); return; }
+    try { await tauriInvoke('open_overlay', { blueprint: bp }); desktopOverlayActive = true; } catch (err) { fail(err); }
+  };
+  btns.forEach(b => { b.onclick = launch; });
+  // 上次铺到一半的，不用重新选图就能接着铺
+  const resumeBtn = $('resumeOverlayBtn');
+  const refreshResume = () => tauriInvoke('saved_progress').then(s => {
+    resumeBtn.hidden = !s;
+    if (!s) return;
+    const ago = s.minutes < 2 ? '刚刚' : s.minutes < 60 ? `${s.minutes} 分钟前` : s.minutes < 1440 ? `${Math.floor(s.minutes / 60)} 小时前` : `${Math.floor(s.minutes / 1440)} 天前`;
+    resumeBtn.textContent = `继续上次的铺砖（${s.w}×${s.h}，铺了 ${s.correct}/${s.total} 块，${ago}）`;
+  }).catch(() => { resumeBtn.hidden = true; });
+  resumeBtn.onclick = async () => {
+    try { desktopOverlayActive = false; await tauriInvoke('resume_overlay'); } catch (err) { fail(err); }
+  };
+  addEventListener('focus', refreshResume);
+  refreshResume();
 }
 
 // 离开页面前若有手动修改则提醒
