@@ -275,8 +275,16 @@ impl Checker {
                 if z < 1.5 {
                     // 其他种类的地面基本可以排除（误差放大到只作兜底）
                     gr = vec![(b, 4.0), (gr[i].0, 4.5)];
+                    let mut also = |c: [f32; 3], s: f32| gr.push((describe(&[[0, 1, 2].map(|k| c[k] * g[k] * e); 8]), s));
                     if self.grounds[i].0 == GRASS {
-                        gr.push((describe(&[[0, 1, 2].map(|k| LEAF[k] * g[k] * e); 8]), 7.0));
+                        also(LEAF, 7.0);
+                    }
+                    // 下雪、化雪时地面是半雪半草，花印也蒙着一层白
+                    if self.grounds[i].0 == SNOW {
+                        for t in [0.25, 0.5, 0.75] {
+                            also([0, 1, 2].map(|k| SNOW[k] * (1.0 - t) + GRASS[k] * t), 5.0);
+                            also([0, 1, 2].map(|k| SNOW[k] * (1.0 - t) + LEAF[k] * t), 5.0);
+                        }
                     }
                 }
             }

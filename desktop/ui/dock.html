@@ -45,7 +45,14 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   <button id="legend" title="每个编号是哪种砖">编号图</button>
   <button id="moreBtn">更多</button>
   <button id="fold" class="sq" title="只留这一行">▴</button>
-  <button id="close" class="sq" title="关掉蓝图，进度会自动保存">✕</button>
+  <button id="close" class="sq" title="收起蓝图，或者退出软件">✕</button>
+ </div>
+ <div class="row" id="rowClose" hidden>
+  <span>要收起蓝图，还是退出软件？<span class="mut">进度都会自动保存。</span></span>
+  <span class="sp"></span>
+  <button id="closeOnly" title="回到主界面，软件继续开着">只收起蓝图</button>
+  <button id="quit" class="main">退出软件</button>
+  <button id="stay">取消</button>
  </div>
 
  <div id="rest">
@@ -101,7 +108,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   'use strict';
   const { S, invoke, send, rowsOf, colsOf, blocks } = PP, $ = id => document.getElementById(id);
   const set = patch => { Object.assign(S.view, patch); render(); return invoke('update_view', { patch }); };
-  let map = false, more = false, fold = false, msgAt = 0, lastMsg = '', clearAt = 0;
+  let map = false, more = false, fold = false, leaving = false, msgAt = 0, lastMsg = '', clearAt = 0;
 
   // 一句话说清现在该做什么
   function hint() {
@@ -143,6 +150,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     $('score').hidden = v.verify === false || v.recordable;
     $('score').innerHTML = `<span class="g">✓ ${prog.correct}/${prog.total}</span>` + (prog.wrong ? `<span class="r">✕ ${prog.wrong}</span>` : '') + (prog.unsure ? `<span class="o">? ${prog.unsure}</span>` : '');
     $('legend').classList.toggle('on', !!v.legend); $('moreBtn').classList.toggle('on', more); $('more').hidden = !more;
+    $('rowClose').hidden = !leaving; $('close').classList.toggle('on', leaving);
     $('rest').hidden = fold; $('fold').textContent = fold ? '▾' : '▴'; $('fold').title = fold ? '展开全部按钮' : '只留这一行';
     $('rowPlace').hidden = build; $('rowBuild').hidden = !build;
     [...$('filter').children].forEach(b => b.classList.toggle('on', b.dataset.f === v.filter));
@@ -227,7 +235,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   on('legend', () => set({ legend: !S.view.legend }));
   on('moreBtn', () => { more = fold || !more; fold = false; render(); });
   on('fold', () => { fold = !fold; render(); });
-  on('close', () => invoke('close_overlay'));
+  on('close', () => { leaving = !leaving; render(); });
+  on('stay', () => { leaving = false; render(); });
+  on('closeOnly', () => { leaving = false; render(); invoke('close_overlay'); });
+  on('quit', () => invoke('quit_app'));
   on('snap', () => invoke('snap_now', {}));
   document.querySelectorAll('[data-d]').forEach(b => { b.onclick = () => { const [dx, dy] = b.dataset.d.split(',').map(Number); invoke('shift_cells', { dx, dy, turns: 0, rev: ++S.rev }); }; });
   on('turn', () => invoke('shift_cells', { dx: 0, dy: 0, turns: 1, rev: ++S.rev }));

@@ -1,10 +1,10 @@
 //! 后台线程：截图、贴合格子、跟随镜头、检查对错。界面只负责画。
 
 use crate::{capture, emit_view, find_place, save_now, App};
-use blueprint_core::geom::{Camera, H3};
+use blueprint_core::geom::{is_hud, Camera, H3};
 use blueprint_core::img::Gray;
 use blueprint_core::locate::{locate, turn};
-use blueprint_core::snap::{detect_any, refine, Edges, Region, WORK_H};
+use blueprint_core::snap::{detect_any, fit_lines, refine, support, thin_lines, Edges, Region, Snap, WORK_H};
 use blueprint_core::track::{Follow, Frame};
 use blueprint_core::verify::CORRECT;
 use std::time::{Duration, Instant};
@@ -265,6 +265,7 @@ impl Worker {
 
     /// 镜头停稳后，用地上的砖缝/网格线把误差修掉
     fn touch_up(&mut self, s: &Shot) {
+        let mouse = capture::cursor_pos();
         let st = self.app.state::<App>();
         let mut tr = st.tracker.lock().unwrap();
         let mut c = st.core.lock().unwrap();
@@ -285,8 +286,17 @@ impl Worker {
         let mid = (raw.0.clamp(b.0, b.2), raw.1.clamp(b.1, b.3));
         let q = hw.at(mid.0, mid.1);
         let mid = if hw.w(mid.0, mid.1) > 0.05 && q.0 > gw * 0.1 && q.0 < gw * 0.9 && q.1 > gh * 0.12 && q.1 < gh * 0.75 { mid } else { raw };
-        let e = Edges::new(&s.g);
-        let snap = refine(&e, cam, &Region::around(mid, 8), 0.04);
+        // 光标附近有游戏画的网格线就按线对，雪地上也准；没有再看砖缝
+        let place = c.place.game;
+        let at = mouse.map(|(x, y)| ((x - place.x) as f64 * s.s, (y - place.y) as f64 * s.s)).filter(|p| !is_hud(p.0, p.1, gw, gh));
+        let lines = at.and_then(|f| fit_lines(&s.g, &Edges::new(&thin_lines(&s.g, f)), cam, f));
+        let snap = lines.unwrap_or_else(|| {
+            let e = Edges::new(&s.g);
+            let r = refine(&e, cam, &Region::around(mid, 8), 0.04);
+            let q = r.cam.h3(gw, gh).at(mid.0, mid.1);
+            // 看得见的线太少，说明贴的是花印、台阶，宁可不动
+            if support(&e, &r.cam, q, 3) < 0.4 { Snap { score: 0.0, ..r } } else { r }
+        });
         let new = snap.cam.h3(gw, gh);
         let d = shift_px(&hw, &new, gw, gh);
         // 只接受小修正；修正太大说明认错了线
@@ -329,9 +339,15 @@ impl Worker {
                 if c.snap_tries > 0 {
                     c.snap_tries -= 1;
                     c.want_snap = Some(Instant::now() + Duration::from_millis(600));
+                    // 游戏只在鼠标附近画网格，点完按钮鼠标还停在面板上时看不到
+                    if c.snap_tries == 5 {
+                        c.say("info", "还没看清格子。把鼠标移到要铺的空地上停一下，会自动贴上。");
+                        drop(c);
+                        emit_view(&self.app);
+                    }
                     return;
                 }
-                c.say("warn", "没认出格子。把镜头对着空地或铺好的砖，让游戏显示出网格，再点「贴合格子」。也可以拖四个角手动对。");
+                c.say("warn", "没认出格子。把鼠标停在要铺的空地上，等游戏显示出网格，再按 F7。也可以拖四个角手动对。");
                 drop(c);
                 emit_view(&self.app);
             }

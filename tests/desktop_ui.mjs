@@ -121,8 +121,14 @@ try {
   await click('#fold'); assert.equal(await hidden('rest'), true); await b.wait(150);
   assert.ok((await calls('resize_panel')).at(-1).height < 60);
   await click('#fold'); await click('#hide'); assert.match(await text('hint'), /藏起来了/);
+  // ✕ 先问清楚，不会直接把蓝图关掉
+  await click('#close'); assert.equal(await hidden('rowClose'), false); assert.equal((await calls('close_overlay')).length, 0); await shot('dock_close');
+  await click('#stay'); assert.equal(await hidden('rowClose'), true);
+  await click('#close'); await click('#closeOnly'); assert.equal((await calls('close_overlay')).length, 1); assert.equal(await hidden('rowClose'), true); assert.equal((await calls('quit_app')).length, 0);
+  await click('#fold'); await click('#close'); assert.equal(await hidden('rowClose'), false); await click('#quit'); assert.equal((await calls('quit_app')).length, 1);
+  await click('#stay'); await click('#fold');
   assert.equal(await b.ev(`return document.documentElement.scrollWidth > innerWidth`), false);
-  ok('控制条：说明随状态变化，分块/一排一排/一种一种、收起、清空要点两次都正常');
+  ok('控制条：说明随状态变化，分块/一排一排/一种一种、收起、清空要点两次、✕ 二选一都正常');
 
 
   // 特别大的图：左右也要分块

@@ -176,3 +176,97 @@ fn quarter_turns_cycle() {
     let p = turn(1).mul(&turn(1)).mul(&turn(2)).at(3.0, 5.0);
     assert!((p.0 - 3.0).abs() < 1e-9 && (p.1 - 5.0).abs() < 1e-9);
 }
+
+/// 下雪：地面半雪半草、带花印，网格线只比地面亮一点点，而且只画在光标附近
+fn snowy(h: &H3, cursor: Option<(f64, f64)>, laid: &dyn Fn(i64, i64) -> i32) -> Vec<u8> {
+    let inv = h.inv().unwrap();
+    let mut out = vec![255u8; W * H * 4];
+    let soft = |x: f64, y: f64| {
+        let (i, j) = (x.floor(), y.floor());
+        let (u, v) = (x - i, y - j);
+        let n = |a: f64, b: f64| noise(a as i64, b as i64);
+        let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
+        (n(i, j) * (1.0 - u) + n(i + 1.0, j) * u) * (1.0 - v) + (n(i, j + 1.0) * (1.0 - u) + n(i + 1.0, j + 1.0) * u) * v
+    };
+    for y in 0..H {
+        for x in 0..W {
+            let (gx, gy) = inv.at(x as f64 + 0.5, y as f64 + 0.5);
+            let (cx, cy) = (gx.floor(), gy.floor());
+            let k = laid(cx as i64, cy as i64);
+            let (u, v) = (gx - cx, gy - cy);
+            let c = if k >= 0 {
+                in_game(tile(k as usize, u, v))
+            } else {
+                let t = ((soft(gx * 0.35, gy * 0.35) - 0.35) * 1.6).clamp(0.0, 0.9);
+                let mut c = [0, 1, 2].map(|i| [222.0, 234.0, 240.0][i] * (1.0 - t) + [150.0, 184.0, 172.0][i] * t);
+                // 五瓣花印：边缘很硬，比网格线显眼得多
+                let (px, py) = (gx.rem_euclid(6.0) - 3.0, gy.rem_euclid(6.0) - 3.4);
+                let r = px.hypot(py);
+                if r > 0.25 && r < 1.2 && ((py.atan2(px) * 2.5).cos().abs() > 0.45) {
+                    c = [206.0, 198.0, 190.0];
+                }
+                if let Some(q) = cursor {
+                    let near = (1.0 - (gx - q.0).hypot(gy - q.1) / 3.4).max(0.0).sqrt();
+                    if u.min(v).min(1.0 - u).min(1.0 - v) < 0.022 {
+                        c = c.map(|a| a + 9.0 * near);
+                    }
+                }
+                c
+            };
+            for i in 0..3 {
+                let n = (noise(x as i64 * 3 + i as i64, y as i64) - 0.5) * 2.0;
+                out[(y * W + x) * 4 + i] = (c[i] + n).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn faint_grid_on_snow_is_found_and_never_made_up() {
+    for (pitch, yaw, dist) in [(82.0f64, 0.026, 33.0), (62.0, -0.1, 28.0), (50.0, 0.3, 30.0)] {
+        let h = Camera { pitch: pitch.to_radians(), yaw, dist, tx: 7.0, ty: 4.6 }.h3(W as f64, H as f64);
+        let mouse = (690.0, 366.0);
+        let q = h.inv().unwrap().at(mouse.0, mouse.1);
+        let find = |cur: Option<(f64, f64)>| {
+            let (g, _) = Gray::from_rgba(&snowy(&h, cur, &|_, _| -1), W, H, WORK_H);
+            detect_any(&g, &Edges::new(&g), &[(640.0, 330.0), mouse, (400.0, 300.0)], None)
+        };
+        let grid = find(Some(q)).expect("雪地上应能认出格子").cam.h3(W as f64, H as f64);
+        // 网格只露出几格，隔着五六格的地方也要对得上
+        for d in [(0.0, 0.0), (5.0, 0.0), (-5.0, 2.0), (0.0, 3.0), (3.0, -4.0)] {
+            let p = h.at(q.0.round() + d.0, q.1.round() + d.1);
+            let c = grid.inv().unwrap().at(p.0, p.1);
+            assert!((c.0 - c.0.round()).abs() < 0.15 && (c.1 - c.1.round()).abs() < 0.15, "俯角 {pitch} 偏了 {c:?}");
+        }
+        assert!(find(None).is_none(), "没有网格时不能硬贴，俯角 {pitch}");
+    }
+}
+
+#[test]
+fn half_melted_snow_is_not_mistaken_for_tiles() {
+    let bp = blueprint();
+    let h = cam().h3(W as f64, H as f64);
+    let at = |x: i64, y: i64| if x >= 0 && y >= 0 && x < bp.w as i64 && y < bp.h as i64 { bp.cells[y as usize * bp.w + x as usize] } else { -1 };
+    for rows in [0i64, 4] {
+        let img = snowy(&h, None, &|x, y| if y < rows { at(x, y) } else { -1 });
+        let ck = Checker::new(&bp);
+        let (mut light, mut mem) = (Light::default(), Memory::default());
+        for _ in 0..5 {
+            let mut r = ck.check(&bp, &h, &img, W, H, 0, bp.h, &mut light, 1.0);
+            mem.merge(&mut r, &bp);
+        }
+        let (mut ok, mut n) = (0, 0);
+        for i in 0..bp.w * bp.h {
+            let (x, y) = ((i % bp.w) as i64, (i / bp.w) as i64);
+            let q = h.at(x as f64 + 0.5, y as f64 + 0.5);
+            if bp.cells[i] < 0 || blueprint_core::geom::is_hud(q.0, q.1, W as f64, H as f64) {
+                continue;
+            }
+            assert_ne!(mem.status[i], WRONG, "第 {} 排第 {} 格不该报错", y + 1, x + 1);
+            n += 1;
+            ok += (mem.status[i] == if y < rows { CORRECT } else { EMPTY }) as i32;
+        }
+        assert!(ok * 100 >= n * 96, "铺了 {rows} 排时只认对 {ok}/{n}");
+    }
+}

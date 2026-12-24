@@ -15,6 +15,8 @@ use capture::ScreenRect;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use tauri::menu::MenuBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
@@ -620,7 +622,7 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
             c.say("info", "正在找游戏里的格子…");
         }
         c.want_snap = Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
-        c.snap_tries = 5;
+        c.snap_tries = 7;
     }
     build_windows(&app, &place)?;
     let v = app.state::<App>().core.lock().unwrap().view.clone();
@@ -815,7 +817,7 @@ fn request_snap(c: &mut Core, quiet: bool) {
         return;
     }
     c.want_snap = Some(std::time::Instant::now());
-    c.snap_tries = 2;
+    c.snap_tries = 7;
     if !quiet {
         c.say("info", "正在找游戏里的格子…");
     }
@@ -867,12 +869,106 @@ fn show_main(app: AppHandle) {
     if let Some(m) = app.get_webview_window("main") {
         let _ = m.unminimize();
         let _ = m.show();
+        bring_to_game_screen(&app, &m);
         let _ = m.set_focus();
     }
 }
 
+/// 主界面不在游戏那块屏幕上时挪过去，免得开在另一块屏幕上找不到
+fn bring_to_game_screen(app: &AppHandle, m: &WebviewWindow) {
+    let p = find_place(app);
+    let (Ok(pos), Ok(size)) = (m.outer_position(), m.outer_size()) else { return };
+    let (sw, sh) = (p.ov_size.width as i32, p.ov_size.height as i32);
+    let (cx, cy) = (pos.x + size.width as i32 / 2, pos.y + size.height as i32 / 2);
+    let inside = cx >= p.ov_pos.x && cx < p.ov_pos.x + sw && cy >= p.ov_pos.y && cy < p.ov_pos.y + sh;
+    if inside || sw == 0 || sh == 0 {
+        return;
+    }
+    let big = m.is_maximized().unwrap_or(false);
+    if big {
+        let _ = m.unmaximize();
+    }
+    // 两块屏幕缩放不同，窗口过去后大小会跟着变，先挪过去再按新大小摆正中
+    let _ = m.set_position(p.ov_pos);
+    let mut size = m.outer_size().unwrap_or(size);
+    if size.width as i32 > sw || size.height as i32 > sh {
+        // 竖着的屏幕放不下，缩到屏幕里面，右上角的 X 才点得到
+        let inner = m.inner_size().unwrap_or(size);
+        let (bw, bh) = (size.width.saturating_sub(inner.width), size.height.saturating_sub(inner.height));
+        let _ = m.set_size(PhysicalSize::new(inner.width.min((sw as u32).saturating_sub(bw)), inner.height.min((sh as u32).saturating_sub(bh))));
+        size = m.outer_size().unwrap_or(size);
+    }
+    let _ = m.set_position(PhysicalPosition::new(
+        p.ov_pos.x + ((sw - size.width as i32) / 2).max(0),
+        p.ov_pos.y + ((sh - size.height as i32) / 2).max(0),
+    ));
+    if big {
+        let _ = m.maximize();
+    }
+}
+
+/// 存好进度，退出整个软件
 #[tauri::command]
-fn close_overlay(app: AppHandle, state: State<App>) {
+fn quit_app(app: AppHandle) {
+    save_now(&app);
+    app.exit(0);
+}
+
+/// 右下角图标的「显示 / 隐藏蓝图」：开着就藏起来或显示，收起了就重新打开，没有蓝图就回主界面
+fn toggle_blueprint(app: &AppHandle) {
+    let (view, bp) = {
+        let st = app.state::<App>();
+        let mut c = st.core.lock().unwrap();
+        if c.open {
+            c.view.visible = !c.view.visible;
+            (Some(c.view.clone()), None)
+        } else {
+            (None, c.bp.clone())
+        }
+    };
+    if let Some(v) = view {
+        apply_windows(app, &v);
+        emit_view(app);
+    } else if let Some(bp) = bp {
+        let a = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if open_with(a.clone(), (*bp).clone(), None).await.is_err() {
+                show_main(a);
+            }
+        });
+    } else {
+        show_main(app.clone());
+    }
+}
+
+/// 右下角的图标：左键打开主界面，右键出菜单
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let menu = MenuBuilder::new(app).text("main", "打开主界面").text("toggle", "显示 / 隐藏蓝图").separator().text("quit", "退出").build()?;
+    let mut tray = TrayIconBuilder::with_id("tray")
+        .tooltip("星布谷地地砖画助手")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|a, e| match e.id().as_ref() {
+            "main" => show_main(a.clone()),
+            "toggle" => toggle_blueprint(a),
+            "quit" => quit_app(a.clone()),
+            _ => {}
+        })
+        .on_tray_icon_event(|t, e| {
+            if matches!(e, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }) {
+                show_main(t.app_handle().clone());
+            }
+        });
+    if let Some(i) = app.default_window_icon() {
+        tray = tray.icon(i.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn close_overlay(app: AppHandle) {
+    let state = app.state::<App>();
     state.core.lock().unwrap().open = false;
     state.tracker.lock().unwrap().clear();
     state.core.lock().unwrap().want_anchor = true;
@@ -934,14 +1030,21 @@ pub fn run() {
             if !bad.is_empty() {
                 h.state::<App>().core.lock().unwrap().hotkey_note = format!("快捷键 {} 被别的程序占用了（多半是旧版本还没关掉），先用按钮操作也一样。", bad.join("、"));
             }
+            // 图标放不上也不影响别的功能
+            let _ = build_tray(app);
             worker::start(h);
             Ok(())
         })
         .on_window_event(|w, ev| {
-            // 关掉主窗口就是退出整个程序，不留看不见的后台
-            if w.label() == "main" && matches!(ev, tauri::WindowEvent::CloseRequested { .. }) {
-                save_now(w.app_handle());
-                w.app_handle().exit(0);
+            if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
+                if w.label() == "main" {
+                    // 关掉主窗口就是退出整个程序，不留看不见的后台
+                    quit_app(w.app_handle().clone());
+                } else {
+                    // 蓝图窗口上按 Alt+F4：当作收起蓝图，窗口留着下次再用
+                    api.prevent_close();
+                    close_overlay(w.app_handle().clone());
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -959,6 +1062,7 @@ pub fn run() {
             reset_panels,
             show_main,
             close_overlay,
+            quit_app,
         ])
         .run(tauri::generate_context!())
         .expect("启动星布谷地地砖画助手失败");
