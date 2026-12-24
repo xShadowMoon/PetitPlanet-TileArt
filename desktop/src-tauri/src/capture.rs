@@ -88,6 +88,17 @@ pub fn cursor_pos() -> Option<(i32, i32)> {
     None
 }
 
+/// 鼠标键是不是按着
+#[cfg(windows)]
+pub fn mouse_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(*k as i32) } < 0)
+}
+#[cfg(not(windows))]
+pub fn mouse_down() -> bool {
+    false
+}
+
 /// 当前最前面的窗口是不是游戏或本程序
 #[cfg(windows)]
 pub fn front_is_game_or_self(game: isize) -> bool {

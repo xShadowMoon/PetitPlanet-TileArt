@@ -104,9 +104,19 @@ try {
   await upd('snapshot', snap({ mode: 'place', snapped: false })); await drag(300, 300, 340, 320);
   assert.equal((await calls('snap_now')).length, 1); ok('随手拖到附近，松手自动贴格子');
 
+  // 正在找格子：鼠标归游戏，蓝图淡下去别挡着绿框，黄点先收起来
+  const dim = () => b.ev(`return document.getElementById('stage').classList.contains('dim')`), dots = () => b.ev(`return document.querySelectorAll('.hd').length`), pilled = () => b.ev(`return !document.getElementById('pill').classList.contains('off')`);
+  await upd('snapshot', snap({ mode: 'place', snapped: false, looking: true }));
+  assert.ok(await dim() && await pilled()); assert.equal(await dots(), 0); assert.match(await text('pill'), /正在找.*鼠标放到要铺的空地上/s); await shot('looking');
+  await upd('view', snap({ mode: 'build', snapped: false, looking: true })); assert.ok(!await dim() && !await pilled(), '开始铺砖以后边铺边找，不挡着');
+  await upd('view', snap({ mode: 'place', snapped: true, looking: false })); assert.ok(!await dim() && !await pilled());
+  await upd('view', snap({ mode: 'place', snapped: false, looking: false })); assert.equal(await dots(), 4);
+  ok('找格子时蓝图变淡、提示把鼠标放到空地上，找到或改成手动就恢复');
+
   await size(860, 420);
   await go('../desktop/dist/dock.html');
   await upd('snapshot', snap({ mode: 'place', snapped: false })); assert.match(await text('hint'), /贴合格子/); assert.equal(await hidden('rowBuild'), true);
+  await click('#corners'); assert.equal((await calls('stop_looking')).length, 1); await upd('view', snap({ mode: 'place', snapped: false, looking: true })); assert.match(await text('hint'), /正在找/);
   await upd('snapshot', snap({ slice_on: true })); assert.match(await text('hint'), /1 块铺错/); assert.match(await text('score'), /1\/35.*1.*1/); assert.equal(await hidden('rowPlace'), true);
   assert.match(await text('sTxt'), /第 1 块 \/ 共 2 块/);
   await click('#sD'); assert.equal((await calls('update_view')).at(-1).patch.slice_start, 4); assert.match(await b.ev(`return document.getElementById('sTxt').title`), /5～9 排/); assert.equal(await hidden('sL'), true);

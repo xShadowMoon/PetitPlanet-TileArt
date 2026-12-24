@@ -24,6 +24,8 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutSt
 
 /// 建造模式镜头拉到最远时，一格约占画面高度的 5.76%（实测 64.8 / 1125）
 const FAR_TILE: f64 = 0.0576;
+/// 认不出格子时该怎么做
+pub(crate) const HOW: &str = "选好地砖（画笔 1 格），把鼠标放到要铺的空地上停一下，出现绿框就会自动贴上。";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,6 +56,8 @@ pub struct View {
     pub legend: bool,
     /// 已经贴住游戏的格子
     pub snapped: bool,
+    /// 正在找格子。这时鼠标归游戏，游戏才会在鼠标那里画出方框
+    pub looking: bool,
 }
 
 impl Default for View {
@@ -78,6 +82,7 @@ impl Default for View {
             solo: grab::supported(),
             legend: true,
             snapped: false,
+            looking: false,
         }
     }
 }
@@ -184,6 +189,8 @@ pub(crate) struct Core {
     pub want_snap: Option<std::time::Instant>,
     /// 没认出来还能自动再试几次：窗口切换动画、提示弹窗挡一下很常见
     pub snap_tries: u8,
+    /// 四个角是用户自己拖着对的，别乱改
+    pub by_hand: bool,
     pub want_anchor: bool,
     /// 铺好的砖大片对不上了，重新认一次位置
     pub want_rescue: bool,
@@ -273,6 +280,25 @@ impl Core {
     }
     pub fn say(&mut self, kind: &'static str, text: impl Into<String>) {
         self.msg = Msg { text: text.into(), kind };
+    }
+    /// 开始找格子：过 wait 毫秒先认真找几次，找不到就等鼠标停到空地上
+    pub fn look(&mut self, wait: u64) {
+        self.view.looking = true;
+        self.by_hand = false;
+        self.want_snap = Some(std::time::Instant::now() + std::time::Duration::from_millis(wait));
+        self.snap_tries = 7;
+    }
+    /// 贴住了
+    pub fn found(&mut self) {
+        self.view.snapped = true;
+        self.stop();
+        self.by_hand = false;
+    }
+    /// 不找了
+    pub fn stop(&mut self) {
+        self.view.looking = false;
+        self.want_snap = None;
+        self.snap_tries = 0;
     }
     fn snapshot(&self) -> Snapshot {
         Snapshot { blueprint: self.bp.clone(), view: self.view.clone(), pose: self.pose(), progress: self.progress(), msg: self.msg.clone() }
@@ -375,9 +401,9 @@ fn raise_panels(app: &AppHandle) {
     }
 }
 
-fn apply_windows(app: &AppHandle, v: &View) {
+pub(crate) fn apply_windows(app: &AppHandle, v: &View) {
     if let Some(ov) = app.get_webview_window("overlay") {
-        let _ = ov.set_ignore_cursor_events(v.mode == "build");
+        let _ = ov.set_ignore_cursor_events(v.mode == "build" || v.looking);
         let vis = ov.is_visible().unwrap_or(false);
         if v.visible && !vis {
             let _ = ov.show();
@@ -627,8 +653,7 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
         } else {
             c.say("info", "正在找游戏里的格子…");
         }
-        c.want_snap = Some(std::time::Instant::now() + std::time::Duration::from_millis(900));
-        c.snap_tries = 7;
+        c.look(900);
     }
     build_windows(&app, &place)?;
     let v = app.state::<App>().core.lock().unwrap().view.clone();
@@ -705,9 +730,18 @@ fn set_mode(c: &mut Core, build: bool) {
         if c.view.snapped {
             c.say("info", "");
         } else {
-            c.say("warn", "蓝图还没贴住游戏格子，对错可能不准。点「摆位置」再点「贴合格子」。");
+            // 接着等鼠标停到空地上，看到方框就贴
+            c.view.looking = true;
+            if c.by_hand {
+                c.say("info", "照你对的位置铺。鼠标停到空地上、出现绿框时，会自动帮你对齐到格子。");
+            } else {
+                c.say("warn", format!("蓝图还没贴住游戏格子。{HOW}"));
+            }
         }
     } else {
+        if c.by_hand {
+            c.stop();
+        }
         c.say("info", "");
     }
 }
@@ -802,6 +836,8 @@ fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
         }
         c.h = Some(inv.mul(&H3(m)));
         c.view.snapped = false;
+        c.stop();
+        c.by_hand = true;
         c.rev = c.rev.max(rev);
         c.edits += 1;
         c.want_anchor = true;
@@ -814,7 +850,36 @@ fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
 /// 贴合格子：重新从画面里认格子
 #[tauri::command]
 fn snap_now(app: AppHandle, state: State<App>, quiet: Option<bool>) {
-    request_snap(&mut state.core.lock().unwrap(), quiet.unwrap_or(false));
+    let v = {
+        let mut c = state.core.lock().unwrap();
+        request_snap(&mut c, quiet.unwrap_or(false));
+        c.view.clone()
+    };
+    apply_windows(&app, &v);
+    focus_game(&app);
+    emit_view(&app);
+}
+
+/// 刚拖过蓝图的话，焦点还在蓝图上；还给游戏，它才理会鼠标
+fn focus_game(app: &AppHandle) {
+    let h = app.state::<App>().core.lock().unwrap().place.hwnd;
+    if let Some(h) = h {
+        capture::bring_to_front(h);
+    }
+}
+
+/// 不自动找了，用户要自己对四个角
+#[tauri::command]
+fn stop_looking(app: AppHandle, state: State<App>) {
+    let v = {
+        let mut c = state.core.lock().unwrap();
+        c.stop();
+        if !c.view.snapped {
+            c.say("info", "拖四个黄点，对到游戏里的格子角上。想让它自动找，就点「贴合格子」。");
+        }
+        c.view.clone()
+    };
+    apply_windows(&app, &v);
     emit_view(&app);
 }
 
@@ -823,8 +888,7 @@ fn request_snap(c: &mut Core, quiet: bool) {
         c.say("warn", "「录屏能拍到蓝图」开着时看不到干净的游戏画面，先在「更多」里关掉它。");
         return;
     }
-    c.want_snap = Some(std::time::Instant::now());
-    c.snap_tries = 7;
+    c.look(0);
     if !quiet {
         c.say("info", "正在找游戏里的格子…");
     }
@@ -1009,6 +1073,9 @@ fn on_hotkey(app: &AppHandle, key: Code) {
         c.view.clone()
     };
     apply_windows(app, &v);
+    if key == Code::F7 {
+        focus_game(app);
+    }
     emit_view(app);
 }
 
@@ -1064,6 +1131,7 @@ pub fn run() {
             shift_cells,
             set_pose,
             snap_now,
+            stop_looking,
             clear_progress,
             resize_panel,
             reset_panels,

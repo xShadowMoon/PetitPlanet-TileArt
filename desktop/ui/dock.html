@@ -119,7 +119,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     const go = v.mode === 'build' && blockLeft() && away();
     if (go) return ['warn', `这一块在画面${{ 上左: '左上', 上右: '右上', 下左: '左下', 下右: '右下' }[go] || go}方外面，把游戏镜头往那边移就能看到。`];
     if (msg.text && (msg.kind !== 'ok' || Date.now() - msgAt < 9000)) return [msg.kind, msg.text];
-    if (v.mode !== 'build') return v.snapped ? ['info', '拖动蓝图到要铺的地方，位置对了就点「2 开始铺砖」。'] : ['info', '先点「贴合格子」，让蓝图对上游戏里的格子。'];
+    if (v.mode !== 'build') return v.snapped ? ['info', '拖动蓝图到要铺的地方，位置对了就点「2 开始铺砖」。'] : v.looking ? ['info', '正在找游戏里的格子…'] : ['info', '先点「贴合格子」，让蓝图对上游戏里的格子。'];
     if (prog.total && prog.correct === prog.total) return ['ok', '全部铺对了，完工！'];
     if (prog.total && S.view.slice_on && !blockLeft()) return ['ok', '这一块铺完了！点箭头换下一块，或点「全图」挑一块。'];
     if (prog.wrong) return ['warn', `有 ${prog.wrong} 块铺错了（红框）。点右边数字，错的会闪。`];
@@ -244,7 +244,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   on('snap', () => invoke('snap_now', {}));
   document.querySelectorAll('[data-d]').forEach(b => { b.onclick = () => { const [dx, dy] = b.dataset.d.split(',').map(Number); invoke('shift_cells', { dx, dy, turns: 0, rev: ++S.rev }); }; });
   on('turn', () => invoke('shift_cells', { dx: 0, dy: 0, turns: 1, rev: ++S.rev }));
-  on('corners', () => send('bp-corners', null));
+  on('corners', () => { invoke('stop_looking'); send('bp-corners', null); });
   $('filter').onclick = e => {
     const f = e.target.dataset.f; if (!f) return;
     const [a, b] = rowsOf(S.bp, S.view), r = S.view.row;

@@ -4,6 +4,7 @@
 
 use crate::capture::{self, ScreenRect};
 use blueprint_core::img::Gray;
+use blueprint_core::mark::Patch;
 use blueprint_core::snap::WORK_H;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ pub struct Shot {
     pub h: usize,
     pub g: Gray,
     pub s: f64,
+    /// 鼠标附近一小块彩色画面，找游戏画的方框用；没要就没有
+    pub near: Option<Patch>,
     /// 画面出现在屏幕上的时间
     pub at: Instant,
 }
@@ -37,6 +40,11 @@ pub enum Got {
 
 const BGR: [u32; 3] = [29, 150, 77];
 
+/// 切出鼠标（游戏画面里的像素位置）附近那一小块
+fn cut(px: &[u8], stride: usize, w: usize, h: usize, s: f64, mouse: Option<(f64, f64)>) -> Option<Patch> {
+    mouse.and_then(|p| Patch::cut(px, stride, w, h, [2, 1, 0], s, (p.0 * s, p.1 * s)))
+}
+
 #[derive(Default)]
 pub struct Grabber {
     #[cfg(windows)]
@@ -46,8 +54,8 @@ pub struct Grabber {
 }
 
 impl Grabber {
-    /// 取最新一帧。full：连原画面一起留着（同时保证一定给一帧）
-    pub fn next(&mut self, hwnd: Option<isize>, rect: ScreenRect, full: bool) -> Got {
+    /// 取最新一帧。full：连原画面一起留着（同时保证一定给一帧）；mouse：顺便留下鼠标附近的彩色画面
+    pub fn next(&mut self, hwnd: Option<isize>, rect: ScreenRect, full: bool, mouse: Option<(f64, f64)>) -> Got {
         #[cfg(windows)]
         if let Some(h) = hwnd.filter(|_| supported()) {
             if self.win.as_ref().is_some_and(|w| w.hwnd != h || w.dead()) {
@@ -61,7 +69,7 @@ impl Grabber {
                 }
             }
             if let Some(w) = self.win.as_mut() {
-                match w.next(rect, full) {
+                match w.next(rect, full, mouse) {
                     Ok(Some(s)) => return Got::New(s),
                     Ok(None) => return Got::Same,
                     Err(_) => {
@@ -73,7 +81,7 @@ impl Grabber {
         }
         #[cfg(not(windows))]
         let _ = hwnd;
-        screen(rect).map_or(Got::Fail, Got::New)
+        screen(rect, mouse).map_or(Got::Fail, Got::New)
     }
     /// 不看的时候关掉，不占显卡
     pub fn close(&mut self) {
@@ -91,12 +99,13 @@ impl Grabber {
     }
 }
 
-fn screen(rect: ScreenRect) -> Option<Shot> {
+fn screen(rect: ScreenRect, mouse: Option<(f64, f64)>) -> Option<Shot> {
     let at = Instant::now();
     let px = capture::capture_region_bgra(rect).ok()?;
     let (w, h) = (rect.width as usize, rect.height as usize);
     let (g, s) = Gray::from_pixels(&px, w * 4, w, h, WORK_H, BGR);
-    Some(Shot { px: Some(Arc::new(Pixels(px))), w, h, g, s, at })
+    let near = cut(&px, w * 4, w, h, s, mouse);
+    Some(Shot { px: Some(Arc::new(Pixels(px))), w, h, g, s, near, at })
 }
 
 #[cfg(windows)]
@@ -211,7 +220,7 @@ mod wgc {
         }
 
         /// 等到下一帧（最多几十毫秒）；画面没动静时返回 None，要求 full 时用上一帧
-        pub fn next(&mut self, rect: ScreenRect, full: bool) -> Result<Option<Shot>> {
+        pub fn next(&mut self, rect: ScreenRect, full: bool, mouse: Option<(f64, f64)>) -> Result<Option<Shot>> {
             let mut frame = self.newest();
             if frame.is_none() {
                 let limit = Duration::from_millis(if self.have { 40 } else { 400 });
@@ -228,7 +237,7 @@ mod wgc {
                 None if !full => return Ok(None),
                 None => {}
             }
-            self.read(rect, full)
+            self.read(rect, full, mouse)
         }
 
         fn newest(&mut self) -> Option<Direct3D11CaptureFrame> {
@@ -283,7 +292,7 @@ mod wgc {
             }
         }
 
-        fn read(&self, rect: ScreenRect, full: bool) -> Result<Option<Shot>> {
+        fn read(&self, rect: ScreenRect, full: bool, mouse: Option<(f64, f64)>) -> Result<Option<Shot>> {
             let Some((tex, tw, th)) = &self.copy else { return Ok(None) };
             let (w, h) = (rect.width as usize, rect.height as usize);
             unsafe {
@@ -303,6 +312,7 @@ mod wgc {
                 let all = std::slice::from_raw_parts(m.pData as *const u8, stride * *th as usize);
                 let px = &all[y * stride + x * 4..];
                 let (g, s) = Gray::from_pixels(px, stride, w, h, WORK_H, BGR);
+                let near = cut(px, stride, w, h, s, mouse);
                 let keep = full.then(|| {
                     let mut v = Vec::with_capacity(w * h * 4);
                     for r in 0..h {
@@ -311,7 +321,7 @@ mod wgc {
                     Arc::new(Pixels(v))
                 });
                 self.ctx.Unmap(tex, 0);
-                Ok(Some(Shot { px: keep, w, h, g, s, at: self.last_at }))
+                Ok(Some(Shot { px: keep, w, h, g, s, near, at: self.last_at }))
             }
         }
     }

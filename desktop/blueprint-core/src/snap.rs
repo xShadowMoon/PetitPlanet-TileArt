@@ -2,6 +2,7 @@
 
 use crate::geom::{is_hud, solve5, Camera, H3};
 use crate::img::Gray;
+use crate::mark::Mark;
 
 /// 识别时统一缩到的画面高度
 pub const WORK_H: usize = 720;
@@ -250,10 +251,18 @@ fn same_grid(a: &Camera, b: &Camera, w: f64, h: f64) -> bool {
     f(u.0 - v.0) < 0.2 && f(u.1 - v.1) < 0.2
 }
 
+/// 是不是同一个镜头看出去的（朝向、俯角一样，不管远近）
+fn same_way(a: &Camera, b: &Camera) -> bool {
+    let q = std::f64::consts::FRAC_PI_2;
+    let d = (a.yaw - b.yaw).rem_euclid(q);
+    d.min(q - d) < 0.035 && (a.pitch - b.pitch).abs() < 0.14
+}
+
 /// 依次在几个位置找网格（游戏只在光标附近显示白线），没把握就返回 None，不硬贴。
 ///
 /// 铺了砖以后，花砖会拼出斜着的菱形，单看一小块很像格子。所以几个位置的候选要放在一起，
 /// 看整个画面更支持哪一套，领先得多才提前收工。`hint` 是现在蓝图摆着的位置，也一起参加比较。
+/// `foci` 的第一个最要紧，鼠标指着地面时就放鼠标。
 pub fn detect_any(g: &Gray, e: &Edges, foci: &[(f64, f64)], hint: Option<Camera>) -> Option<Snap> {
     let (w, h) = (g.w as f64, g.h as f64);
     let sm = g.blur5();
@@ -265,16 +274,22 @@ pub fn detect_any(g: &Gray, e: &Edges, foci: &[(f64, f64)], hint: Option<Camera>
         Some((b.0, b.1, other))
     };
     // 几个位置同时算，省时间
-    let each = |part: &[(f64, f64)], job: &(dyn Fn((f64, f64)) -> Vec<Snap> + Sync)| -> Vec<(Snap, f64)> {
+    let each = |part: &[(f64, f64)], job: &(dyn Fn((f64, f64)) -> Vec<Snap> + Sync)| -> Vec<Vec<(Snap, f64)>> {
         std::thread::scope(|sc| {
             let run: Vec<_> = part.iter().map(|f| sc.spawn(move || job(*f).into_iter().map(|s| (s, evidence(e, &s.cam))).collect::<Vec<_>>())).collect();
-            run.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+            run.into_iter().map(|t| t.join().unwrap_or_default()).collect()
         })
     };
     // 地上没铺砖：光标附近的细线清清楚楚就够了
     let clear = |lines: &Option<Snap>, all: &[(Snap, f64)]| lines.is_some_and(|s| s.sure > 0.6) && all.iter().all(|c| c.1 < RICH);
-    for part in foci.chunks(3) {
-        for c in each(part, &|f| detect_lines(g, f, None).into_iter().collect()) {
+    // 第一个位置自己看得清的线
+    let mut here: Option<Snap> = None;
+    for (i, part) in foci.chunks(3).enumerate() {
+        let got = each(part, &|f| detect_lines(g, f, None).into_iter().collect());
+        if i == 0 {
+            here = got[0].first().map(|c| c.0).filter(|s| s.sure > 0.6);
+        }
+        for c in got.into_iter().flatten() {
             if lines.map_or(true, |b| c.0.sure > b.sure) {
                 lines = Some(c.0);
             }
@@ -284,6 +299,7 @@ pub fn detect_any(g: &Gray, e: &Edges, foci: &[(f64, f64)], hint: Option<Camera>
             break;
         }
     }
+    lines = here.or(lines);
     if let Some(c) = hint {
         let at = c.h3(w, h).inv().map_or((0.0, 0.0), |i| i.at(foci[0].0, foci[0].1));
         let s = refine(e, c, &Region::around(at, 8), 0.05);
@@ -294,12 +310,16 @@ pub fn detect_any(g: &Gray, e: &Edges, foci: &[(f64, f64)], hint: Option<Camera>
     for part in foci[..few.min(foci.len())].chunks(3) {
         all.extend(each(part, &|f| {
             find(&sm, e, f, None, &WIDE).into_iter().map(|s| Snap { sure: support(e, &s.cam, f, 3), ..s }).collect()
-        }));
+        }).into_iter().flatten());
         if top(&all).is_some_and(|t| t.1 > RICH * 1.6 && t.2 < t.1 * 0.7) {
             break;
         }
     }
     if let Some((s, ev, other)) = top(&all) {
+        // 高低两层地面的格子朝向一样、大小差一截。整个画面更支持的那套可能在另一层，要铺的是眼前这层
+        if let Some(l) = here.filter(|l| ev > RICH && evidence(e, &l.cam) > ev * 0.2 && !same_grid(&l.cam, &s.cam, w, h) && same_way(&l.cam, &s.cam)) {
+            return Some(l);
+        }
         if ev > RICH && other < ev * 0.92 {
             let cam = polish_wide(g, e, s.cam, ev);
             return Some(Snap { cam, score: s.score.max(1.0), sure: s.sure.max(0.7) });
@@ -311,6 +331,33 @@ pub fn detect_any(g: &Gray, e: &Edges, foci: &[(f64, f64)], hint: Option<Camera>
         (Some(a), _) => Some(a),
         (None, b) => b,
     }
+}
+
+/// 从光标方框出发：顺着它把旁边看得见的网格线也贴上；没有线可看、但铺了一大片砖，就用整个画面修准。
+/// 方框错不了，别的线和它对不上就不用。sure 为 0 表示只有方框，没有别的线作证，远处可能差一点。
+pub fn from_marks(g: &Gray, e: &Edges, marks: &[Mark], at: (f64, f64)) -> Option<Snap> {
+    let (w, h) = (g.w as f64, g.h as f64);
+    let first = marks.first()?;
+    let tl = Edges::new(&thin_lines(g, at));
+    let line = |m: &Mark| {
+        // 方框有一边被花草挡住时自己会偏一点；线很清楚就信线
+        fit_lines(g, &tl, m.cam, at).filter(|s| m.off(&s.cam, w, h) < if s.sure > 0.65 && m.strong() { 0.25 } else { 0.1 })
+    };
+    if !first.strong() {
+        return marks.iter().filter_map(line).max_by(|a, b| a.sure.total_cmp(&b.sure)).filter(|s| s.sure > 0.6);
+    }
+    let sure = || marks.iter().filter(|m| m.strong());
+    if let Some(s) = sure().find_map(line) {
+        return Some(s);
+    }
+    let ev = evidence(e, &first.cam);
+    if ev > RICH {
+        let c = polish_wide(g, e, first.cam, ev);
+        if first.off(&c, w, h) < 0.12 {
+            return Some(Snap { cam: c, score: 1.0, sure: 0.7 });
+        }
+    }
+    Some(Snap { cam: first.cam, score: 1.0, sure: 0.0 })
 }
 
 /// 用整个画面里看得见的砖边把镜头再修准。修完证据变少就不要。
@@ -434,7 +481,7 @@ pub fn detect_lines(g: &Gray, focus: (f64, f64), yaw_hint: Option<f64>) -> Optio
 pub fn fit_lines(g: &Gray, tl: &Edges, cam: Camera, focus: (f64, f64)) -> Option<Snap> {
     let (cam, n, err) = polish(g, cam, focus);
     let sure = support(tl, &cam, focus, 2).min(support(tl, &cam, focus, 3) + 0.12);
-    (n >= 14 && err < 0.4 && sure >= MIN_SURE && cam.dist > 17.0 && cam.dist < 75.0).then_some(Snap { cam, score: 1.0, sure })
+    (n >= 14 && err < 0.4 && sure >= MIN_SURE && RANGE.contains(&cam.dist)).then_some(Snap { cam, score: 1.0, sure })
 }
 
 /// 在 focus 附近的一大块地面里找格子或砖缝，返回几个精修过的候选
@@ -478,7 +525,7 @@ fn find(sm: &Gray, e: &Edges, focus: (f64, f64), yaw_hint: Option<f64>, win: &Wi
                 })
             })
             .collect();
-        hs.into_iter().filter_map(|h| h.join().ok()).filter(|s| s.cam.dist > 17.0 && s.cam.dist < 75.0).collect()
+        hs.into_iter().filter_map(|h| h.join().ok()).filter(|s| RANGE.contains(&s.cam.dist)).collect()
     })
 }
 
@@ -655,6 +702,10 @@ pub fn evidence(e: &Edges, cam: &Camera) -> f64 {
     if cam.dist > FARTHEST * 1.06 { v * 0.3 } else { v }
 }
 
+/// 镜头能拉到的最近和最远（实机录像里 18.4~35.6，越平视越远）。
+/// 最近时的半格线算出来是 36.9，刚好出界，不会再被当成一格
+const RANGE: std::ops::Range<f64> = 17.9..36.3;
+
 /// 有多少段格线真的看得见（横竖两个方向里较差的那个）。认错的格子往往只有一两条线碰巧压在花纹、台阶边上。
 pub fn support(e: &Edges, cam: &Camera, focus: (f64, f64), r: i32) -> f64 {
     let hm = cam.h3(e.w as f64, e.h as f64);
@@ -695,7 +746,7 @@ pub fn support(e: &Edges, cam: &Camera, focus: (f64, f64), r: i32) -> f64 {
 /// 游戏在整格线之间还画了较淡的半格线，避免把半格认成一格
 fn fix_half(e: &Edges, s: Snap, focus: (f64, f64)) -> Snap {
     let (w, h) = (e.w as f64, e.h as f64);
-    if s.cam.dist < 38.0 {
+    if s.cam.dist < RANGE.end {
         return s;
     }
     let mut best = s;
@@ -709,7 +760,7 @@ fn fix_half(e: &Edges, s: Snap, focus: (f64, f64)) -> Snap {
         let (mid, _) = lattice(e, &hm, &rg, (0.5, 0.5), 1);
         if on - mid > top {
             top = on - mid;
-            // 半格线明显更淡，或者按半格算镜头远得不合理
+            // 半格线明显更淡，或者按半格算镜头远得不合理。两种线一样清楚的多半是花砖拼的斜菱形，留着原样，后面会因为太远被筛掉
             if on > mid * 1.22 || s.cam.dist > 48.0 {
                 best = Snap { cam: c, ..s };
             }

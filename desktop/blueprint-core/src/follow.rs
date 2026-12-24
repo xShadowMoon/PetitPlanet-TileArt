@@ -5,6 +5,7 @@
 
 use crate::geom::{is_hud, solve5, Camera, H3};
 use crate::img::Gray;
+use crate::pins::Pins;
 use crate::track::{match_frames, moved, Focus, Follow, Frame};
 
 const LEVELS: usize = 4;
@@ -278,6 +279,8 @@ pub struct Follower {
     /// 蓝图格子 -> 跟随用的地面坐标（挪动、旋转蓝图只改它；手动拖四角留下的小变形也记在这里）
     fix: Option<H3>,
     last: Option<Frame>,
+    /// 最近凭方框量过的格点，用来把位置越修越准
+    pub pins: Pins,
     pub lost_frames: u32,
     pub fit: Fit,
     size: (f64, f64),
@@ -316,6 +319,17 @@ impl Follower {
     /// 蓝图在格子里挪动、旋转（c 右乘）
     pub fn shift(&mut self, c: &H3) {
         self.fix = self.fix.map(|f| f.mul(c).normalized());
+        self.pins.shift(c);
+    }
+    /// 位置修正（m 右乘）。修得多就以当前画面重新记，镜头的角度才跟着对；修得少接着用记住的画面
+    pub fn correct(&mut self, g: &Gray, m: &H3, much: bool) {
+        let mut pins = std::mem::take(&mut self.pins);
+        pins.fixed(m);
+        self.fix = self.fix.map(|f| f.mul(m).normalized());
+        if let Some(h) = self.pose().filter(|_| much) {
+            self.anchor(g, h);
+        }
+        self.pins = pins;
     }
     fn area(&self, a: Area) -> Area {
         let Some(f) = self.fix else { return a };
@@ -323,8 +337,8 @@ impl Follower {
         let m = |v: fn(f64, f64) -> f64, k: fn(&(f64, f64)) -> f64| q.iter().map(k).reduce(v).unwrap_or(0.0);
         (m(f64::min, |p| p.0), m(f64::min, |p| p.1), m(f64::max, |p| p.0), m(f64::max, |p| p.1))
     }
-    /// 记住的画面里，和 cam 看到的最像的一张；没有够像的就返回 None
-    fn nearest(&self, cam: &Camera) -> Option<usize> {
+    /// 记住的画面里，和 cam 看到的最像的一张，和差多远（0 一样，1 刚好不能用）；没有够像的就返回 None
+    fn nearest(&self, cam: &Camera) -> Option<(usize, f64)> {
         let score = |k: &Key| {
             let z = (k.cam.dist / cam.dist).ln().abs() / 0.30;
             let t = (k.cam.tx - cam.tx).hypot(k.cam.ty - cam.ty) / (cam.dist * 0.30);
@@ -333,7 +347,7 @@ impl Follower {
             z.max(t).max(y).max(p)
         };
         let (i, s) = self.keys.iter().enumerate().map(|(i, k)| (i, score(k))).min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (s < 1.0).then_some(i)
+        (s < 1.0).then_some((i, s))
     }
 
     /// 喂一帧。`area` 是蓝图占的格子范围。
@@ -381,10 +395,11 @@ impl Follower {
             self.vel[i] = if was_lost { 0.0 } else { b[i] - a[i] };
         }
         self.cam = Some(c);
-        // 换到更像的那张画面；都不像就记一张新的（只在证据足时记，免得记错）
+        // 换到更像的那张画面；都不像就记一张新的（只在证据足时记，免得记错）。
+        // 树、房子多的地方，转一点角度就对不上一大半，要趁还对得准时早点记
         match self.nearest(&c) {
-            Some(i) => self.cur = i,
-            None if fit.ok > 0.5 && fit.n >= 40 => {
+            Some((i, s)) if i != self.cur || s < 0.3 || fit.ok > 0.55 => self.cur = i,
+            _ if fit.ok > 0.5 && fit.n >= 40 => {
                 if let Some(k) = Key::new(&p, c) {
                     if self.keys.len() >= MAX_KEYS {
                         // 第一张是对齐时的，永远留着
@@ -394,8 +409,11 @@ impl Follower {
                     self.cur = self.keys.len() - 1;
                 }
             }
+            Some((i, _)) => self.cur = i,
             None => {}
         }
+        // 六格外大约挪了多少格
+        self.pins.went((b[3] - a[3]).hypot(b[4] - a[4]) + 6.0 * ((b[0] - a[0]).abs() + (b[1] - a[1]).abs() + (b[2] / a[2]).ln().abs()));
         let still = a.iter().zip(&b).zip([2e-4, 2e-4, 4e-3, 6e-3, 6e-3]).all(|((x, y), t)| (x - y).abs() < t);
         (if still && !was_lost { Follow::Still } else { Follow::Moved }, self.pose())
     }

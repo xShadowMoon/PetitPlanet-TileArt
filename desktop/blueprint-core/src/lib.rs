@@ -2,6 +2,8 @@ pub mod follow;
 pub mod geom;
 pub mod img;
 pub mod locate;
+pub mod mark;
+pub mod pins;
 mod real;
 pub mod snap;
 pub mod track;
