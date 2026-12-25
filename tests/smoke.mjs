@@ -430,5 +430,32 @@ try {
 
   for (const v of ['orig', 'pix', 'tile', 'plan']) { await click(`[data-v=${v}]`); assert.ok(await b.ev(`return document.getElementById('cv').width`) > 0); }
   ok('四个视图');
+  // 工程里带的颜色和设置只算那份工程的：换张图、关掉重开，都还是自己平时的
+  const home = async () => { await b.send('Page.navigate', {url: pathToFileURL(at('../index.html')).href}); await b.wait(1200); };
+  const saved = () => b.ev(`return [localStorage.getItem('pt_custom'), localStorage.getItem('pt_pal')]`);
+  const now = async () => ({ ...await cfg(), list: await b.ev(`return document.getElementById('list').innerText + document.getElementById('custList').innerText + document.querySelector('#groundBtns .on').dataset.gr`) });
+  const addColor = async name => { await b.ev(`document.getElementById('customFold').open = true; document.getElementById('custName').value = '${name}'; document.getElementById('custCol').value = '#ff3366'`); await click('#addCust'); };
+  const layers = id => [0, 1, 2].map(i => ({ id: id + i, name: `第${i + 1}层`, rgb: [90 + i * 60, 150, 200 - i * 60], style: 'block' }));
+  const openProj = async () => { await b.ev(`
+    const custom = ${JSON.stringify(layers('lay-'))}, img = document.getElementById('sampleImg').textContent.trim();
+    const dt = new DataTransfer(); dt.items.add(new File([JSON.stringify({ img, w: 20, h: 20, k: 24, matMode: 'mix', groundKey: 'snow', custom, on: custom.map(c => c.id) })], 'p.json'));
+    const inp = document.getElementById('projFile'); inp.files = dt.files; inp.dispatchEvent(new Event('change'));`); await b.wait(1200); };
+  await home(); await click('#addGacha'); await addColor('我的颜色');
+  await b.upload('#file', at('sample.png')); await b.wait(1500);
+  const usual = await now(), kept = await saved(); assert.match(usual.list, /我的颜色/);
+  await openProj(); const inProj = await now();
+  assert.match(inProj.list, /第2层[^]*snow$/); assert.doesNotMatch(inProj.list, /路 ×|我的颜色/); assert.equal(inProj.long, 20);
+  assert.deepEqual(await saved(), kept, '打开工程不该改掉自己存的材料');
+  await addColor('新加的'); assert.match((await saved())[0], /我的颜色.*新加的/); assert.doesNotMatch((await saved())[0], /第.层/);
+  await b.ev(`document.querySelector('#custList .cust-item:last-child [data-del]').click()`); await b.wait(400); assert.deepEqual(await saved(), kept);
+  await b.upload('#file', at('sample.png')); await b.wait(1500); assert.deepEqual(await now(), usual);
+  await home(); await b.upload('#file', at('sample.png')); await b.wait(1500); assert.deepEqual(await now(), usual);
+  // 旧版读过「地形蓝图」以后，存下来的全是「第几层」：打开就自己清掉，用回默认的免费路面
+  await b.ev(`localStorage.clear()`); await home(); await b.upload('#file', at('sample.png')); await b.wait(1500); const fresh = await now();
+  await b.ev(`const c = ${JSON.stringify(layers('terr-L'))}; localStorage.setItem('pt_custom', JSON.stringify(c)); localStorage.setItem('pt_pal', JSON.stringify(c.map(x => x.id)))`);
+  await home(); await b.upload('#file', at('sample.png')); await b.wait(1500); assert.deepEqual(await now(), fresh); assert.match(fresh.list, /路 ×/);
+  assert.doesNotMatch((await saved()).join(), /terr-/); assert.match((await saved())[1], /path-/);
+  ok('打开别人的工程不会换掉自己平时用的材料，旧版留下的「第几层」会自己清掉');
+
   assert.deepEqual(b.errors, []); ok('没有脚本错误');
 } finally { await b.close(); }

@@ -951,7 +951,8 @@ function loadCustomList() {
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
-    return arr.filter(x => x && typeof x.id === 'string' && typeof x.name === 'string' && Array.isArray(x.rgb) && x.rgb.length === 3)
+    // terr- 开头的是「地形蓝图」那份工程带来的「第几层」，以前读过就会一直留着，拿它们画不了地砖画
+    return arr.filter(x => x && typeof x.id === 'string' && !x.id.startsWith('terr-') && typeof x.name === 'string' && Array.isArray(x.rgb) && x.rgb.length === 3)
       .map(x => ({ id: x.id, name: x.name.slice(0, 16), rgb: x.rgb.map(Number), style: x.style === 'block' ? 'block' : 'flower' }));
   } catch { return []; }
 }
@@ -964,7 +965,7 @@ function buildCustomEntry(item) {
   };
 }
 CUSTOM.forEach(item => PAL.push(buildCustomEntry(item)));
-const saveCustom = () => lsSet('pt_custom', JSON.stringify(CUSTOM));
+const saveCustom = () => { if (!S.own) lsSet('pt_custom', JSON.stringify(CUSTOM)); };
 
 const isValidPalId = id => PAL.some(p => p.id === id && p.kind !== 'grass');
 const freeRoads = () => new Set(PAL.filter(p => p.kind === 'road' && !p.gacha).map(p => p.id));
@@ -977,7 +978,8 @@ function loadSavedSet(key, fallbackFn, allowFn) {
     if (!raw) return fallbackFn();
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return fallbackFn();
-    return new Set(arr.filter(id => allowFn(id)));
+    const on = arr.filter(id => allowFn(id));
+    return on.length || !arr.length ? new Set(on) : fallbackFn();
   } catch { return fallbackFn(); }
 }
 const isRoadOrPrintId = id => BASE_PAL.some(p => p.id === id && p.kind !== 'grass');
@@ -1001,24 +1003,48 @@ const S = {
   lineStyle: 'road', fieldCorner: 'arc', fieldBase: 'solid',
   lineTile: 'path-urban-asphalt', lineFill: 'grass', fieldFloor: 'path-urban-asphalt',
   lineKey: null, lineBase: null, lineMask: null, overlay: null,
-  tuneBefore: null, tuneAuto: null, tuneKeep: {}
+  tuneBefore: null, tuneAuto: null, tuneKeep: {},
+  own: null // 开着工程时，这里放自己平时用的材料和设置
 };
 S.on = new Set(S.roadOn);
 
 function savePal() {
-  if (S.matMode === 'road') {
-    S.roadOn = new Set([...S.on].filter(id => !isFlowerId(id)));
-    lsSet('pt_pal', JSON.stringify([...S.roadOn]));
-  } else if (S.matMode === 'flower') {
-    S.flowerOn = new Set([...S.on].filter(isFlowerId));
-    lsSet('pt_fl_pal', JSON.stringify([...S.flowerOn]));
-  } else {
-    S.roadOn = new Set([...S.on].filter(id => !isFlowerId(id)));
-    S.flowerOn = new Set([...S.on].filter(isFlowerId));
-    lsSet('pt_pal', JSON.stringify([...S.roadOn]));
-    lsSet('pt_fl_pal', JSON.stringify([...S.flowerOn]));
-  }
+  const road = S.matMode !== 'flower', flower = S.matMode !== 'road';
+  if (road) S.roadOn = new Set([...S.on].filter(id => !isFlowerId(id)));
+  if (flower) S.flowerOn = new Set([...S.on].filter(isFlowerId));
+  if (S.own) return; // 开着工程时选的，只算这份工程的
+  if (road) lsSet('pt_pal', JSON.stringify([...S.roadOn]));
+  if (flower) lsSet('pt_fl_pal', JSON.stringify([...S.flowerOn]));
 }
+if ((lsGet('pt_custom') || '').includes('"terr-')) { saveCustom(); savePal(); } // 存着的也清掉，换回旧版就不会再冒出来
+
+// ---- 打开工程时，材料和设置照工程里的来；换一张新图片，就换回自己平时用的 ----
+const OWN_CHK = ['outline', 'smallOpt'], OWN_S = ['matMode', 'fieldCorner', 'fieldBase', 'lineTile', 'lineFill', 'fieldFloor', 'tuneAuto', 'tuneKeep'];
+function enterProject() {
+  if (S.own) return;
+  const o = { custom: CUSTOM.map(c => ({ ...c })), on: new Set(S.on), roadOn: new Set(S.roadOn), flowerOn: new Set(S.flowerOn), ground: [S.groundKey, S.groundRgb.slice()], tune: readTune(), chk: {}, s: {} };
+  OWN_CHK.forEach(id => { o.chk[id] = $(id).checked; });
+  OWN_S.forEach(k => { o.s[k] = S[k]; });
+  S.own = o;
+}
+function leaveProject() {
+  const o = S.own; if (!o) return;
+  S.own = null;
+  CUSTOM.splice(0, CUSTOM.length, ...o.custom);
+  rebuildCustomPal();
+  Object.assign(S, o.s, { on: o.on, roadOn: o.roadOn, flowerOn: o.flowerOn });
+  OWN_CHK.forEach(id => { $(id).checked = o.chk[id]; });
+  setGround(...o.ground, true);
+  writeTune(o.tune);
+}
+/** 开着工程时自己动手加、改、删的颜色，也算自己的，要存下来 */
+function alsoOwn(change) {
+  const o = S.own; if (!o) return;
+  change(o);
+  lsSet('pt_custom', JSON.stringify(o.custom));
+  lsSet('pt_pal', JSON.stringify([...o.roadOn]));
+}
+const dropOwn = ids => alsoOwn(o => { o.custom = o.custom.filter(c => !ids.includes(c.id)); ids.forEach(id => { o.on.delete(id); o.roadOn.delete(id); }); });
 
 const TEX = {};
 let texTimer;
@@ -1165,6 +1191,7 @@ $('addCust').onclick = () => {
   const style = $('custStyle').value === 'block' ? 'block' : 'flower';
   const id = 'cust-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 5);
   CUSTOM.push({ id, name, rgb, style });
+  alsoOwn(o => { o.custom.push({ id, name, rgb, style }); o.on.add(id); o.roadOn.add(id); });
   saveCustom();
   rebuildCustomPal();
   S.on.add(id);
@@ -1179,6 +1206,7 @@ $('custList').addEventListener('input', e => {
   const row = e.target.closest('[data-cid]'); if (!row) return;
   const item = CUSTOM.find(c => c.id === row.dataset.cid); if (!item) return;
   item.rgb = hexRgb(e.target.value);
+  alsoOwn(o => { const c = o.custom.find(c => c.id === item.id); if (c) c.rgb = item.rgb.slice(); });
   saveCustom();
   rebuildCustomPal();
   refreshPalettePickers();
@@ -1191,6 +1219,7 @@ $('custList').addEventListener('click', e => {
   if (idx < 0) return;
   CUSTOM.splice(idx, 1);
   S.on.delete(id); S.roadOn.delete(id);
+  dropOwn([id]);
   saveCustom();
   rebuildCustomPal();
   savePal();
@@ -1205,6 +1234,7 @@ $('onlyCust').onclick = () => {
 $('clearCust').onclick = () => {
   if (!CUSTOM.length) return;
   CUSTOM.forEach(c => { S.on.delete(c.id); S.roadOn.delete(c.id); });
+  dropOwn(CUSTOM.map(c => c.id));
   CUSTOM.length = 0;
   saveCustom();
   rebuildCustomPal();
@@ -1214,7 +1244,7 @@ $('clearCust').onclick = () => {
 };
 
 // ---- 空地背景切换（草地 / 雪地 / 沙滩 / 泥土 / 自定义）----
-function setGround(key, customRgb) {
+function setGround(key, customRgb, quiet) {
   S.groundKey = key;
   const preset = GROUNDS[key];
   const rgb = preset ? preset.rgb.slice() : (customRgb ? customRgb.slice() : ORIG_GRASS_RGB.slice());
@@ -1232,7 +1262,7 @@ function setGround(key, customRgb) {
   [...$('groundBtns').querySelectorAll('button[data-gr]')].forEach(b => b.classList.toggle('on', b.dataset.gr === key));
   $('groundCol').value = rgbHex(rgb);
   refreshPalettePickers();
-  run();
+  if (!quiet) run();
 }
 $('groundBtns').addEventListener('click', e => {
   const b = e.target.closest('button[data-gr]'); if (!b) return;
@@ -1782,6 +1812,7 @@ function loadImageUrl(url, revokeAfter, onDone, onFail) {
     $('workspace').classList.remove('is-empty');
     if (onDone) { showAutoBar(''); onDone(im); }
     else {
+      leaveProject();
       S.tuneBefore = readTune();
       resetAdjState();
       const auto = $('autoCrop').checked ? detectSubjectCrop(im, false) : null;
@@ -4306,6 +4337,7 @@ $('projFile').onchange = async e => {
   try {
     const proj = JSON.parse(await f.text());
     if (!proj || typeof proj.img !== 'string' || !proj.img.startsWith('data:image/')) throw new Error('无效工程文件');
+    enterProject();
     $('w').value = Math.max(1, Math.min(MAX_DIM, proj.w | 0 || 48));
     $('h').value = Math.max(1, Math.min(MAX_DIM, proj.h | 0 || 48));
     $('k').value = proj.k ?? 10; $('kv').textContent = $('k').value;
