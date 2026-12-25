@@ -25,7 +25,7 @@
   </div>
   <div class="hdr-acts">
    <button type="button" class="hdr-btn hdr-desk" id="hdrOverlayBtn" hidden title="将当前作品投射为游戏内半透明蓝图悬浮窗">🪟 游戏蓝图</button>
-<!--site-->   <button type="button" class="hdr-btn web-only" data-demo title="看看电脑版怎么把蓝图铺在游戏地面上">电脑版</button>
+<!--site-->   <a class="hdr-btn web-only" href="https://xshadowmoon.github.io/" title="返回 xShadowMoon 作品集">作品集</a>
    <a class="hdr-btn web-only" href="https://github.com/xShadowMoon/PetitPlanet-TileArt" target="_blank" rel="noopener">GitHub</a><!--/site-->
 <!--toy   <button type="button" class="hdr-btn web-only" data-demo>蓝图试玩</button> toy-->
    <button type="button" class="hdr-btn" id="hdrLoadProj" title="读取之前保存的 .json 工程">读取工程</button>
@@ -52,7 +52,7 @@
   </div>
   <label class="drop hero-drop" id="drop" for="file" tabindex="0" role="button" aria-label="上传图片">
    <span class="hero-cta">选择图片</span>
-   <small>也可直接拖拽图片到这里，或按 Ctrl+V 粘贴</small>
+   <small>点击或拖拽图片到这里<span class="desk-hint">，也可按 Ctrl+V 粘贴</span></small>
   </label>
   <button type="button" class="resume-btn" id="resumeOverlayBtn" hidden></button>
   <p class="up-msg" id="upMsg" hidden></p>
@@ -63,12 +63,12 @@
  </div>
 <!--site--> <section class="desk-card web-only" aria-labelledby="deskTitle">
   <h3 id="deskTitle">电脑版：蓝图直接铺在游戏地面上</h3>
-  <p>自动贴住格子，跟着镜头走；铺对打勾，铺错画红框。</p>
+  <p>自动贴住格子，跟着镜头走；铺对打勾，铺错标红。</p>
   <div class="desk-acts">
-   <button type="button" data-demo>先在网页上试试</button>
+   <button type="button" data-demo>预览悬浮蓝图</button>
    <a class="btn-dl" data-dl href="https://github.com/xShadowMoon/PetitPlanet-TileArt/releases/latest">下载 Windows 版</a>
   </div>
-  <small>免费开源，约 10 MB，不用安装。只看屏幕画面，不读内存、不改游戏。<a href="https://github.com/xShadowMoon/PetitPlanet-TileArt" target="_blank" rel="noopener">在 GitHub 查看源码</a></small>
+  <small>免费开源，约 10 MB，免安装 · 仅识别画面，不读内存、不改游戏</small>
  </section><!--/site-->
 <!--toy <section class="desk-card" aria-labelledby="deskTitle">
   <h3 id="deskTitle">试试照着蓝图铺</h3>
