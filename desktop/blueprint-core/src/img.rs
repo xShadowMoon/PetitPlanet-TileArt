@@ -112,13 +112,9 @@ impl Gray {
     }
 }
 
-/// sRGB [0..255] -> CIELAB (D65)
-pub fn rgb_to_lab(rgb: [f32; 3]) -> [f32; 3] {
-    let lin = |c: f32| {
-        let v = (c / 255.0).clamp(0.0, 1.0);
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
-    let (r, g, b) = (lin(rgb[0]), lin(rgb[1]), lin(rgb[2]));
+/// 线性 RGB [0..1] -> CIELAB（D65）
+pub fn lin_to_lab(c: [f32; 3]) -> [f32; 3] {
+    let [r, g, b] = c.map(|v| v.clamp(0.0, 1.0));
     let x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
     let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b;
     let z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;

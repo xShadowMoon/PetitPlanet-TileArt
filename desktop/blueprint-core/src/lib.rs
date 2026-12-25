@@ -3,6 +3,7 @@ pub mod geom;
 pub mod img;
 pub mod locate;
 pub mod mark;
+mod motif;
 pub mod pins;
 mod real;
 pub mod snap;

@@ -59,8 +59,16 @@ fn in_game(c: [f64; 3]) -> [f64; 3] {
     [0, 1, 2].map(|i| 255.0 * (((c[i] / 255.0).powf(2.2) * k[i].0 + k[i].1) * 0.7).min(1.0).powf(1.0 / 2.2))
 }
 
-/// 画一帧：草地带细碎斑点和白色网格线，laid 决定每格实际铺了什么
+/// 画一帧，laid 决定每格实际铺了什么
 fn render(cam: &H3, laid: &dyn Fn(i64, i64) -> i32) -> Vec<u8> {
+    render_road(cam, &|gx, gy| {
+        let k = laid(gx.floor() as i64, gy.floor() as i64);
+        (k >= 0).then(|| in_game(tile(k as usize, gx - gx.floor(), gy - gy.floor())))
+    })
+}
+
+/// 画一帧：草地带细碎斑点和白色网格线，road 决定每一点露出什么砖面
+fn render_road(cam: &H3, road: &dyn Fn(f64, f64) -> Option<[f64; 3]>) -> Vec<u8> {
     let inv = cam.inv().unwrap();
     let mut out = vec![255u8; W * H * 4];
     for y in 0..H {
@@ -68,11 +76,9 @@ fn render(cam: &H3, laid: &dyn Fn(i64, i64) -> i32) -> Vec<u8> {
             let mut c = [0.0; 3];
             for (dx, dy) in [(0.25, 0.25), (0.75, 0.75)] {
                 let (gx, gy) = inv.at(x as f64 + dx, y as f64 + dy);
-                let (cx, cy) = (gx.floor(), gy.floor());
-                let (u, v) = (gx - cx, gy - cy);
-                let k = laid(cx as i64, cy as i64);
-                let s = if k >= 0 {
-                    in_game(tile(k as usize, u, v))
+                let (u, v) = (gx - gx.floor(), gy - gy.floor());
+                let s = if let Some(c) = road(gx, gy) {
+                    c
                 } else {
                     let n = 0.86 + 0.28 * noise((gx * 9.0).floor() as i64, (gy * 9.0).floor() as i64);
                     let line = if u.min(v).min(1.0 - u).min(1.0 - v) < 0.025 { 45.0 } else { 0.0 };
@@ -123,6 +129,64 @@ fn finds_errors_and_only_errors() {
             assert_eq!(s, want, "第 {} 排第 {} 格", y + 1, x + 1);
         }
     }
+}
+
+/// 花纹 2.43 格才重复一次：一格里只露出一个角，也要认得出铺了没有、铺没铺错
+fn check_wide_pattern(road: PaletteItem, face: &dyn Fn(f64, f64) -> [f64; 3], laid: &dyn Fn(i64, i64) -> bool, bad: (i64, i64)) {
+    let (w, h) = (13usize, 8usize);
+    let bp = Blueprint { v: 1, w, h, ground_rgb: [120, 170, 80], palette: vec![road, item(3)], cells: (0..w * h).map(|i| (i % w > 9) as i32).collect(), stamps: None, others: vec![] };
+    let cam = cam().h3(W as f64, H as f64);
+    let img = render_road(&cam, &|gx, gy| {
+        let (x, y) = (gx.floor() as i64, gy.floor() as i64);
+        if (x, y) == bad {
+            Some(in_game(tile(3, gx - gx.floor(), gy - gy.floor())))
+        } else {
+            laid(x, y).then(|| face(gx, gy))
+        }
+    });
+    let ck = Checker::new(&bp);
+    let (mut light, mut mem) = (Light::default(), Memory::default());
+    for _ in 0..5 {
+        let mut r = ck.check(&bp, &cam, &img, W, H, 0, bp.h, &mut light, 1.0);
+        mem.merge(&mut r, &bp);
+    }
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            let q = cam.at(x as f64 + 0.5, y as f64 + 0.5);
+            if blueprint_core::geom::is_hud(q.0, q.1, W as f64, H as f64) {
+                continue;
+            }
+            let want = if (x, y) == bad { WRONG } else if laid(x, y) { CORRECT } else { EMPTY };
+            assert_eq!(mem.status[y as usize * w + x as usize], want, "第 {} 排第 {} 格", y + 1, x + 1);
+        }
+    }
+}
+
+/// 有实拍花纹的砖：刚铺下 4 格就要认得
+#[test]
+fn corner_of_a_known_pattern_is_enough() {
+    let photo = include_bytes!("../src/motif.bin");
+    let road = PaletteItem { id: "path-diamond-mosaic-brick".into(), ..item(0) };
+    let face = |gx: f64, gy: f64| {
+        let at = |v: f64| ((v / 2.43).rem_euclid(1.0) * 32.0) as usize % 32;
+        let k = (at(gy + 0.9) * 32 + at(gx + 0.4)) * 3;
+        [0, 1, 2].map(|c| 255.0 * ((photo[k + c] as f64 / 255.0).powf(2.2) * 0.7).powf(1.0 / 2.2))
+    };
+    check_wide_pattern(road, &face, &|x, y| y == 4 && (3..7).contains(&x), (5, 2));
+}
+
+/// 没有实拍花纹的砖：铺了一片以后自己拼出花纹
+#[test]
+fn unknown_pattern_is_learned_from_laid_cells() {
+    // 菱形框里一朵花。图标上整朵花都在一格里，铺在地上要两格多才看得全
+    let flower = |u: f64, v: f64| {
+        let (r, d) = ((u - 0.5).hypot(v - 0.5), (u - 0.5).abs() + (v - 0.5).abs());
+        if r < 0.2 { [235.0, 228.0, 205.0] } else if (d - 0.5).abs() < 0.07 { [104.0, 92.0, 74.0] } else if d > 0.8 { [196.0, 150.0, 96.0] } else { [150.0, 160.0, 92.0] }
+    };
+    let px: Vec<u8> = (0..256).flat_map(|i| flower((i % 16) as f64 / 15.0, (i / 16) as f64 / 15.0).map(|v| v as u8)).collect();
+    let road = PaletteItem { id: "t9".into(), px, rgb: [176, 182, 126], ..item(0) };
+    let face = |gx: f64, gy: f64| in_game(flower((gx / 2.43 + 0.3).rem_euclid(1.0), (gy / 2.43 + 0.1).rem_euclid(1.0)));
+    check_wide_pattern(road, &face, &|x, y| (0..5).contains(&y) && (0..9).contains(&x), (4, 2));
 }
 
 #[test]
