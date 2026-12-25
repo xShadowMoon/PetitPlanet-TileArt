@@ -1,8 +1,9 @@
 //! 雪地上看不见网格线时，靠鼠标那一格的绿框认格子。
-use blueprint_core::geom::{Camera, FOCAL};
+use blueprint_core::geom::{Camera, FOCAL, H3};
 use blueprint_core::img::Gray;
 use blueprint_core::mark::{compare, lift, near, seek, Fits, Mark, Patch, Prior, INSET};
-use blueprint_core::snap::{detect_any, from_marks, Edges, Snap, WORK_H};
+use blueprint_core::terrain::{moor, sight};
+use blueprint_core::snap::{detect_any, detect_lines, from_marks, Edges, Snap, WORK_H};
 
 const W: usize = 1280;
 const H: usize = 720;
@@ -157,5 +158,99 @@ fn box_on_another_layer_is_told_apart() {
                 _ => assert_eq!(f, Fits::Layer(up)),
             }
         }
+    }
+}
+
+/// 改地形：蓝图贴在第 3 层，鼠标指着高高低低的地面，认得出是第几层、哪一格；换一层重新贴，蓝图还在原来的格子上
+#[test]
+fn reads_storeys_under_the_mouse() {
+    let (w, h, base, off) = (W as f64, H as f64, 3, 0.5);
+    let mut n = 0;
+    for (pitch, yaw, dist) in [(55.0f64, 0.07, 27.7), (42.0, -0.5, 31.0), (66.0, 0.3, 24.0)] {
+        // 地砖格子的真实位置；蓝图的地形格和它错开半格
+        let cam = Camera { pitch: pitch.to_radians(), yaw, dist, tx: 83.37, ty: 71.79 };
+        let real = cam.h3(w, h).mul(&H3::translate(-off, -off));
+        // 跟镜头跟久了，蓝图偏了一点
+        let hw = real.mul(&H3::translate(0.06, -0.05));
+        for z in [-3, -1, 0, 1, 2, 4, 6] {
+            let up = lift(&cam, z as f64);
+            let at = (600.0, 330.0);
+            let q = up.h3(w, h).inv().unwrap().at(at.0, at.1);
+            let px = draw(Shot { cam: up, mouse: at, mark: Some((GREEN, 1.0)), line: 0.0 });
+            // 存档说的层数差一两层（刚改过）也认得
+            for want in [z, z - 1] {
+                let s = sight(&patch(&px, at), &hw, off, base, want, false, w, h).unwrap_or_else(|| panic!("俯角 {pitch} 高 {z} 没认出来"));
+                assert_eq!((s.level, s.cell, s.green), (base + z, (q.0.floor(), q.1.floor()), true), "俯角 {pitch} 高 {z}");
+                n += 1;
+            }
+            // 只看到红框：不能放，底下可能不平
+            let red = draw(Shot { cam: up, mouse: at, mark: Some((RED, 1.0)), line: 0.0 });
+            assert!(sight(&patch(&red, at), &hw, off, base, z, false, w, h).is_none_or(|s| !s.green));
+            // 在这层重新贴合：格子不变，知道换到了哪一层
+            if up.dist < 18.5 {
+                continue; // 镜头离得太近，从头找时不认这么大的框，拉远一点再贴
+            }
+            let m = seek(&patch(&px, at), Prior::default())[0];
+            let (new, k) = moor(&m.cam, &hw, off, base, true, at, w, h);
+            assert_eq!(k, Some(z), "俯角 {pitch} 高 {z}");
+            let want = up.h3(w, h).mul(&H3::translate(-off, -off));
+            let (a, b) = (new.inv().unwrap().at(at.0, at.1), want.inv().unwrap().at(at.0, at.1));
+            assert!((a.0 - b.0).hypot(a.1 - b.1) < 0.05, "俯角 {pitch} 高 {z}：{a:?} {b:?}");
+        }
+    }
+    println!("认了 {n} 次层数，全对");
+}
+
+/// 游戏画的格线：鼠标附近才有，越远越淡；整格线中间还有更淡的半格线
+fn ruled(cam: Camera, at: (f64, f64)) -> Vec<u8> {
+    let inv = cam.h3(W as f64, H as f64).inv().unwrap();
+    let c = inv.at(at.0, at.1);
+    let px = FOCAL * H as f64 / cam.dist;
+    let mut out = vec![255u8; W * H * 4];
+    for y in 0..H {
+        for x in 0..W {
+            let (u, v) = inv.at(x as f64, y as f64);
+            let fade = (1.0 - ((u - c.0).hypot(v - c.1) - 2.5) / 3.0).clamp(0.0, 1.0);
+            let line = |k: f64| {
+                let d = |t: f64| (t * k - (t * k).round()).abs() / k * px;
+                (1.3 - d(u).min(d(v))).clamp(0.0, 1.0)
+            };
+            let l = 14.0 * fade * line(1.0).max(0.35 * line(2.0));
+            let base = 200.0 + 14.0 * cloud(u / 3.0, v / 3.0) + 3.0 * cloud(u * 4.0, v * 4.0);
+            for k in 0..3 {
+                out[(y * W + x) * 4 + k] = (base + [-40.0, 0.0, 30.0][k] + l + hash((x * 3 + k) as i64, y as i64) * 2.0).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// 地面挖低以后镜头离得更远（实测 36 以上）。不能把两格认成一格，拉近时也不能把半格认成一格
+#[test]
+fn far_and_near_grids_keep_their_size() {
+    let at = (560.0, 320.0);
+    let bad: Vec<String> = std::thread::scope(|sc| {
+        let run: Vec<_> = [18.6, 20.5, 24.0, 30.0, 35.0, 36.4, 38.0, 40.5, 43.0]
+            .into_iter()
+            .map(|dist| {
+                sc.spawn(move || {
+                    let cam = Camera { pitch: 1.24, yaw: 0.03, dist, tx: 3.37, ty: -5.21 };
+                    let g = Gray::from_rgba(&ruled(cam, at), W, H, WORK_H).0;
+                    match detect_lines(&g, at, None) {
+                        Some(s) if gap(&s.cam, &cam, at, 1.0) < 0.05 => None,
+                        Some(s) => Some(format!("真实 {dist} 认成 {:.1}", s.cam.dist)),
+                        None => Some(format!("真实 {dist} 没认出")),
+                    }
+                })
+            })
+            .collect();
+        run.into_iter().filter_map(|h| h.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{bad:?}");
+    // 这么远也认得出方框
+    for dist in [38.0, 41.0, 43.5] {
+        let cam = Camera { pitch: 1.24, yaw: 0.03, dist, tx: 3.37, ty: -5.21 };
+        let m = marks(&draw(Shot { cam, mouse: at, mark: Some((GREEN, 1.0)), line: 0.0 }), at);
+        assert!(m.first().is_some_and(|m| m.strong() && (m.cam.dist / dist).ln().abs() < 0.03), "远近 {dist}：{:?}", m.first().map(|m| m.cam.dist));
     }
 }

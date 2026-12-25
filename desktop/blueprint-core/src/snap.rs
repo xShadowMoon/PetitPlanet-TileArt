@@ -481,7 +481,7 @@ pub fn detect_lines(g: &Gray, focus: (f64, f64), yaw_hint: Option<f64>) -> Optio
 pub fn fit_lines(g: &Gray, tl: &Edges, cam: Camera, focus: (f64, f64)) -> Option<Snap> {
     let (cam, n, err) = polish(g, cam, focus);
     let sure = support(tl, &cam, focus, 2).min(support(tl, &cam, focus, 3) + 0.12);
-    (n >= 14 && err < 0.4 && sure >= MIN_SURE && in_range(g, &cam, focus)).then_some(Snap { cam, score: 1.0, sure })
+    (n >= 14 && err < 0.4 && sure >= MIN_SURE && in_range(g, &cam, focus) && !doubled(g, &cam, focus)).then_some(Snap { cam, score: 1.0, sure })
 }
 
 /// 在 focus 附近的一大块地面里找格子或砖缝，返回几个精修过的候选
@@ -517,15 +517,21 @@ fn find(sm: &Gray, e: &Edges, focus: (f64, f64), yaw_hint: Option<f64>, win: &Wi
                     let p = at(&cam, (0.0, 0.0));
                     let a = refine(e, cam, &Region::around(p, win.r[0]), 0.12);
                     let p = at(&a.cam, p);
-                    let b = fix_half(e, refine(e, a.cam, &Region::around(p, win.r[1]), 0.05), focus);
-                    let p = at(&b.cam, p);
-                    let c = refine(e, b.cam, &Region::around(p, win.r[2]), 0.03);
-                    // 可信度看近处；远处常常没有网格，只借它把角度修得更准
-                    Snap { cam: if c.score > 0.45 { c.cam } else { b.cam }, score: b.score, sure: 0.0 }
+                    let raw = refine(e, a.cam, &Region::around(p, win.r[1]), 0.05);
+                    let b = fix_half(e, raw, focus);
+                    let end = |b: Snap| {
+                        let p = at(&b.cam, p);
+                        let c = refine(e, b.cam, &Region::around(p, win.r[2]), 0.03);
+                        // 可信度看近处；远处常常没有网格，只借它把角度修得更准
+                        Snap { cam: if c.score > 0.45 { c.cam } else { b.cam }, score: b.score, sure: 0.0 }
+                    };
+                    // 折半可能折错了，两种都留着，后面再看哪种说得通
+                    let both = win.nx == NEAR.nx && b.cam.dist < raw.cam.dist * 0.75 && raw.cam.dist < DEEP;
+                    [Some(end(b)), both.then(|| end(raw))]
                 })
             })
             .collect();
-        hs.into_iter().filter_map(|h| h.join().ok()).filter(|s| in_range(sm, &s.cam, focus)).collect()
+        hs.into_iter().filter_map(|h| h.join().ok()).flatten().flatten().filter(|s| in_range(sm, &s.cam, focus)).collect()
     })
 }
 
@@ -705,35 +711,81 @@ pub fn evidence(e: &Edges, cam: &Camera) -> f64 {
 /// 镜头能拉到的最近和最远（实机录像里 18.4~35.6，越平视越远）。
 /// 最近时的半格线算出来是 36.9，刚好出界，不会再被当成一格
 const RANGE: std::ops::Range<f64> = 17.9..36.3;
+/// 地面挖低以后离镜头更远，能到四十出头。这么远时要看清楚不是半格线
+const DEEP: f64 = 45.0;
 fn in_range(g: &Gray, c: &Camera, focus: (f64, f64)) -> bool {
-    RANGE.contains(&c.dist) || (RANGE.end..RANGE.end * slack(g.w as f64, g.h as f64)).contains(&c.dist) && !halved(g, c, focus)
+    let far = DEEP.max(RANGE.end * slack(g.w as f64, g.h as f64));
+    RANGE.contains(&c.dist) || (RANGE.end..far).contains(&c.dist) && !halved(g, c, focus)
 }
 
-/// 线一条亮一条淡，隔着来：亮的是整格线，淡的是半格线，把半格当成一格了
+/// 格子正中间也有一条一样亮的线：把两格当成一格了（真的半格线要淡得多）
+fn doubled(g: &Gray, cam: &Camera, focus: (f64, f64)) -> bool {
+    if cam.dist * 2.0 > DEEP {
+        return false;
+    }
+    let hm = cam.h3(g.w as f64, g.h as f64);
+    let Some(q) = hm.inv().map(|i| i.at(focus.0, focus.1)) else { return true };
+    let (cx, cy) = (q.0.floor(), q.1.floor());
+    (0..2).all(|dir| {
+        let line = |o: f64| {
+            let (mut s, mut n) = (0.0f64, 1e-6f64);
+            let (u0, v0) = if dir == 0 { (cx, cy) } else { (cy, cx) };
+            for u in -1..=1 {
+                for k in 0..36 {
+                    let (u, v) = (u0 + u as f64 + o, v0 - 1.0 + (k as f64 + 0.5) / 12.0);
+                    let at = |d: f64| {
+                        let p = if dir == 0 { hm.at(u + d, v) } else { hm.at(v, u + d) };
+                        g.bil(p.0, p.1).map(|v| v as f64)
+                    };
+                    if let (Some(on), Some(a), Some(b)) = (at(0.0), at(0.08), at(-0.08)) {
+                        s += (on - 0.5 * (a + b)).clamp(-10.0, 40.0);
+                        n += 1.0;
+                    }
+                }
+            }
+            s / n
+        };
+        let (on, mid) = (line(0.0), line(0.5));
+        on > 0.0 && mid > 0.7 * on
+    })
+}
+
+/// 线一条亮一条淡，隔着来：亮的是整格线，淡的是半格线，把半格当成一格了。
+/// 离鼠标越远线越淡，所以每条线都和左右两条的平均比
 fn halved(g: &Gray, cam: &Camera, focus: (f64, f64)) -> bool {
     let hm = cam.h3(g.w as f64, g.h as f64);
     let Some(q) = hm.inv().map(|i| i.at(focus.0, focus.1)) else { return true };
     let (cx, cy) = (q.0.round() as i32, q.1.round() as i32);
-    let mut worst = f64::MAX;
+    const R: i32 = 4;
+    let mut least = f64::MAX;
     for dir in 0..2 {
-        let mut s = [(0.0f64, 1e-6f64); 2];
         let (u0, v0) = if dir == 0 { (cx, cy) } else { (cy, cx) };
-        for u in u0 - 4..=u0 + 4 {
-            for k in 0..48 {
-                let v = v0 as f64 - 4.0 + (k as f64 + 0.5) / 6.0;
-                let pt = |o: f64| if dir == 0 { hm.at(u as f64 + o, v) } else { hm.at(v, u as f64 + o) };
-                let at = |o: f64| { let p = pt(o); g.bil(p.0, p.1).map(|v| v as f64) };
-                if let (Some(on), Some(a), Some(b)) = (at(0.0), at(0.16), at(-0.16)) {
-                    let i = u.rem_euclid(2) as usize;
-                    s[i].0 += (on - 0.5 * (a + b)).clamp(-20.0, 60.0);
-                    s[i].1 += 1.0;
-                }
-            }
+        let line = |u: i32| {
+            let mut v: Vec<f64> = (0..48)
+                .filter_map(|k| {
+                    let v = v0 as f64 - 4.0 + (k as f64 + 0.5) / 6.0;
+                    let at = |o: f64| {
+                        let p = if dir == 0 { hm.at((u0 + u) as f64 + o, v) } else { hm.at(v, (u0 + u) as f64 + o) };
+                        g.bil(p.0, p.1).map(|v| v as f64)
+                    };
+                    Some((at(0.0)? - 0.5 * (at(0.16)? + at(-0.16)?)).clamp(-20.0, 60.0))
+                })
+                .collect();
+            v.sort_by(|a, b| a.total_cmp(b));
+            // 花瓣、图标、方框边只占一小段，取中间那些
+            let m = &v[v.len() / 4..v.len() - v.len() / 4];
+            m.iter().sum::<f64>() / m.len().max(1) as f64
+        };
+        let v: Vec<f64> = (-R..=R).map(line).collect();
+        let (mut odd, mut all) = (0.0, 1e-6);
+        for i in 1..v.len() - 1 {
+            odd += if i % 2 == 0 { 0.5 } else { -0.5 } * (v[i] - 0.5 * (v[i - 1] + v[i + 1]));
+            all += v[i].max(0.0);
         }
-        let (a, b) = (s[0].0 / s[0].1, s[1].0 / s[1].1);
-        worst = worst.min(a.max(b) / a.min(b).max(0.3));
+        least = least.min(odd.abs() / all);
     }
-    worst > 1.3
+    // 亮淡差三成以上
+    least > 0.13
 }
 
 /// 有多少段格线真的看得见（横竖两个方向里较差的那个）。认错的格子往往只有一两条线碰巧压在花纹、台阶边上。

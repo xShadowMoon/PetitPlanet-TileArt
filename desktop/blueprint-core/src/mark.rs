@@ -10,9 +10,11 @@ use crate::img::Gray;
 pub const INSET: f64 = 0.029;
 /// 鼠标周围看多大（缩小后的像素）
 const REACH: f64 = 118.0;
-/// 镜头拉到最近、最远时的距离（实机录像量到 18.4~35）。更近的多半是大笔刷、家具占的两格宽的框
+/// 镜头拉到最近、最远时的距离（实机录像量到 18.4~36，地面挖低以后还会更远）。更近的多半是大笔刷、家具占的两格宽的框
 const CLOSE: f64 = 18.0;
 const FAR: f64 = 36.6;
+/// 地面挖低以后，离镜头能到这么远
+const DEEP: f64 = 45.0;
 
 /// 鼠标附近一小块彩色画面，缩到识别用的大小
 pub struct Patch {
@@ -153,10 +155,10 @@ impl Mark {
         self.seen() + 0.5 * self.worst() - 2.0 * self.err
     }
     /// 值得拿去和旁边的线核对
-    fn fair(&self, w: f64, h: f64) -> bool {
+    fn fair(&self, w: f64, h: f64, top: f64) -> bool {
         // 横竖两个方向至少各看清一条边
         let two = self.hit[0].max(self.hit[1]).min(self.hit[2].max(self.hit[3])) >= 0.6;
-        two && self.seen() >= 0.5 && self.err < 0.25 && self.top > 12.0 && self.tinted() && (CLOSE..FAR * slack(w, h)).contains(&self.cam.dist)
+        two && self.seen() >= 0.5 && self.err < 0.25 && self.top > 12.0 && self.tinted() && (CLOSE..top * slack(w, h)).contains(&self.cam.dist)
     }
     /// 框线真的是绿的或红的（橙黄的家具、砖缝不算）
     fn tinted(&self) -> bool {
@@ -332,18 +334,30 @@ fn fit(p: &Patch, k: usize, cam: Camera, prior: Prior, far: f64) -> Option<Mark>
 
 /// 在鼠标旁边找方框，最像的排在前面。第一个 strong() 就基本不会错；其余的只是可能，要拿别的线核对
 pub fn seek(p: &Patch, prior: Prior) -> Vec<Mark> {
-    let mut out: Vec<Mark> = Vec::new();
     if is_hud(p.at.0, p.at.1, p.w, p.h) {
-        return out;
+        return Vec::new();
     }
+    let mut out = seek_to(p, prior, FAR);
+    if !out.iter().any(|m| m.strong()) {
+        let deep = seek_to(p, prior, DEEP);
+        // 平常距离里没有像样的，才看更远的
+        if deep.first().is_some_and(|m| m.strong()) {
+            return deep;
+        }
+        out.extend(deep.into_iter().filter(|m| m.cam.dist > FAR));
+    }
+    out
+}
+fn seek_to(p: &Patch, prior: Prior, top: f64) -> Vec<Mark> {
+    let mut out: Vec<Mark> = Vec::new();
     let mid = |m: &Mark| m.cam.h3(p.w, p.h).at(0.5, 0.5);
     let g = [p.thread(0), p.thread(1)];
     // 先看鼠标底下；没有再看旁边：鼠标划得快、指着高处的屋檐栅栏时，方框会落在旁边的格子上
     for far in [0.3, 1.5] {
         for (k, g) in g.iter().enumerate() {
             let Some(g) = g else { continue };
-            for m in rough(p, g, far).into_iter().filter_map(|c| fit(p, k, c, prior, 5.0)) {
-                if !m.fair(p.w, p.h) || apart(&m.cam, p.at, p.w, p.h) > far + 0.1 {
+            for m in rough(p, g, far, top).into_iter().filter_map(|c| fit(p, k, c, prior, 5.0)) {
+                if !m.fair(p.w, p.h, top) || apart(&m.cam, p.at, p.w, p.h) > far + 0.1 {
                     continue;
                 }
                 let c = mid(&m);
@@ -397,7 +411,9 @@ pub fn on(p: &Patch, cam: &Camera, cells: &[(f64, f64)], out: f64) -> Option<((f
         for c in cells {
             let start = Camera { tx: cam.tx - c.0, ty: cam.ty - c.1, ..*cam };
             let Some(m) = fit(p, k, start, prior, far) else { continue };
-            if m.strong() && m.fair(p.w, p.h) && apart(&m.cam, p.at, p.w, p.h) < out && best.as_ref().is_none_or(|b| m.score() > b.1.score()) {
+            // 指着高处的台子，方框会显得特别近；大小和蓝图说的一样就信
+            let fair = m.fair(p.w, p.h, DEEP) || (m.cam.dist / cam.dist).ln().abs() < 0.05;
+            if m.strong() && fair && apart(&m.cam, p.at, p.w, p.h) < out && best.as_ref().is_none_or(|b| m.score() > b.1.score()) {
                 best = Some((*c, m));
             }
         }
@@ -425,20 +441,41 @@ pub enum Fits {
     Odd,
 }
 
+/// 在画面 at 那里量到的一格，四个角落在画面哪里
+fn quad(new: &Camera, at: (f64, f64), w: f64, h: f64) -> Option<[(f64, f64); 4]> {
+    let me = new.h3(w, h);
+    let q = me.inv()?.at(at.0, at.1);
+    let c = (q.0.floor(), q.1.floor());
+    Some([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|d: (f64, f64)| me.at(c.0 + d.0, c.1 + d.1)))
+}
+
+/// 这一格放到 k 的格子里：离整格差多少、大小差多少
+fn gap(px: &[(f64, f64); 4], k: &Camera, w: f64, h: f64) -> (f64, f64) {
+    let Some(i) = k.h3(w, h).inv() else { return (f64::MAX, f64::MAX) };
+    let q = px.map(|p| i.at(p.0, p.1));
+    let d = q.iter().map(|q| (q.0 - q.0.round()).hypot(q.1 - q.1.round())).fold(0.0, f64::max);
+    let area = (0..4).map(|i| q[i].0 * q[(i + 1) % 4].1 - q[(i + 1) % 4].0 * q[i].1).sum::<f64>() * 0.5;
+    (d, (area.abs().sqrt() - 1.0).abs())
+}
+
+/// 量到的这一格在蓝图贴着的那层上面几层（负数是下面）。高低差得再多也认；两种都说得通就返回 None
+pub fn storey(new: &Camera, cam: &Camera, at: (f64, f64), span: std::ops::RangeInclusive<i32>, w: f64, h: f64) -> Option<i32> {
+    let px = quad(new, at, w, h)?;
+    let mut v: Vec<(f64, i32)> = span
+        .map(|z| {
+            let g = gap(&px, &lift(cam, z as f64), w, h);
+            ((g.0 / 0.1).hypot(g.1 / 0.012), z)
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let sure = v.get(1).is_none_or(|b| b.0 > v[0].0 * 1.6 + 0.4);
+    v.first().filter(|a| a.0 < 2.2 && sure).map(|a| a.1)
+}
+
 /// new 是在画面 at 那里量到的格子，cam 是蓝图贴着的格子
 pub fn compare(new: &Camera, cam: &Camera, at: (f64, f64), w: f64, h: f64) -> Fits {
-    let me = new.h3(w, h);
-    let Some(q) = me.inv().map(|i| i.at(at.0, at.1)) else { return Fits::Odd };
-    let c = (q.0.floor(), q.1.floor());
-    let px = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)].map(|d: (f64, f64)| me.at(c.0 + d.0, c.1 + d.1));
-    // 差几格、一格的大小差多少
-    let gap = |k: &Camera| -> (f64, f64) {
-        let Some(i) = k.h3(w, h).inv() else { return (f64::MAX, f64::MAX) };
-        let q = px.map(|p| i.at(p.0, p.1));
-        let d = q.iter().map(|q| (q.0 - q.0.round()).hypot(q.1 - q.1.round())).fold(0.0, f64::max);
-        let area = (0..4).map(|i| q[i].0 * q[(i + 1) % 4].1 - q[(i + 1) % 4].0 * q[i].1).sum::<f64>() * 0.5;
-        (d, (area.abs().sqrt() - 1.0).abs())
-    };
+    let Some(px) = quad(new, at, w, h) else { return Fits::Odd };
+    let gap = |k: &Camera| gap(&px, k, w, h);
     let (d, k) = gap(cam);
     // 高一层，格子会大百分之三到七，位置也跟着错开；蓝图的俯角差几度，大小也会差一点，所以位置要正好对上才算
     let up = [1, -1, 2, -2, 3, -3].map(|z| (z, gap(&lift(cam, z as f64)))).into_iter().min_by(|a, b| {
@@ -453,7 +490,7 @@ pub fn compare(new: &Camera, cam: &Camera, at: (f64, f64), w: f64, h: f64) -> Fi
 }
 
 /// 粗找：按假定的俯角、转角把鼠标附近拉平，看哪里有四条边都亮的正方形。鼠标最多在它外面 out 格
-fn rough(p: &Patch, g: &Gray, out: f64) -> Vec<Camera> {
+fn rough(p: &Patch, g: &Gray, out: f64, top: f64) -> Vec<Camera> {
     let sins: [f64; 8] = [0.60, 0.645, 0.695, 0.75, 0.805, 0.865, 0.925, 0.985];
     let jobs: Vec<(f64, f64)> = sins.iter().flat_map(|s| (-15..15).map(move |a| (s.asin(), (a as f64 * 3.0).to_radians()))).collect();
     let nt = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 10);
@@ -461,7 +498,7 @@ fn rough(p: &Patch, g: &Gray, out: f64) -> Vec<Camera> {
         let run: Vec<_> = (0..nt)
             .map(|t| {
                 let jobs = &jobs;
-                sc.spawn(move || jobs.iter().skip(t).step_by(nt).filter_map(|j| squares(p, g, j.0, j.1, out)).collect::<Vec<_>>())
+                sc.spawn(move || jobs.iter().skip(t).step_by(nt).filter_map(|j| squares(p, g, j.0, j.1, out, top)).collect::<Vec<_>>())
             })
             .collect();
         run.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
@@ -481,7 +518,7 @@ fn rough(p: &Patch, g: &Gray, out: f64) -> Vec<Camera> {
     out.into_iter().map(|c| c.0).collect()
 }
 
-fn squares(p: &Patch, g: &Gray, pitch: f64, yaw: f64, out: f64) -> Option<(f32, Camera)> {
+fn squares(p: &Patch, g: &Gray, pitch: f64, yaw: f64, out: f64, top: f64) -> Option<(f32, Camera)> {
     const ST: f64 = 0.0012;
     const N: usize = 168;
     const D: usize = 2;
@@ -519,7 +556,7 @@ fn squares(p: &Patch, g: &Gray, pitch: f64, yaw: f64, out: f64) -> Option<(f32, 
     let mut best = (12.0f32, 0, 0, 0);
     // 框线中心围成的正方形边长 n 个取样点
     let size = |dist: f64| (1.0 - 2.0 * INSET) / dist / ST;
-    let (lo, hi) = (size(FAR * slack(p.w, p.h) * 0.98) as usize, size(CLOSE).ceil() as usize);
+    let (lo, hi) = (size(top * slack(p.w, p.h) * 0.98) as usize, size(CLOSE).ceil() as usize);
     let mid = N / 2;
     for n in lo..=hi {
         let cut = (n as f64 * 0.16) as usize;

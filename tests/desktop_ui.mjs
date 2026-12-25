@@ -19,6 +19,7 @@ const near = (a, c, e = 1) => assert.ok(Math.abs(a - c) <= e, `${a} 应约等于
 
 try {
   await go('../index.html');
+  assert.ok(await hidden('hdrLandBtn') && await hidden('landEmptyBtn') && await hidden('updBtn'));
   assert.ok(await hidden('openOverlayBtn') && await hidden('hdrOverlayBtn') && await hidden('resumeOverlayBtn'));
   ok('普通网页里不出现桌面版按钮');
 
@@ -26,9 +27,16 @@ try {
     window.__INV = []; window.__SENT = [];
     window.__TAURI__ = { event: { listen: () => {}, emit: e => { window.__SENT.push(e); } } };
     window.__TAURI_INTERNALS__ = { invoke: (cmd, args) => { window.__INV.push({ cmd, args: JSON.parse(JSON.stringify(args)) });
-      return Promise.resolve(cmd === 'saved_progress' ? { w: 40, h: 30, correct: 120, total: 900, minutes: 75 } : null); } };` });
+      return Promise.resolve(cmd === 'check_update' ? (window.__UPD || { here: '1.5.0', version: null, size: 0 }) : cmd === 'install_update' && window.__BAD ? Promise.reject('连不上网站（12007）') : cmd === 'saved_progress' ? { w: 40, h: 30, correct: 120, total: 900, minutes: 75 } : null); } };` });
   await go('../index.html');
   assert.match(await text('resumeOverlayBtn'), /40×30.*120\/900.*1 小时前/);
+  // 软件内更新：没新版只显示版本号；有新版亮起来，点了才下载；失败能重试
+  assert.ok(await hidden('hdrLandBtn') && await hidden('landEmptyBtn'), '地形投影还没上线');
+  assert.equal(await text('updBtn'), 'v1.5.0'); await click('#updBtn'); await b.wait(100); assert.equal(await text('updBtn'), '已经是最新版'); assert.equal((await calls('install_update')).length, 0);
+  await b.ev(`window.__UPD = { here: '1.5.0', version: '1.6.0', size: 11261440 }; window.__BAD = true`); await click('#updBtn'); await b.wait(100); assert.equal(await text('updBtn'), '更新到 v1.6.0'); await shot('update');
+  await click('#updBtn'); await b.wait(100); assert.match(await text('updBtn'), /更新失败/); await b.ev(`window.__BAD = false`); await click('#updBtn'); await b.wait(100); assert.equal((await calls('install_update')).length, 2); assert.match(await text('updBtn'), /重新打开/);
+  await go('../index.html');
+  ok('软件内更新：没新版不打扰，有新版点一下就更新，失败能重试');
   await click('#resumeOverlayBtn'); assert.equal((await calls('resume_overlay')).length, 1);
   await click('#trySampleEmpty'); await b.wait(1000);
   await click('#openOverlayBtn'); await b.wait(400);
@@ -114,7 +122,7 @@ try {
   ok('找格子时蓝图变淡、提示把鼠标放到空地上，找到或改成手动就恢复');
 
   await size(860, 420);
-  await go('../desktop/dist/dock.html');
+  await go('../desktop/dist/dock.html'); await b.ev(`localStorage.setItem('pp_roll', '0')`);
   await upd('snapshot', snap({ mode: 'place', snapped: false })); assert.match(await text('hint'), /贴合格子/); assert.equal(await hidden('rowBuild'), true);
   await click('#corners'); assert.equal((await calls('stop_looking')).length, 1); await upd('view', snap({ mode: 'place', snapped: false, looking: true })); assert.match(await text('hint'), /正在找/);
   await upd('snapshot', snap({ slice_on: true })); assert.match(await text('hint'), /1 块铺错/); assert.match(await text('score'), /1\/35.*1.*1/); assert.equal(await hidden('rowPlace'), true);
@@ -132,18 +140,35 @@ try {
   await upd('snapshot', snap({ slice_on: true }));
   await click('[data-l="1.4"]'); assert.equal((await calls('update_view')).at(-1).patch.loose, 1.4);
   await click('#clear'); assert.equal((await calls('clear_progress')).length, 0); await click('#clear'); assert.equal((await calls('clear_progress')).length, 1);
-  await click('#fold'); assert.equal(await hidden('rest'), true); await b.wait(150);
-  assert.ok((await calls('resize_panel')).at(-1).height < 60);
-  await click('#fold'); await click('#hide'); assert.match(await text('hint'), /藏起来了/);
+  await click('#hide'); assert.match(await text('hint'), /藏起来了/);
   // ✕ 先问清楚，不会直接把蓝图关掉
   await click('#close'); assert.equal(await hidden('rowClose'), false); assert.equal((await calls('close_overlay')).length, 0); await shot('dock_close');
   await click('#stay'); assert.equal(await hidden('rowClose'), true);
   await click('#close'); await click('#closeOnly'); assert.equal((await calls('close_overlay')).length, 1); assert.equal(await hidden('rowClose'), true); assert.equal((await calls('quit_app')).length, 0);
-  await click('#fold'); await click('#close'); assert.equal(await hidden('rowClose'), false); await click('#quit'); assert.equal((await calls('quit_app')).length, 1);
-  await click('#stay'); await click('#fold');
+  await click('#close'); await click('#quit'); assert.equal((await calls('quit_app')).length, 1); await click('#stay');
   assert.equal(await b.ev(`return document.documentElement.scrollWidth > innerWidth`), false);
-  ok('控制条：说明随状态变化，分块/一排一排/一种一种、收起、清空要点两次、✕ 二选一都正常');
+  ok('控制条：说明随状态变化，分块/一排一排/一种一种、清空要点两次、✕ 二选一都正常');
 
+
+  // 鼠标移开缩成一小条，移上来再展开
+  {
+    const last = async () => { const r = (await calls('resize_panel')).at(-1); return [r.width, r.height]; }, mini = () => b.ev(`return document.getElementById('root').classList.contains('mini')`), move = (x, y) => b.mouse('mouseMoved', x, y);
+    const leave = () => b.ev(`document.documentElement.dispatchEvent(new MouseEvent('mouseleave'))`), seen = id => b.ev(`return !!document.getElementById('${id}').offsetWidth`);
+    await move(850, 410); await go('../desktop/dist/dock.html'); await b.ev(`localStorage.removeItem('pp_roll')`); await go('../desktop/dist/dock.html');
+    await upd('snapshot', snap({ slice_on: true })); await b.wait(200); assert.equal(await mini(), false, '刚打开先展开几秒'); const full = await last();
+    await move(200, 20); await b.wait(200); await leave(); await b.wait(750); assert.equal(await mini(), true); const small = await last(); await shot('dock_mini');
+    assert.ok(full[0] <= 540 && full[1] <= 120, `展开 ${full}`); assert.ok(small[0] <= 230 && small[1] <= 34, `缩小 ${small}`); assert.match(await text('miniTxt'), /1\/35.*第 1\/2 块/);
+    await move(50, 10); await b.wait(250); assert.equal(await mini(), false); assert.ok(await seen('build')); assert.deepEqual(await last(), full);
+    // 一排一排铺要看着单子铺，缩小了单子也在；出了事也要说
+    await upd('view', { view: { ...view, filter: 'row' }, pose: snap().pose, msg: { text: '', kind: 'info' } }); await leave(); await b.wait(750); assert.match(await text('miniMore'), /A×2B×1/); assert.ok(await seen('miniMore')); await shot('dock_mini_row');
+    await upd('view', { view, pose: { ...snap().pose, st: 'lost' }, msg: { text: '', kind: 'info' } }); await b.wait(150); assert.match(await text('miniMore'), /跟丢了/); await shot('dock_mini_lost');
+    await upd('view', { view, pose: snap().pose, msg: { text: '', kind: 'info' } }); await b.wait(100); assert.ok(!await seen('miniMore'));
+    // 摆位置时按钮都要用，不缩；在问要不要退出时也不缩
+    await upd('view', { view: { ...view, mode: 'place' }, pose: snap().pose, msg: { text: '', kind: 'info' } }); assert.equal(await mini(), false); await leave(); await b.wait(750); assert.equal(await mini(), false); await shot('dock_place');
+    await upd('snapshot', snap()); await click('#close'); await leave(); await b.wait(750); assert.equal(await mini(), false); await click('#stay');
+    await b.wait(100); await click('#moreBtn'); await shot('dock_more2'); await click('#roll'); await b.wait(750); assert.equal(await mini(), false, '不想缩可以关'); await b.ev(`localStorage.setItem('pp_roll', '0')`);
+    ok(`铺砖时菜单自动缩成一小条：展开 ${full.join('×')}，缩小 ${small.join('×')}`);
+  }
 
   // 特别大的图：左右也要分块
   const W2 = 64, H2 = 40, big = { ...small, w: W2, h: H2, cells: Array.from({ length: W2 * H2 }, (_, i) => i % 2), stamps: null };
@@ -170,7 +195,151 @@ try {
   await click('#list button:nth-child(2)'); assert.deepEqual((await calls('update_view')).at(-1).patch, { filter: 'color', color: 1 });
   await click('#list button:nth-child(2)'); assert.deepEqual((await calls('update_view')).at(-1).patch, { filter: 'all' });
   await upd('cursor', [2, 2]); assert.equal(await b.ev(`return document.querySelector('.here').dataset.i`), '1');
+  {
+    const pal = Array.from({ length: 24 }, (_, i) => ({ ...small.palette[i % 2], id: 'k' + i, code: String.fromCharCode(65 + i) }));
+    await b.ev(`localStorage.removeItem('pp_roll')`);
+    for (const [n, p] of [['legend_mini', small.palette], ['legend_mini24', pal]]) {
+      await size(260, 470); await go('../desktop/dist/legend.html'); await upd('snapshot', { ...snap(), blueprint: { ...small, palette: p } });
+      await b.mouse('mouseMoved', 50, 50); await b.wait(200); await b.ev(`document.documentElement.dispatchEvent(new MouseEvent('mouseleave'))`); await b.wait(750); await shot(n);
+      const r = (await calls('resize_panel')).at(-1); assert.ok(r.width <= (p.length > 2 ? 175 : 62) && r.height <= 290, `${n} ${r.width}×${r.height}`);
+      assert.equal(await b.ev(`const r = document.getElementById('root').getBoundingClientRect(); return [...document.querySelectorAll('#list i')].every(e => { const q = e.getBoundingClientRect(); return q.width > 5 && q.right <= r.right && q.bottom <= r.bottom; })`), true);
+    }
+    await b.ev(`localStorage.setItem('pp_roll', '0')`);
+  }
   ok('编号图：编号、贴图、名字、还差几块，点一种只看它，指着的砖会亮框');
+
+  // ---- 别的窗口、跟丢、固定、放大文字 ----
+  {
+    await size(1200, 800); await go('../desktop/dist/overlay.html');
+    const cs = k => b.ev(`return getComputedStyle(document.getElementById('stage')).${k}`), at0 = (x, y) => b.ev(`const s = document.getElementById('stage'); s.style.pointerEvents = 'auto'; const e = document.elementFromPoint(${x}, ${y}); return !!e && (e === s || s.contains(e))`);
+    const p0 = snap().pose; assert.ok((await calls('page_scale')).length > 0);
+    await upd('snapshot', snap()); assert.equal(await cs('clipPath'), 'none');
+    // 两个互相叠着的窗口：盖住的地方都不画，露出来的照画
+    await upd('pose', { ...p0, holes: [[100, 100, 300, 200], [300, 200, 300, 200]] }); await b.wait(60);
+    assert.deepEqual([await at0(150, 150), await at0(350, 250), await at0(500, 350), await at0(700, 300), await at0(500, 150)], [false, false, false, true, true]); await shot('holes');
+    await upd('pose', { ...p0, st: 'lost', holes: [] }); await b.wait(250); assert.ok(+await cs('opacity') >= 0.5, '跟丢了也要看得见'); assert.equal(await cs('clipPath'), 'none');
+    await upd('view', { view: { ...view, follow: false }, pose: { ...p0, st: 'moved' }, msg: { text: '', kind: 'info' } }); await b.wait(250); assert.equal(await cs('opacity'), '1');
+    await upd('cursor', [2, 2]); assert.ok(!await b.ev(`return document.getElementById('tip').classList.contains('off')`));
+    ok('别的窗口只挡住它自己那一块；跟丢了、固定着动镜头，蓝图都不会不见');
+
+    await size(860, 640); await b.ev(`localStorage.removeItem('pp_pin')`); await go('../desktop/dist/dock.html'); await upd('snapshot', snap()); assert.equal(await text('pin'), '固定蓝图');
+    await click('#pin'); assert.deepEqual((await calls('update_view')).at(-1).patch, { follow: false }); assert.equal(await text('pin'), '已固定'); await shot('dock_pin');
+    await upd('view', { view: { ...view, follow: false, snapped: true }, pose: { ...p0, st: 'moved' }, msg: { text: '', kind: 'info' } }); assert.match(await text('hint'), /固定着.*转回去/);
+    await go('../desktop/dist/dock.html'); await upd('snapshot', snap()); assert.deepEqual((await calls('update_view')).at(-1).patch, { follow: false }, '下次打开还是固定的');
+    await click('#pin'); assert.deepEqual((await calls('update_view')).at(-1).patch, { follow: true });
+    // 系统把文字调大 1.5 倍：报的是屏幕像素，窗口才够大；屏幕窄放不下就缩小
+    for (const [w, k] of [[1280, 1.5], [600, 2]]) {
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 860, height: 640, deviceScaleFactor: k, mobile: false, screenWidth: w, screenHeight: 700 });
+      await go('../desktop/dist/dock.html'); await upd('snapshot', snap()); await b.wait(150);
+      const r = (await calls('resize_panel')).at(-1), q = await b.ev(`const r = document.getElementById('root').getBoundingClientRect(), a = document.getElementById('close').getBoundingClientRect(); return [r.width, r.height, a.right]`);
+      near(r.width, q[0] * k, 2); near(r.height, q[1] * k, 2); assert.ok(q[0] <= w && q[2] <= q[0], `${w}：${q}`);
+    }
+    ok('控制条：固定蓝图记得住；文字调大、屏幕窄，按钮都显示得全');
+  }
+
+  // ---- 地形投影 ----
+  {
+    await size(1200, 800); await b.ev(`localStorage.setItem('pt_labs', '1')`); await go('../index.html');
+    assert.ok(!await hidden('hdrLandBtn') && !await hidden('landEmptyBtn'));
+    const N = 169 * 140, save = c => JSON.stringify({ cells: c, metadata: { savedAt: '2026-12-25T08:00:00Z' } });
+    // 现在：全是第 3 层；想改成：前 2 格垫到第 5 层，1 格挖到第 2 层，1 格挖成水，1 格是斜切角（看 B 几）
+    const read = await b.ev(`const L = window.__PP_LAND, a = L.parseLand(${JSON.stringify(save(`${N}*t1:2`))}), c = L.parseLand(${JSON.stringify(save(`2*t1:4,t1:1:x,t2:2,t1:3:P:B2,_,${N - 6}*t1:2`))});
+      const bad = ['x', '{}', '{"img":"a"}', '{"cells":"3*t1:2"}', '{"cells":"${N}*t9:z"}'].map(t => { try { L.parseLand(t); return ''; } catch (e) { return e.message; } });
+      return { head: c.cells.slice(0, 8), n: L.diffLand(a.cells, c.cells), bad }`);
+    assert.equal(read.head, '441c2022'); assert.deepEqual(read.n, { up: 2, down: 2, water: 1, all: 5 });
+    assert.ok(read.bad.every(Boolean) && /工程/.test(read.bad[2]) && /大小/.test(read.bad[3]));
+    const drop = (k, name, body) => b.ev(`const f = document.getElementById('landFile_${k}'), d = new DataTransfer(); d.items.add(new File([${JSON.stringify(body)}], '${name}')); f.files = d.files; f.dispatchEvent(new Event('change'))`);
+    // 没有「现在的地形」：用自带的原始地形，只选一份就能开始
+    const home = await b.ev(`const h = window.__PP_LAND.homeLand(); return { n: h.cells.length, ok: /^[0-9a-j]+$/.test(h.cells), water: (h.cells.match(/[a-j]/g) || []).length }`);
+    assert.deepEqual(home, { n: N, ok: true, water: 872 });
+    await click('#hdrLandBtn'); assert.match(await text('landName_now'), /原来的样子/); assert.ok(!await hidden('landRough'));
+    await drop('goal', '设计.json', JSON.stringify({ cells: `${N}*t1:2`, templateId: 'other' })); await b.wait(150); assert.match(await text('landSum'), /只有豆豆星/); assert.ok(await b.ev(`return document.getElementById('landGo').disabled`));
+    await drop('goal', '设计.json', JSON.stringify({ cells: `${N}*t1:2`, templateId: 'hexia' })); await b.wait(150); assert.match(await text('landSum'), /一共要改/); await shot('land_home');
+    await click('#landGo'); await b.wait(150); { const t = (await calls('open_overlay'))[0].blueprint.terrain; assert.equal(t.rough, true); assert.equal(t.area.length, N); assert.ok([...t.area].every((c, i) => c === '1' ? t.goal[i] === '2' : t.goal[i] === t.now[i]), '虚线外面改不了，不能算进去'); }
+    // 全岛铲平：虚线以内全是选的那一层，外面不动，水都没了；换层数马上跟着变
+    await click('#hdrLandBtn'); await click('#landFlat'); assert.match(await text('landName_now'), /铲平.*第 1 层/); assert.match(await text('landSum'), /跳过/); await shot('land_flat');
+    await b.ev(`const s = document.getElementById('landFlatTo'); s.value = '2'; s.dispatchEvent(new Event('change'))`); assert.match(await text('landName_now'), /第 3 层/); assert.match(await text('landRough'), /挖到第 3 层/);
+    const fl = await b.ev(`const a = window.__PP_LAND.homeArea(), f = window.__PP_LAND.flatLand(1).cells; return [f === a, a.length, a.replace(/0/g, '').length, [...new Set(window.__PP_LAND.flatLand(0).cells)].join('')]`); assert.deepEqual(fl, [true, N, 16057, '0']);
+    // 以前版本存下来的「铲平」把第 1 层当沙滩，打开时换成新的
+    await b.ev(`localStorage.setItem('pt_land', JSON.stringify({ now: { w: 169, h: 140, cells: '1'.repeat(${N}), rough: true, flat: 1, name: '旧' }, goal: null }))`); await go('../index.html'); await click('#hdrLandBtn'); assert.match(await text('landName_now'), /铲平.*第 1 层/);
+    await click('#landHome'); assert.match(await text('landName_now'), /原来的样子/);
+    await b.ev(`window.__INV = []; localStorage.removeItem('pt_land')`);
+    await go('../index.html');
+    ok('没有「现在的地形」也能开始：自带豆豆星原始地形，也能从全岛铲平开始');
+    await click('#hdrLandBtn'); await drop('now', '现在.json', save(`${N}*t1:2`)); await b.wait(150);
+    assert.ok(await b.ev(`return document.getElementById('landGo').disabled`)); assert.ok(await hidden('landRough'));
+    await drop('goal', '坏的.json', '{}'); await b.wait(150); assert.match(await text('landErr'), /坏的.*不是谷地工坊/);
+    await drop('goal', '目标.json', save(`2*t1:4,t1:1,t2:2,${N - 4}*t1:2`)); await b.wait(150);
+    assert.match(await text('landSum'), /一共要改 4 格：垫高 2 格.*挖低 1 格.*水有变化 1 格/); assert.ok(await hidden('landErr')); assert.ok(await b.ev(`return document.getElementById('landGo').getBoundingClientRect().bottom < innerHeight - 20`), '按钮要在屏幕里'); await shot('land_modal');
+    await click('#landSwap'); await b.wait(100); assert.match(await text('landSum'), /垫高 1 格.*挖低 2 格/); await click('#landSwap');
+    await click('#landGo'); await b.wait(150);
+    const lb = (await calls('open_overlay'))[0].blueprint; assert.equal(lb.terrain.goal.slice(0, 5), '441c2'); assert.equal(lb.terrain.rough, undefined); assert.equal(lb.cells.length, N); assert.ok(!lb.palette.length);
+    await go('../index.html'); await click('#hdrLandBtn'); assert.match(await text('landName_goal'), /目标/);
+    ok('两份工坊存档：读得对、比得对，坏文件说清楚原因，下次打开还记得');
+
+    // 8×6 的小岛：平地第 3 层；两格垫两层，一格挖一层，一格挖成水
+    const tw = 8, th = 6, now = '2'.repeat(48), put = (s, o) => [...s].map((c, i) => o[i] ?? c).join('');
+    const goal = put(now, { 18: '4', 19: '4', 21: '1', 29: 'c' }), f = 1.98 * 800, D = 20, p = 0.9, sp = Math.sin(p), cp = Math.cos(p);
+    // 俯角 52 度，正对 (4,3)
+    const H3 = [600 * 0 + f, -600 * cp, 600 * (D + 3 * cp) - 4 * f, 0, f * sp - 400 * cp, 400 * (D + 3 * cp) - 3 * f * sp, 0, -cp, D + 3 * cp].map(v => v / (D + 3 * cp));
+    const lp = { m: H3, eye: [600, 400, f], base: 2, st: 'ok', rev: 1 };
+    const land = (v = {}, ground = now) => ({ blueprint: { v: 1, w: tw, h: th, palette: [], cells: Array(48).fill(-1), terrain: { now, goal } }, view: { ...view, terrain: true, part: 'auto', half: true, ...v }, pose: lp,
+      progress: { statuses: [], detected: [], other: [], left: [], total: 4, correct: 0, wrong: 0, unsure: 0, ground }, msg: { text: '', kind: 'info' } });
+    const ink = (x, y) => b.ev(`const c = document.getElementById('land'), k = devicePixelRatio; return [...c.getContext('2d').getImageData(${x} * k | 0, ${y} * k | 0, 1, 1).data]`);
+    const spot = (x, y, l) => b.ev(`return TR.put(TR.lens(window.__PP_TEST.S.pose), ${x}, ${y}, ${l})`);
+    await go('../desktop/dist/overlay.html');
+    await upd('snapshot', land({ part: 'all' })); await b.wait(200); await shot('land_all');
+    const c1 = await spot(2.5, 2.2, 4), c2 = await spot(5.5, 2.15, 2), c3 = await spot(5.5, 3.2, 2), c4 = await spot(1.5, 4.5, 2);
+    const blue = await ink(...c1), red = await ink(...c2), cyan = await ink(...c3);
+    assert.ok(blue[2] > blue[0] + 80 && red[0] > red[2] + 80 && cyan[1] > cyan[0] + 80, `${blue} ${red} ${cyan}`); assert.equal((await ink(...c4))[3], 0, '不用改的地方不画');
+    await upd('snapshot', land()); await b.wait(100);
+    assert.ok((await ink(...c2))[3] > 0); assert.equal((await ink(...c1))[3], 0, '还没轮到的步骤不显示');
+    ok('立体投影：垫高是蓝方块、挖低是红坑、水是青色；一步一步来时只亮当前这步');
+
+    // 可改范围的虚线：画在范围的边上，摆位置和改的时候都看得到
+    const zone = Array.from({ length: 48 }, (_, i) => i % tw > 0 && i % tw < 7 && i >= tw && i < 40 ? '1' : '0').join('');
+    { const z = land({ mode: 'place', part: 'all' }); z.blueprint.terrain = { now, goal, area: zone }; await upd('snapshot', z); await b.wait(150); await shot('land_zone');
+      const y = await ink(...await spot(1, 3.57, 2)); assert.ok(y[0] > 200 && y[1] > 180 && y[2] < 160 && y[3] > 200, `虚线该是黄的：${y}`);
+      assert.equal(await b.ev(`return TR.load(window.__PP_TEST.S.bp).rim.length`), 20); await upd('snapshot', land({ part: 'all' })); await b.wait(100); assert.equal((await ink(...await spot(1, 3.57, 2)))[3], 0); }
+    ok('游戏里能改地形的范围，用同样的虚线画出来');
+
+    // F6 标一格、按住划过去、标一整片、再按退回
+    const last = async () => (await calls('set_ground')).at(-1).cells;
+    await upd('cursor', [5, 2]); assert.match(await text('tip'), /往下挖 1 层.*现在第 3 层.*第 2 层/);
+    await upd('mark', [true, false]); await upd('mark', [false, false]); assert.deepEqual(await last(), [[21, 49]]);
+    await upd('snapshot', land({}, put(now, { 21: '1' }))); await upd('cursor', [2, 2]);
+    assert.match(await text('tip'), /垫到第 4 层/);
+    await upd('mark', [true, true]); await upd('mark', [false, true]); assert.deepEqual((await last()).sort(), [[18, 51], [19, 51]]);
+    const before = (await calls('set_ground')).length; await upd('mark', [true, false]); await upd('cursor', [3, 2]); await upd('mark', [false, false]);
+    const swept = (await calls('set_ground')).slice(before).flatMap(a => a.cells).map(c => c[0]); assert.ok(swept.includes(18) && swept.includes(19));
+    await upd('snapshot', land({ part: 'down1' }, put(now, { 21: '1' }))); await upd('cursor', [5, 2]); await upd('mark', [true, false]); await upd('mark', [false, false]);
+    assert.deepEqual(await last(), [[21, 50]]);
+    const cnt = (await calls('set_ground')).length; await upd('cursor', [0, 0]); await upd('mark', [true, false]); await upd('mark', [false, false]); assert.equal((await calls('set_ground')).length, cnt, '不用改的格子按了没反应');
+    ok('按 F6 标一格、划过去一路标、标一整片，标错了再按一次退回');
+
+    await upd('snapshot', land({ mode: 'place' })); await b.wait(100); assert.ok(await b.ev(`return document.getElementById('tip').classList.contains('off')`));
+    await b.mouse('mousePressed', 600, 400); await b.mouse('mouseMoved', 700, 400); await b.mouse('mouseReleased', 700, 400); await b.wait(100);
+    assert.ok((await calls('shift_cells')).length > 0); ok('摆位置时能直接拖着蓝图走');
+
+    await size(860, 640); await go('../desktop/dist/dock.html');
+    await upd('snapshot', land({ mode: 'place', snapped: true })); await b.wait(150); await shot('land_dock_place');
+    assert.ok(await hidden('corners') && await hidden('legend') && !await hidden('half') && !await hidden('rowMap')); assert.match(await text('hint'), /全图上你现在的位置/);
+    { const fb = land({ mode: 'place', snapped: true }); fb.blueprint.terrain = { now: '0022200022' + '2'.repeat(38), goal, rough: true }; await upd('snapshot', fb); assert.match(await text('hint'), /走到海边/); await upd('snapshot', land({ mode: 'place', snapped: true })); }
+    { const z = land({ mode: 'place', snapped: true }); z.blueprint.terrain = { now, goal, area: zone }; await upd('snapshot', z); assert.match(await text('hint'), /黄色虚线和游戏里的虚线重合/); await shot('land_dock_zone'); await upd('snapshot', land({ mode: 'place', snapped: true })); }
+    await click('#bP'); assert.deepEqual((await calls('update_view')).at(-1).patch, { base: 3 });
+    const lm = await b.ev(`const r = document.getElementById('map').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]`);
+    await b.mouse('mousePressed', lm[0] + lm[2] * 0.5 + 2, lm[1] + lm[3] * 0.5 + 2); await b.mouse('mouseReleased', lm[0] + lm[2] * 0.5 + 2, lm[1] + lm[3] * 0.5 + 2); await b.wait(100);
+    assert.deepEqual((await calls('jump_to')).at(-1), { x: 4.5, y: 3.5 });
+    await upd('view', { view: land().view, pose: lp, msg: { text: '', kind: 'info' } }); await upd('snapshot', land()); await b.wait(150); await shot('land_dock');
+    assert.match(await text('nowTxt'), /挖低到第 2 层.*第 1 步 \/ 共 4 步 · 还差 1 格/); assert.ok(await hidden('slice'));
+    await click('#next'); assert.deepEqual((await calls('update_view')).at(-1).patch, { part: 'up3' });
+    await click('#allDone'); assert.equal((await calls('set_ground')).length, 0); assert.match(await text('allDone'), /再点一次/);
+    await click('#allDone'); assert.deepEqual((await calls('set_ground')).at(-1).cells, [[18, 51], [19, 51]]);
+    await upd('snapshot', { ...land({}, goal), progress: { ...land().progress, ground: goal, correct: 4 } }); assert.match(await text('hint'), /完工/);
+    // 换回铺砖，原来的按钮都在
+    await upd('snapshot', snap()); assert.ok(await hidden('steps') && await hidden('allDone') && !await hidden('filter')); assert.match(await text('build'), /铺砖/);
+    ok('控制条：点全图挪位置、改层数、换步骤、这一步都改好要点两次；换回铺砖一切照旧');
+  }
 
   assert.deepEqual(b.errors, []); ok('桌面界面没有脚本错误');
 } finally {

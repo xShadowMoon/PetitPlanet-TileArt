@@ -3611,13 +3611,40 @@ if (IS_DESKTOP) {
     resumeBtn.hidden = !s;
     if (!s) return;
     const ago = s.minutes < 2 ? '刚刚' : s.minutes < 60 ? `${s.minutes} 分钟前` : s.minutes < 1440 ? `${Math.floor(s.minutes / 60)} 小时前` : `${Math.floor(s.minutes / 1440)} 天前`;
-    resumeBtn.textContent = `继续上次的铺砖（${s.w}×${s.h}，铺了 ${s.correct}/${s.total} 块，${ago}）`;
+    resumeBtn.textContent = s.terrain ? `继续上次的地形（改好 ${s.correct}/${s.total} 格，${ago}）` : `继续上次的铺砖（${s.w}×${s.h}，铺了 ${s.correct}/${s.total} 块，${ago}）`;
   }).catch(() => { resumeBtn.hidden = true; });
   resumeBtn.onclick = async () => {
     try { desktopOverlayActive = false; await tauriInvoke('resume_overlay'); } catch (err) { fail(err); }
   };
   addEventListener('focus', refreshResume);
   refreshResume();
+/*site*/
+  // 软件内更新：打开时悄悄看一眼，有新版才亮起来；点了才下载
+  const upd = $('updBtn'), why = e => (e && e.message) || String(e);
+  let here = '', next = '', busy = false;
+  const label = (t, tip) => { upd.textContent = t; upd.title = tip; upd.classList.toggle('new', !!next); upd.hidden = false; };
+  const look = async asked => {
+    if (asked) label('正在检查…', '');
+    try {
+      const r = await tauriInvoke('check_update');
+      if (!r) return;
+      here = 'v' + r.here; next = r.version || '';
+      if (next) label(`更新到 v${next}`, `现在是 ${here}。点一下自动下载（约 ${Math.round(r.size / 1048576)} MB）、换好、重新打开，铺砖进度不会丢`);
+      else label(asked ? '已经是最新版' : here, '点一下检查有没有新版');
+    } catch (e) { label(asked ? '检查失败，点我重试' : '检查更新', asked ? why(e) : '点一下检查有没有新版'); }
+  };
+  upd.onclick = async () => {
+    if (busy) return;
+    if (!next) return look(true);
+    if (S.img && !confirm(`更新完会重新打开软件，铺砖进度会留着。\n现在这张图还没保存工程的话，请先保存。\n\n现在更新到 v${next} 吗？`)) return;
+    busy = true; upd.textContent = '正在下载…';
+    try { await tauriInvoke('install_update'); upd.textContent = '正在重新打开…'; }
+    catch (e) { busy = false; label('更新失败，点我重试', why(e)); showUpMsg(`更新失败：${why(e)}。可以再点一次，或者到 xbgd.shadowcary.com 下载新版`, false); }
+  };
+  const T = window.__TAURI__;
+  if (T && T.event) T.event.listen('bp-update', e => { if (busy) upd.textContent = `正在下载 ${e.payload}%`; });
+  look(false);
+/*/site*/
 }
 
 // 离开页面前若有手动修改则提醒

@@ -2,7 +2,7 @@
 use blueprint_core::follow::{Follower, Glide};
 use blueprint_core::geom::{Camera, H3};
 use blueprint_core::img::Gray;
-use blueprint_core::locate::{locate, turn};
+use blueprint_core::locate::{locate, locate_near, turn};
 use blueprint_core::snap::{detect_any, Edges, WORK_H};
 use blueprint_core::track::Follow;
 use blueprint_core::verify::{Checker, Light, Memory, CORRECT, EMPTY, WRONG};
@@ -50,7 +50,7 @@ fn blueprint() -> Blueprint {
             if (x * 7 + y * 5) % 11 == 0 { -1 } else { ((x / 2 * 3 + y * y + x * y / 3) % 4) as i32 }
         })
         .collect();
-    Blueprint { v: 1, w, h, ground_rgb: [120, 170, 80], palette: (0..4).map(item).collect(), cells, stamps: None, others: vec![] }
+    Blueprint { v: 1, w, h, ground_rgb: [120, 170, 80], palette: (0..4).map(item).collect(), cells, stamps: None, others: vec![], terrain: None }
 }
 
 /// 游戏里铺在地上的颜色和图标不一样，按实机量出的关系换算
@@ -134,7 +134,7 @@ fn finds_errors_and_only_errors() {
 /// 花纹 2.43 格才重复一次：一格里只露出一个角，也要认得出铺了没有、铺没铺错
 fn check_wide_pattern(road: PaletteItem, face: &dyn Fn(f64, f64) -> [f64; 3], laid: &dyn Fn(i64, i64) -> bool, bad: (i64, i64)) {
     let (w, h) = (13usize, 8usize);
-    let bp = Blueprint { v: 1, w, h, ground_rgb: [120, 170, 80], palette: vec![road, item(3)], cells: (0..w * h).map(|i| (i % w > 9) as i32).collect(), stamps: None, others: vec![] };
+    let bp = Blueprint { v: 1, w, h, ground_rgb: [120, 170, 80], palette: vec![road, item(3)], cells: (0..w * h).map(|i| (i % w > 9) as i32).collect(), stamps: None, others: vec![], terrain: None };
     let cam = cam().h3(W as f64, H as f64);
     let img = render_road(&cam, &|gx, gy| {
         let (x, y) = (gx.floor() as i64, gy.floor() as i64);
@@ -211,6 +211,13 @@ fn grid_and_old_position_are_found_again() {
     for (x, y) in [(0.0, 0.0), (14.0, 0.0), (7.0, 9.0)] {
         let (a, b) = (h.at(x, y), back.at(x, y));
         assert!((a.0 - b.0).hypot(a.1 - b.1) < 4.0, "位置没找对 {a:?} {b:?}");
+    }
+    // 上次以后镜头真的转过 90°：蓝图跟着转过去，证据足就认
+    for k in 0..4 {
+        let now = h.mul(&H3::translate(7.0, 4.0)).mul(&turn(k)).mul(&H3::translate(-7.0, -4.0));
+        let (m, _) = locate_near(&bp, &status, &grid, Some(&now), &img, W, H).expect("应能认出来");
+        let (a, b) = (h.at(3.0, 2.0), grid.mul(&m).at(3.0, 2.0));
+        assert!((a.0 - b.0).hypot(a.1 - b.1) < 4.0, "转了 {k} 次就找错了");
     }
 }
 
@@ -406,5 +413,37 @@ fn diamond_pattern_is_not_taken_for_the_grid() {
         let d = (s.cam.yaw - yaw).rem_euclid(q);
         assert!(d.min(q - d) < 0.02, "转角认成了 {:.1} 度", s.cam.yaw.to_degrees());
         assert!((s.cam.dist / c.dist - 1.0).abs() < 0.03, "大小认错：{:.1}", s.cam.dist);
+    }
+}
+
+/// 镜头一直不动，把看得到的地面从空地铺到铺满：画面几乎全变了，也不能当成跟丢；铺满后再动镜头照样跟得上
+#[test]
+fn laying_everything_is_not_taken_for_losing_the_camera() {
+    let mut c = cam();
+    let area = (-20.0, -14.0, 34.0, 24.0);
+    let at = |n: i64| {
+        move |x: i64, y: i64| {
+            // 按排铺，一排铺完再下一排
+            let k = (y + 14) * 54 + x + 20;
+            if (0..n).contains(&k) { ((x / 2 * 3 + y * y).rem_euclid(4)) as i32 } else { -1 }
+        }
+    };
+    let shot = |c: &Camera, n: i64| Gray::from_rgba(&render(&c.h3(W as f64, H as f64), &at(n)), W, H, WORK_H).0;
+    let all = 54 * 38;
+    let frames: Vec<Gray> = std::thread::scope(|s| (0..=24).map(|i| s.spawn(move || shot(&cam(), all * i / 24))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).collect());
+    let mut f = Follower::default();
+    f.anchor(&frames[0], c.h3(W as f64, H as f64));
+    for (i, g) in frames.iter().enumerate() {
+        for _ in 0..12 {
+            let (st, h) = f.step(g, area);
+            assert!(st != Follow::Lost, "铺了 {}% 就当成跟丢了", i * 100 / 24);
+            assert!(cells_off(&h.unwrap(), &c.h3(W as f64, H as f64)) < 0.05, "铺了 {}% 时位置偏了", i * 100 / 24);
+        }
+    }
+    for _ in 0..12 {
+        c.tx += 0.12;
+        c.yaw += 0.004;
+        let (st, h) = f.step(&shot(&c, all), area);
+        assert!(st != Follow::Lost && cells_off(&h.unwrap(), &c.h3(W as f64, H as f64)) < 0.08, "铺满后动镜头没跟上");
     }
 }

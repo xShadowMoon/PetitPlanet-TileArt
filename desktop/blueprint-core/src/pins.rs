@@ -77,13 +77,13 @@ pub fn around(h: &H3, cam: &Camera, c: P2, radii: &[f64], t: Trust, w: f64, hh: 
 }
 
 /// 鼠标那一格的方框：四个角。cam 以这一格的左上角为原点
-pub fn corners(h: &H3, cam: &Camera, cell: (i64, i64), w: f64, hh: f64) -> Vec<Pin> {
+pub fn corners(h: &H3, cam: &Camera, cell: P2, w: f64, hh: f64) -> Vec<Pin> {
     let Some(i) = h.inv() else { return Vec::new() };
     let m = cam.h3(w, hh);
     [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
         .map(|q| {
             let p = m.at(q.0, q.1);
-            Pin { to: (cell.0 as f64 + q.0, cell.1 as f64 + q.1), at: i.at(p.0, p.1), sd: CORNER }
+            Pin { to: (cell.0 + q.0, cell.1 + q.1), at: i.at(p.0, p.1), sd: CORNER }
         })
         .to_vec()
 }
@@ -223,7 +223,7 @@ mod tests {
         (q.0 - p.0).hypot(q.1 - p.1)
     }
     fn look(p: &mut Pins, h: &H3, c: (i64, i64), cam: &Camera) {
-        p.add(Spot::Cell(c.0, c.1), corners(h, cam, c, W, H));
+        p.add(Spot::Cell(c.0, c.1), corners(h, cam, (c.0 as f64, c.1 as f64), W, H));
     }
 
     #[test]

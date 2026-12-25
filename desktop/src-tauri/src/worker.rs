@@ -1,13 +1,14 @@
 //! 后台线程：截图、贴合格子、跟随镜头、检查对错。界面只负责画。
 
 use crate::grab::{self, Got, Grabber, Shot};
-use crate::{apply_windows, capture, emit_view, find_place, save_now, App, Place, Pose, HOW};
+use crate::{apply_windows, capture, emit_view, find_place, save_now, App, Place, Pose, how};
 use blueprint_core::follow::Glide;
 use blueprint_core::geom::{is_hud, Camera, H3};
-use blueprint_core::locate::{locate, turn};
+use blueprint_core::locate::{locate_near, nearest};
 use blueprint_core::mark::{self, compare, Fits, Prior};
 use blueprint_core::pins::{around, corners, Pin, Spot, Trust};
 use blueprint_core::snap::{self, detect_any, fit_lines, from_marks, refine, support, thin_lines, Edges, Region};
+use blueprint_core::terrain::{land, level, moor, sight, water};
 use blueprint_core::track::Follow;
 use blueprint_core::verify::CORRECT;
 use std::sync::mpsc::{sync_channel, SyncSender};
@@ -51,6 +52,10 @@ pub fn start(app: AppHandle) {
             clash: None,
             settle: false,
             shown: None,
+            relief: None,
+            seen: None,
+            strange: None,
+            home: true,
         };
         loop {
             let t = Instant::now();
@@ -65,7 +70,7 @@ struct Mouse {
     /// 桌面像素
     at: Option<(i32, i32)>,
     since: Instant,
-    /// 停在控制条、编号图上
+    /// 停在控制条、编号图上，或者盖住游戏的别的窗口上
     panel: bool,
     /// 停在这里以后看过几次方框，下次什么时候再看
     looks: u8,
@@ -142,6 +147,14 @@ struct Worker {
     settle: bool,
     /// 上次发给界面的位置
     shown: Option<[f64; 9]>,
+    /// 跟镜头用的地面高低是哪一版：(挪过几次, 第几层, 改过几次)
+    relief: Option<(u64, i32, u64)>,
+    /// 刚量到的一格和它的高度，再量到一次一样的才算数
+    seen: Option<((i64, i64), i32)>,
+    /// 高度和存档对不上的地方，换个地方又对不上就提醒
+    strange: Option<((i32, i32), bool)>,
+    /// 蓝图固定着时，镜头是不是还在原来的角度
+    home: bool,
 }
 
 impl Worker {
@@ -184,17 +197,24 @@ impl Worker {
         }
         // 只抓游戏窗口时画面里没有蓝图，录屏能拍到蓝图也不碍事；抓整块屏幕就不行
         let blind = view.recordable && !(place.hwnd.is_some() && grab::supported());
-        if blind || !(snap || view.looking || view.follow || view.verify) {
+        if blind {
             return Duration::from_millis(60);
         }
-        let judge = build && view.verify && self.lost_since.is_none() && {
+        // 别的窗口挡着一块时，抓整块屏幕会把它也抓进来，先不看
+        if !(place.hwnd.is_some() && grab::supported()) && !st.core.lock().unwrap().holes.is_empty() {
+            return Duration::from_millis(100);
+        }
+        // 固定着：蓝图不动，只在镜头转回原来的角度时才查对错
+        let pinned = !view.follow;
+        let ready = self.lost_since.is_none() && (!pinned || self.home);
+        let judge = build && view.verify && !view.terrain && ready && {
             let t = self.last_check.elapsed();
             t > CHECK_EVERY * 3 || (t > CHECK_EVERY && self.last_move.elapsed() > Duration::from_millis(120))
         };
-        let rescue = std::mem::take(&mut self.rescue);
+        let rescue = std::mem::take(&mut self.rescue) && !pinned;
         // 鼠标停稳了，就看一眼它那里的方框：还没贴住就凭它贴，贴住了就凭它修准
         let mouse = self.ground(&place);
-        let calm = view.looking || (view.snapped && view.follow && self.lost_since.is_none() && self.rested(REST * 2));
+        let calm = view.looking || (view.snapped && ready && (!pinned || view.terrain) && self.rested(REST * 2));
         let look = mouse.is_some() && calm && !held && !self.mouse.done && self.mouse.since.elapsed() > REST && self.mouse.next <= Instant::now();
         let find = snap || rescue || (look && view.looking);
         let shot = match self.eye.next(place.hwnd, place.game, find || judge, mouse.filter(|_| find || look)) {
@@ -210,14 +230,16 @@ impl Worker {
             self.snap(&shot, if snap { How::Full } else if rescue { How::Rescue } else { How::Wait });
             return Duration::from_millis(10);
         }
-        if view.follow {
-            self.follow(&shot);
-        }
+        self.follow(&shot);
         if look && self.lost_since.is_none() && self.rested(REST) {
             self.mouse.looked(false);
-            self.measure(&shot);
+            if view.terrain {
+                self.survey(&shot, build && view.verify);
+            } else {
+                self.measure(&shot);
+            }
         }
-        if judge && self.lost_since.is_none() {
+        if judge && self.lost_since.is_none() && (!pinned || self.home) {
             let (h, rev) = {
                 let c = st.core.lock().unwrap();
                 (c.h, c.edits)
@@ -246,11 +268,15 @@ impl Worker {
     /// 游戏窗口被移动、缩放、切到后台时跟着变
     fn watch_window(&mut self) {
         let p = find_place(&self.app);
-        let on_main = self.app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
+        // 蓝图自己的三个窗口本来就该在上面，不算挡住（主窗口算）。也要在拿锁之前问完
+        let mine: Vec<isize> = ["overlay", "dock", "legend"].iter().filter_map(|l| self.app.get_webview_window(l)).map(|w| crate::hwnd(&w) as isize).collect();
+        let over = p.hwnd.and_then(|h| capture::windows_over(h, p.game, &mine));
         let st = self.app.state::<App>();
         let mut tr = st.tracker.lock().unwrap();
         let mut c = st.core.lock().unwrap();
         let mut changed = false;
+        // 游戏最小化、关掉了
+        let gone = p.hwnd.is_none() && c.place.hwnd.is_some();
         if p.hwnd.is_some() {
             let old = c.place;
             if p.game.width != old.game.width || p.game.height != old.game.height {
@@ -260,6 +286,7 @@ impl Worker {
                     .mul(&H3::scale(k, k))
                     .mul(&H3::translate(old.game.width as f64 * -0.5, old.game.height as f64 * -0.5));
                 c.h = c.h.map(|h| m.mul(&h));
+                c.live = None;
                 tr.clear();
                 self.glide.clear();
                 c.want_anchor = true;
@@ -280,8 +307,12 @@ impl Worker {
             }
             c.place = p;
         }
-        // 切去看别的窗口时把蓝图收起来，免得盖在网页上
-        let away = on_main || p.hwnd.is_some_and(|h| !capture::front_is_game_or_self(h));
+        // 切到别的窗口也不收：游戏露出来多少，蓝图就画多少；整个被挡住、最小化了才收
+        if let Some(o) = over.filter(|o| *o != c.holes) {
+            c.holes = o;
+            changed = true;
+        }
+        let away = gone || capture::covered(c.place.game, &c.holes) > 0.92;
         if away != (c.st == "paused") {
             c.st = if away { "paused" } else { "ok" };
             changed = true;
@@ -296,6 +327,7 @@ impl Worker {
     /// 鼠标动没动、是不是停在悬浮窗上
     fn watch_mouse(&mut self) {
         let p = capture::cursor_pos();
+        self.watch_hole(p);
         let near = p.zip(self.mouse.at).is_some_and(|(a, b)| (a.0 - b.0).abs().max((a.1 - b.1).abs()) <= 2);
         if near || (p.is_none() && self.mouse.at.is_none()) {
             return;
@@ -309,7 +341,24 @@ impl Worker {
                 })
             })
         });
-        self.mouse = Mouse { at: p, panel, ..Mouse::default() };
+        let hole = self.app.state::<App>().core.lock().unwrap().hole;
+        self.mouse = Mouse { at: p, panel: panel || hole, ..Mouse::default() };
+    }
+
+    /// 鼠标移到盖住游戏的别的窗口上时，把鼠标让给它；移回来再要回来
+    fn watch_hole(&mut self, p: Option<(i32, i32)>) {
+        let v = {
+            let st = self.app.state::<App>();
+            let mut c = st.core.lock().unwrap();
+            let hole = p.is_some_and(|(x, y)| c.holes.iter().any(|r| r.has(x, y)));
+            if hole == c.hole || capture::mouse_down() {
+                return;
+            }
+            c.hole = hole;
+            c.view.clone()
+        };
+        self.mouse.at = None;
+        apply_windows(&self.app, &v);
     }
 
     /// 鼠标指着的地面，在游戏画面里的像素位置；指着按钮、悬浮窗、别的窗口就是 None
@@ -329,11 +378,21 @@ impl Worker {
             let g = c.place.game;
             let p = ((x - g.x) as f64, (y - g.y) as f64);
             let (r, k) = (c.rows(), c.cols());
-            c.h.and_then(|h| h.inv()).filter(|_| !self.mouse.panel && c.st != "lost").and_then(|i| {
+            let up = c.relief().filter(|_| !self.mouse.panel && c.st != "lost");
+            if let (Some(r), Some(h)) = (up, c.h) {
+                let (w, hh) = (g.width as f64, g.height as f64);
+                Camera::from_h3(&h, w, hh).and_then(|(cam, _)| {
+                    let fix = cam.h3(w, hh).inv()?.mul(&h);
+                    let q = r.planes(&cam, &fix, w, hh).hit(p)?.at;
+                    Some((q.0.floor() as i64, q.1.floor() as i64))
+                })
+            } else {
+                c.h.and_then(|h| h.inv()).filter(|_| !self.mouse.panel && c.st != "lost").and_then(|i| {
                 let q = i.at(p.0, p.1);
                 let (cx, cy) = (q.0.floor() as i64, q.1.floor() as i64);
                 (cx >= k.0 as i64 && cx < k.1 as i64 && cy >= r.0 as i64 && cy < r.1 as i64).then_some((cx, cy))
-            })
+                })
+            }
         };
         if hit != self.cursor {
             self.cursor = hit;
@@ -345,12 +404,22 @@ impl Worker {
     fn follow(&mut self, s: &Shot) {
         let st = self.app.state::<App>();
         let mut tr = st.tracker.lock().unwrap();
-        let (h, area, anchor) = {
+        let (h, area, anchor, pin) = {
             let mut c = st.core.lock().unwrap();
             let Some(h) = c.h else { return };
-            let a = c.want_anchor || !tr.active();
+            // 固定着的话，画面上的蓝图不动，另外算着它在游戏里真正的位置
+            let pin = (!c.view.follow).then_some(h);
+            let h = pin.and(c.live).unwrap_or(h);
+            let mut a = c.want_anchor || !tr.active();
             c.want_anchor = false;
-            (H3::scale(s.s, s.s).mul(&h), c.whole(), a)
+            // 位置摆准、开始动工以后，才按存档里的高低来跟
+            let want = (c.view.terrain && c.view.mode == "build").then_some((c.edits, c.base, c.ground_rev));
+            if want != self.relief || (want.is_some() && tr.relief.is_none()) {
+                a |= want.map(|w| (w.0, w.1)) != self.relief.map(|w| (w.0, w.1)) || tr.relief.is_none();
+                tr.relief = want.and_then(|_| c.relief());
+                self.relief = want;
+            }
+            (H3::scale(s.s, s.s).mul(&h), c.whole(), a, pin)
         };
         if anchor {
             tr.anchor(&s.g, h);
@@ -366,11 +435,12 @@ impl Worker {
             drop(tr);
             self.glide.clear();
             if tr_lost_long(&self.lost_since) {
-                self.set_state("lost");
+                self.home = false;
+                self.set_state(if pin.is_some() { "moved" } else { "lost" });
             }
             let since = *self.lost_since.get_or_insert_with(Instant::now);
             // 跟丢一会儿还没回来：凭已铺好的砖重新找
-            if since.elapsed() > Duration::from_secs(2) && self.rescue_at.elapsed() > Duration::from_secs(4) && self.rescues < 8 {
+            if pin.is_none() && self.relief.is_none() && since.elapsed() > Duration::from_secs(2) && self.rescue_at.elapsed() > Duration::from_secs(4) && self.rescues < 8 {
                 self.rescue_at = Instant::now();
                 self.rescues += 1;
                 self.rescue = true;
@@ -381,6 +451,23 @@ impl Worker {
             self.glide.clear();
         }
         self.rescues = 0;
+        if let Some(b) = pin {
+            let (gw, gh) = (s.g.w as f64, s.g.h as f64);
+            let k = H3::scale(1.0 / s.s, 1.0 / s.s);
+            let stay = tr.camera().map_or(0.0, |c| blueprint_core::geom::FOCAL * gh / c.dist * 0.12).max(3.0);
+            self.home = shift_px(&H3::scale(s.s, s.s).mul(&b), &p, gw, gh) < stay;
+            if self.still.is_none_or(|o| shift_px(&o.0, &p, gw, gh) > 1.0) {
+                self.still = Some((p, Instant::now()));
+                self.last_move = Instant::now();
+                self.mouse.again();
+            }
+            st.core.lock().unwrap().live = Some(k.mul(&p).normalized());
+            drop(tr);
+            self.shown = None;
+            self.set_state(if self.home { "ok" } else { "moved" });
+            return;
+        }
+        self.home = true;
         // 画的时候镜头又往前走了一点，提前补上
         if let Some(c) = tr.camera() {
             self.glide.push(s.at.saturating_duration_since(self.born).as_secs_f64(), &c);
@@ -469,13 +556,100 @@ impl Worker {
         let Some((cell, m)) = cell else { return };
         self.settle = false;
         let id = (cell.0 as i64, cell.1 as i64);
-        let mut pins = corners(&hw, &m.cam, id, gw, gh);
+        let mut pins = corners(&hw, &m.cam, cell, gw, gh);
         // 旁边有看得清的线就一起记，远处更准
         if let Some(l) = fit_lines(&s.g, &Edges::new(&thin_lines(&s.g, p.at)), m.cam, p.at).filter(|l| l.sure > 0.6 && m.off(&l.cam, gw, gh) < 0.12) {
             let c = Camera { tx: l.cam.tx + cell.0, ty: l.cam.ty + cell.1, ..l.cam };
             pins.extend(around(&hw, &c, cell, &[3.0, 6.0], Trust::LINES, gw, gh));
         }
         self.mend(s, rev, Spot::Cell(id.0, id.1), pins, cell);
+    }
+
+    /// 改地形：鼠标那里的方框落在第几层。能把蓝图修准，也能看出这几格改好没有
+    fn survey(&mut self, s: &Shot, tell: bool) {
+        let (Some(p), Some((hw, _, rev))) = (&s.near, self.now(s)) else { return };
+        let (gw, gh) = (s.g.w as f64, s.g.h as f64);
+        let (base, off, want) = {
+            let st = self.app.state::<App>();
+            let c = st.core.lock().unwrap();
+            let l = self.cursor.and_then(|q| c.relief()?.at(q.0 as f64, q.1 as f64)).unwrap_or(c.base);
+            (c.base, c.offset(), l - c.base)
+        };
+        // 拿山体工具和拿地砖画笔时，方框正好错开半格，两种都看看
+        let wide = self.mouse.looks == 2;
+        let Some((off, m)) = [off, 0.5 - off].into_iter().find_map(|o| Some((o, sight(p, &hw, o, base, want, wide, gw, gh)?))) else { return };
+        self.mouse.done = true;
+        self.settle = false;
+        let id = (m.cell.0 as i64, m.cell.1 as i64);
+        let at = (m.cell.0 + off, m.cell.1 + off);
+        self.mend(s, rev, Spot::Cell(id.0, id.1), corners(&hw, &m.low, at, gw, gh), at);
+        // 一块砖压着四格地，是绿框才说明四格一样高。山体工具的框可能画在垫高以后的位置，不能拿来认层数
+        if tell && off > 0.0 && m.green {
+            self.learn(id, 2, m.level, m.green);
+        }
+    }
+
+    /// 量到 id 起 n×n 格地是第 l 层：改好了就记下，和存档对不上就提醒
+    fn learn(&mut self, id: (i64, i64), n: i64, l: i32, green: bool) {
+        let st = self.app.state::<App>();
+        let (mut fresh, mut odd) = (Vec::new(), None);
+        {
+            let c = st.core.lock().unwrap();
+            let (Some(bp), Some(t)) = (c.bp.clone(), c.land()) else { return };
+            for k in 0..n * n {
+                let (x, y) = (id.0 + k % n, id.1 + k / n);
+                if x < 0 || y < 0 || x >= bp.w as i64 || y >= bp.h as i64 {
+                    return;
+                }
+                let i = y as usize * bp.w + x as usize;
+                let g = c.ground[i];
+                // 绿框说明能铺砖，那就是地；原始地形上写着水，是用户自己填过了
+                let filled = t.rough && green && water(g);
+                if !filled && (level(g) == l || water(g)) {
+                    continue;
+                }
+                // 别的高度多半是蓝图没摆准
+                if t.plausible(i, l) {
+                    fresh.push((i, land(l)));
+                } else {
+                    odd = Some(level(g));
+                }
+            }
+        }
+        if let Some(g) = odd {
+            self.seen = None;
+            let Some(here) = self.mouse.at else { return };
+            let far = |o: (i32, i32)| (o.0 - here.0).abs().max((o.1 - here.1).abs()) > 12;
+            let told = self.strange.is_some_and(|s| s.1);
+            let sure = self.strange.is_some_and(|s| far(s.0));
+            self.strange = Some((here, told || sure));
+            if sure && !told {
+                st.core.lock().unwrap().say("warn", format!("鼠标这里是第 {} 层，存档里却是第 {} 层。多半是蓝图没摆准：回「摆位置」，让白线压住崖边。", l + 1, g + 1));
+                emit_view(&self.app);
+            }
+            return;
+        }
+        if self.strange.take().is_some_and(|s| s.1) {
+            self.hush();
+        }
+        if fresh.is_empty() {
+            self.seen = None;
+            return;
+        }
+        // 一次可能看花眼，马上再看一次
+        if self.seen != Some((id, l)) {
+            self.seen = Some((id, l));
+            self.mouse.done = false;
+            self.mouse.next = Instant::now() + Duration::from_millis(150);
+            return;
+        }
+        self.seen = None;
+        let p = {
+            let mut c = st.core.lock().unwrap();
+            c.put_ground(&fresh);
+            c.progress()
+        };
+        let _ = self.app.emit("bp-progress", &p);
     }
 
     /// 方框和蓝图对不上。换个地方又看到一次一样的，才当真。at 是那一格在蓝图里的位置
@@ -533,7 +707,7 @@ impl Worker {
             let mut tr = st.tracker.lock().unwrap();
             let mut c = st.core.lock().unwrap();
             // 量的过程中用户又动了蓝图，就不算
-            let Some(h) = c.h.filter(|_| c.edits == rev && tr.active()) else { return };
+            let Some(h) = c.h.filter(|_| c.edits == rev && c.view.follow && tr.active()) else { return };
             tr.pins.add(spot, pins);
             let Some((m, d)) = tr.pins.solve(&H3::scale(s.s, s.s).mul(&h), eye, gw, gh) else { return };
             if !(0.02..0.5).contains(&d) {
@@ -555,11 +729,15 @@ impl Worker {
     fn touch_up(&mut self, s: &Shot) {
         let Some((hw, cam, rev)) = self.now(s) else { return };
         let (gw, gh) = (s.g.w as f64, s.g.h as f64);
-        let (place, b) = {
+        let (place, b, land) = {
             let st = self.app.state::<App>();
             let c = st.core.lock().unwrap();
-            (c.place, c.whole())
+            (c.place, c.whole(), c.view.terrain)
         };
+        // 改地形时画面里高高低低，远处的线分不清是哪一层的，只凭鼠标那里的方框修
+        if land {
+            return;
+        }
         // 鼠标附近有游戏画的网格线就按线对，雪地上也准
         let at = self.ground(&place).map(|p| (p.0 * s.s, p.1 * s.s));
         if let Some((f, l)) = at.and_then(|f| fit_lines(&s.g, &Edges::new(&thin_lines(&s.g, f)), cam, f).filter(|l| l.sure > 0.6).map(|l| (f, l))) {
@@ -591,13 +769,15 @@ impl Worker {
     /// 从画面里认格子，把蓝图贴上去
     fn snap(&mut self, s: &Shot, how: How) {
         let st = self.app.state::<App>();
-        let (h, bp, area, status, rev, place, snapped, hand) = {
+        let (h, bp, area, status, rev, place, snapped, hand, off, base, center) = {
             let c = st.core.lock().unwrap();
             let (Some(h), Some(bp)) = (c.h, c.bp.clone()) else { return };
-            (h, bp, c.area(), c.mem.status.clone(), c.edits, c.place, c.view.snapped, c.by_hand)
+            // 固定着的时候镜头动过，按它在游戏里真正的位置来找
+            (c.live.unwrap_or(h), bp, c.area(), c.mem.status.clone(), c.edits, c.place, c.view.snapped, c.by_hand, c.offset(), c.base, c.center())
         };
         let (gw, gh) = (s.g.w as f64, s.g.h as f64);
-        let mid_cell = ((area.0 + area.2) * 0.5, (area.1 + area.3) * 0.5);
+        let terrain = bp.terrain.is_some();
+        let mid_cell = center.filter(|_| terrain).unwrap_or(((area.0 + area.2) * 0.5, (area.1 + area.3) * 0.5));
         let mid = h.at(mid_cell.0, mid_cell.1);
         let e = Edges::new(&s.g);
         // 先看鼠标那里的方框：雪地上看不见网格线，方框也清清楚楚
@@ -641,12 +821,20 @@ impl Worker {
         };
         let grid = H3::scale(1.0 / s.s, 1.0 / s.s).mul(&cam.h3(gw, gh));
         let done = status.iter().filter(|v| **v == CORRECT).count();
-        let back = if done >= 8 { s.px.as_ref().and_then(|p| locate(&bp, &status, &grid, &p.rgba(), s.w, s.h)) } else { None };
+        let back = if done >= 8 { s.px.as_ref().and_then(|p| locate_near(&bp, &status, &grid, Some(&h), &p.rgba(), s.w, s.h)) } else { None };
         if how == How::Rescue && back.is_none() {
             return;
         }
+        // 地形：蓝图格子和贴住的格子错开半格；换了一层地面来贴，要认出是高几层、还是原来那一格
+        let mut storeys = None;
         let new = match &back {
             Some((m, _)) => grid.mul(m),
+            None if terrain => {
+                let (m, up) = moor(&cam, &H3::scale(s.s, s.s).mul(&h), off, base, snapped, at, gw, gh);
+                storeys = up;
+                self.relief = None;
+                H3::scale(1.0 / s.s, 1.0 / s.s).mul(&m)
+            }
             None => nearest(&grid, &h, mid_cell),
         };
         // 四个角是用户自己对的：只帮着对齐，不另外挑地方
@@ -661,6 +849,18 @@ impl Worker {
             }
             let hw = H3::scale(s.s, s.s).mul(&new);
             c.h = Some(new.normalized());
+            c.live = None;
+            c.odd = 0;
+            if terrain {
+                c.spot = hw.inv().map(|i| i.at(at.0, at.1));
+                c.spot_land = c.ground.clone();
+                c.edits += 1;
+                match storeys {
+                    Some(z) => c.base += z,
+                    None => c.rebase(),
+                }
+            }
+            let first = !c.view.snapped;
             c.found();
             c.st = "ok";
             tr.anchor(&s.g, hw);
@@ -671,10 +871,14 @@ impl Worker {
                 c.say("ok", format!("找到上次铺的位置了，已经铺好 {done} 块，接着铺吧。"));
             } else if done >= 8 {
                 c.say("warn", "贴住格子了，但没认出上次铺到哪。把镜头对着已经铺好的部分再点一次「贴合格子」，或直接拖到位。");
+            } else if terrain {
+                let n = c.base + 1;
+                let start = first && c.view.mode != "build";
+                c.say("ok", if start { "贴住格子了。在下面的全图上点一下你现在的位置，蓝图就挪过来。".into() } else { format!("已贴住，这块地是第 {n} 层。") });
             } else if c.view.mode == "build" {
                 c.say("ok", "已贴住游戏格子。");
             } else {
-                c.say("ok", "已贴住游戏格子。拖到要铺的地方，再点「开始铺砖」。");
+                c.say("ok", "已贴住游戏格子。拖到要铺的地方，再点「开始铺砖」。方向不对就点「转 90°」。");
             }
             c.view.clone()
         };
@@ -695,6 +899,7 @@ impl Worker {
         let v = {
             let st = self.app.state::<App>();
             let mut c = st.core.lock().unwrap();
+            let how = how(c.view.terrain);
             if c.snap_tries > 0 {
                 c.snap_tries -= 1;
                 // 越试越慢，留出空来看鼠标那里的方框
@@ -703,13 +908,13 @@ impl Worker {
                 if c.snap_tries != 5 {
                     return;
                 }
-                c.say("info", format!("还没看清格子。{HOW}"));
+                c.say("info", format!("还没看清格子。{how}"));
             } else if c.view.snapped {
                 // 本来就贴着，只是想重新贴：维持原样
                 c.view.looking = false;
-                c.say("warn", format!("没认出格子，蓝图还在原来的位置。{HOW}再按 F7。"));
+                c.say("warn", format!("没认出格子，蓝图还在原来的位置。{how}再按 F7。"));
             } else {
-                c.say("warn", format!("还没贴住格子。{HOW}实在不行就点「手动对四角」。"));
+                c.say("warn", format!("还没贴住格子。{how}实在不行就点「手动对四角」。"));
             }
             c.view.clone()
         };
@@ -731,6 +936,19 @@ fn check(app: &AppHandle, s: &Shot, h: H3, rev: u64) {
     if !raw.ready {
         return;
     }
+    // 铺好的砖大片「变脸」：先看是不是天色变了、之前记的光线不准，重新看一遍
+    let broken = |r: &_| {
+        let c = st.core.lock().unwrap();
+        c.edits == rev && c.mem.broken(r)
+    };
+    if broken(&raw) {
+        let mut l = Default::default();
+        let again = ck.check(&bp, &h, &px.rgba(), s.w, s.h, r.0, r.1, &mut l, loose);
+        if again.ready && !broken(&again) {
+            (raw, light) = (again, l);
+        }
+    }
+    let mut news = false;
     let p = {
         let mut c = st.core.lock().unwrap();
         if c.edits != rev || c.bp.as_ref().map_or(true, |b| !std::sync::Arc::ptr_eq(b, &bp)) {
@@ -742,18 +960,33 @@ fn check(app: &AppHandle, s: &Shot, h: H3, rev: u64) {
         }
         c.moved = false;
         if c.mem.broken(&raw) {
-            c.want_rescue = true;
+            c.want_rescue = c.view.follow;
+            c.odd += 1;
+            if c.odd == 5 {
+                c.say("warn", "铺好的砖和蓝图对不上。镜头对着花纹按 F7；不行就回「摆位置」拖回去。");
+                drop(c);
+                emit_view(app);
+            }
             return;
+        }
+        if std::mem::take(&mut c.odd) >= 5 {
+            c.say("info", "");
+            news = true;
         }
         let before = c.mem.status.clone();
         c.light = light;
         c.mem.merge(&mut raw, &bp);
         if before == c.mem.status {
-            return;
+            None
+        } else {
+            c.dirty = true;
+            Some(c.progress())
         }
-        c.dirty = true;
-        c.progress()
     };
+    if news {
+        emit_view(app);
+    }
+    let Some(p) = p else { return };
     let _ = app.emit("bp-progress", &p);
 }
 
@@ -793,26 +1026,4 @@ fn close(a: &H3, b: &H3, mid: (f64, f64)) -> bool {
     let (l, k) = (u.0.hypot(u.1), v.0.hypot(v.1));
     let turn = (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1).abs();
     (p.0 - q.0).hypot(p.1 - q.1) < k * 0.25 * 0.75 && turn < 0.25 && (l / k).ln().abs() < 0.2
-}
-
-/// 在认出来的格子上，选离蓝图当前位置最近的整格（方向也取最接近的）
-fn nearest(grid: &H3, h: &H3, mid: (f64, f64)) -> H3 {
-    let dir = |m: &H3| {
-        let (a, b) = (m.at(mid.0, mid.1), m.at(mid.0 + 1.0, mid.1));
-        (b.1 - a.1).atan2(b.0 - a.0)
-    };
-    let p = h.at(mid.0, mid.1);
-    let want = dir(h);
-    let mut best = (f64::MAX, *grid);
-    for k in 0..4 {
-        let g = grid.mul(&turn(k));
-        let Some(i) = g.inv() else { continue };
-        let q = i.at(p.0, p.1);
-        let m = g.mul(&H3::translate((q.0 - mid.0).round(), (q.1 - mid.1).round()));
-        let d = (dir(&m) - want + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
-        if d.abs() < best.0 {
-            best = (d.abs(), m);
-        }
-    }
-    best.1
 }

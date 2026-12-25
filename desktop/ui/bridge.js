@@ -88,7 +88,7 @@
       else if (what === 'cursor') S.cursor = p;
       on(what, p);
     };
-    for (const w of ['snapshot', 'view', 'pose', 'progress', 'cursor', 'flash', 'corners']) listen('bp-' + w, p => upd(w, p));
+    for (const w of ['snapshot', 'view', 'pose', 'progress', 'cursor', 'flash', 'corners', 'mark']) listen('bp-' + w, p => upd(w, p));
     invoke('get_snapshot').then(p => { if (p && p.blueprint) upd('snapshot', p); });
     window.__PP_TEST = { S, upd };
   };
@@ -96,14 +96,36 @@
   const autosize = (label, el) => {
     let last = '';
     const f = () => {
-      const r = el.getBoundingClientRect(), k = Math.ceil(r.width) + 'x' + Math.ceil(r.height);
+      // 屏幕太窄放不下，就整个缩小一点
+      const room = (screen.availWidth || 9999) - 16, z = Math.min(1, room / (el.offsetWidth || 1));
+      if (Math.abs(z - (+el.style.zoom || 1)) > 0.01) el.style.zoom = z;
+      const r = el.getBoundingClientRect(), k = Math.ceil(r.width) + 'x' + Math.ceil(r.height) + '@' + devicePixelRatio;
       if (k === last || !r.width) return;
       last = k;
-      invoke('resize_panel', { label, width: Math.ceil(r.width), height: Math.ceil(r.height) });
+      // 换成屏幕像素再报：系统把文字调大时，页面里的 1 像素比显示器缩放算出来的大，按老办法报会切掉一截
+      const d = devicePixelRatio || 1;
+      invoke('resize_panel', { label, width: Math.ceil(r.width * d), height: Math.ceil(r.height * d) });
     };
     new ResizeObserver(f).observe(el);
+    addEventListener('resize', f);
     f();
   };
+  // 鼠标移开就缩小，移上来再展开。can 说现在能不能缩，cb 收到要不要缩
+  const roll = (can, cb) => {
+    let hot = true, inside = false, held = false, t = 0;
+    const off = () => { try { return localStorage.getItem('pp_roll') === '0'; } catch { return false; } };
+    const tell = () => cb(!hot && !off() && can());
+    const go = (v, ms) => { clearTimeout(t); t = setTimeout(() => { if (!v && held) return go(v, ms); hot = v; tell(); }, ms); };
+    const enter = () => { if (!inside) { inside = true; go(true, 120); } };
+    addEventListener('mousemove', enter); document.documentElement.addEventListener('mouseenter', enter);
+    document.documentElement.addEventListener('mouseleave', () => { inside = false; go(false, 600); });
+    addEventListener('pointerdown', () => { held = true; }); addEventListener('pointerup', () => { held = false; }); addEventListener('pointercancel', () => { held = false; });
+    addEventListener('storage', tell);
+    // 展开给人看几秒再缩
+    const show = () => { hot = true; tell(); if (!inside) go(false, 4000); };
+    show();
+    return { tell, show };
+  };
   addEventListener('contextmenu', e => e.preventDefault());
-  window.PP = { invoke, listen, send, mul, inv, at, move, scale, fit4, slices, rowsOf, colsOf, blocks, S, start, autosize };
+  window.PP = { invoke, listen, send, mul, inv, at, move, scale, fit4, slices, rowsOf, colsOf, blocks, S, start, autosize, roll };
 })();

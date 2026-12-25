@@ -5,7 +5,9 @@
 
 use crate::geom::{is_hud, solve5, Camera, H3};
 use crate::img::Gray;
+use crate::mark::lift;
 use crate::pins::Pins;
+use crate::terrain::Relief;
 use crate::track::{match_frames, moved, Focus, Follow, Frame};
 
 const LEVELS: usize = 4;
@@ -30,6 +32,8 @@ impl Pyramid {
 
 /// 一小块地面：16 个点的格子坐标和亮度（已减去平均，天色变化、飘过的薄雾不影响）
 struct Patch {
+    /// 这块地比蓝图贴着的那层高几层
+    z: i32,
     g: [(f64, f64); N],
     v: [f32; N],
     pw: f32,
@@ -39,6 +43,8 @@ struct Key {
     cam: Camera,
     pyr: Pyramid,
     lv: Vec<Vec<Patch>>,
+    /// 用到了哪几层
+    zs: Vec<i32>,
     feat: Option<Frame>,
 }
 
@@ -49,9 +55,11 @@ fn lay(l: usize, p: f64) -> f64 {
 }
 
 impl Key {
-    fn new(pyr: &Pyramid, cam: Camera) -> Option<Key> {
+    /// land 是地面的高低，和蓝图格子 -> 地面坐标的换法；没有就当一整片平地
+    fn new(pyr: &Pyramid, cam: Camera, land: Option<(&Relief, &H3)>) -> Option<Key> {
         let (w, h) = (pyr.0[0].w as f64, pyr.0[0].h as f64);
         let inv = cam.h3(w, h).inv()?;
+        let planes = land.map(|(r, f)| (r.planes(&cam, f, w, h), r.base));
         let mut lv = Vec::new();
         for (l, g) in pyr.0.iter().enumerate() {
             let k = (1usize << l) as f64;
@@ -90,8 +98,22 @@ impl Key {
                         continue;
                     }
                     let (bx, by) = (best.1 as f64, best.2 as f64);
-                    let mut p = Patch { g: [(0.0, 0.0); N], v: [0.0; N], pw: 0.0 };
+                    let mut p = Patch { z: 0, g: [(0.0, 0.0); N], v: [0.0; N], pw: 0.0 };
                     let mut ok = true;
+                    // 四个角都落在同一层的顶面上才用；跨着崖边、贴着崖壁的说不准多高
+                    let mut up = None;
+                    if let Some((pl, base)) = &planes {
+                        let zs = [(-2.4, -2.4), (2.4, -2.4), (-2.4, 2.4), (2.4, 2.4)].map(|d| {
+                            let t = pl.hit(((bx + d.0 + 0.5) * k - 0.5, (by + d.1 + 0.5) * k - 0.5))?;
+                            (!t.side).then_some(t.level - base)
+                        });
+                        match zs[0].filter(|z| zs.iter().all(|o| *o == Some(*z))) {
+                            Some(z) if z != 0 => (p.z, up) = (z, lift(&cam, z as f64).h3(w, h).inv()),
+                            Some(_) => {}
+                            None => continue,
+                        }
+                    }
+                    let inv = up.as_ref().unwrap_or(&inv);
                     for i in 0..N {
                         let (u, v) = (bx + ((i % 4) as f64 - 1.5) * 1.6, by + ((i / 4) as f64 - 1.5) * 1.6);
                         let q = ((u + 0.5) * k - 0.5, (v + 0.5) * k - 0.5);
@@ -120,7 +142,14 @@ impl Key {
             }
             lv.push(out);
         }
-        Some(Key { cam, pyr: pyr.clone(), lv, feat: None })
+        // 存档和眼前的地面对不上（多半还没摆准），退回当平地看
+        if land.is_some() && lv.iter().map(Vec::len).sum::<usize>() < 80 {
+            return Key::new(pyr, cam, None);
+        }
+        let mut zs: Vec<i32> = lv.iter().flatten().map(|p: &Patch| p.z).collect();
+        zs.sort_unstable();
+        zs.dedup();
+        Some(Key { cam, pyr: pyr.clone(), lv, zs, feat: None })
     }
     fn feat(&mut self) -> &Frame {
         self.feat.get_or_insert_with(|| Frame::new(&self.pyr.0[0]))
@@ -156,20 +185,27 @@ fn align(key: &Key, p: &Pyramid, mut cam: Camera, area: &Area, from: usize) -> (
         let mut last = f64::MAX;
         let mut prev = cam;
         for it in 0..=iters {
-            let hm = cam.h3(w, h);
             let x = cam.arr();
             let unit = [0.004, 0.004, cam.dist * 0.004, 0.02, 0.02];
-            let hs: Vec<H3> = (0..5)
-                .map(|i| {
-                    let mut y = x;
-                    y[i] += unit[i];
-                    Camera::from_arr(&y).h3(w, h)
+            // 每一层地面各有一套换算
+            let all: Vec<(i32, H3, Vec<H3>)> = key
+                .zs
+                .iter()
+                .map(|z| {
+                    let up = |c: &Camera| if *z == 0 { c.h3(w, h) } else { lift(c, *z as f64).h3(w, h) };
+                    let near = (0..5).map(|i| {
+                        let mut y = x;
+                        y[i] += unit[i];
+                        up(&Camera::from_arr(&y))
+                    });
+                    (*z, up(&cam), near.collect())
                 })
                 .collect();
             let (mut ata, mut atb) = ([[0.0f64; 5]; 5], [0.0f64; 5]);
             let (mut cost, mut wsum, mut good, mut seen, mut n) = (0.0, 0.0, 0.0, 0.0, 0usize);
             'p: for q in &key.lv[l] {
                 let fw = weight(area, q.g[5]);
+                let Some((_, hm, hs)) = all.iter().find(|a| a.0 == q.z) else { continue };
                 let mut v = [0.0f32; N];
                 let mut j = [[0.0f32; 5]; N];
                 for i in 0..N {
@@ -281,7 +317,11 @@ pub struct Follower {
     last: Option<Frame>,
     /// 最近凭方框量过的格点，用来把位置越修越准
     pub pins: Pins,
+    /// 地面的高低（改地形时才有），有了它，满屏台阶也不会跟偏
+    pub relief: Option<Relief>,
     pub lost_frames: u32,
+    /// 镜头没动、画面却变了不少，连着多少帧了
+    stale: u32,
     pub fit: Fit,
     size: (f64, f64),
 }
@@ -298,13 +338,20 @@ impl Follower {
     }
     /// 以当前画面和已对好的位置重新开始
     pub fn anchor(&mut self, g: &Gray, h: H3) -> bool {
+        let relief = self.relief.take();
         self.clear();
+        self.relief = relief;
         self.size = (g.w as f64, g.h as f64);
-        let Some((cam, _)) = Camera::from_h3(&h, self.size.0, self.size.1) else { return false };
+        let Some((mut cam, _)) = Camera::from_h3(&h, self.size.0, self.size.1) else { return false };
+        // 整座岛那么大的蓝图，原点可能远在镜头背后，换成画面中间的格子当原点
+        if cam.tx.abs().max(cam.ty.abs()) > 40.0 {
+            (cam.tx, cam.ty) = (cam.tx.fract(), cam.ty.fract());
+        }
         let Some(i) = cam.h3(self.size.0, self.size.1).inv() else { return false };
         let pyr = Pyramid::new(g);
-        let Some(k) = Key::new(&pyr, cam) else { return false };
-        self.fix = Some(i.mul(&h));
+        let fix = i.mul(&h);
+        let Some(k) = Key::new(&pyr, cam, self.relief.as_ref().map(|r| (r, &fix))) else { return false };
+        self.fix = Some(fix);
         self.keys.push(k);
         self.cam = Some(cam);
         true
@@ -400,7 +447,7 @@ impl Follower {
         match self.nearest(&c) {
             Some((i, s)) if i != self.cur || s < 0.3 || fit.ok > 0.55 => self.cur = i,
             _ if fit.ok > 0.5 && fit.n >= 40 => {
-                if let Some(k) = Key::new(&p, c) {
+                if let Some(k) = Key::new(&p, c, self.relief.as_ref().zip(self.fix.as_ref())) {
                     if self.keys.len() >= MAX_KEYS {
                         // 第一张是对齐时的，永远留着
                         self.keys.remove(1);
@@ -412,9 +459,17 @@ impl Follower {
             Some((i, _)) => self.cur = i,
             None => {}
         }
+        let still = a.iter().zip(&b).zip([2e-4, 2e-4, 4e-3, 6e-3, 6e-3]).all(|((x, y), t)| (x - y).abs() < t);
+        // 镜头停着，地上的砖越铺越多：趁还认得，把记住的画面换成现在的。不换的话铺到一半就全对不上了
+        self.stale = if still && !was_lost && fit.ok > 0.5 && fit.ok < 0.8 && fit.n >= 40 { self.stale + 1 } else { 0 };
+        if self.stale >= 5 {
+            self.stale = 0;
+            if let Some(k) = Key::new(&p, c, self.relief.as_ref().zip(self.fix.as_ref())) {
+                self.keys[self.cur] = k;
+            }
+        }
         // 六格外大约挪了多少格
         self.pins.went((b[3] - a[3]).hypot(b[4] - a[4]) + 6.0 * ((b[0] - a[0]).abs() + (b[1] - a[1]).abs() + (b[2] / a[2]).ln().abs()));
-        let still = a.iter().zip(&b).zip([2e-4, 2e-4, 4e-3, 6e-3, 6e-3]).all(|((x, y), t)| (x - y).abs() < t);
         (if still && !was_lost { Follow::Still } else { Follow::Moved }, self.pose())
     }
 

@@ -5,46 +5,65 @@
 <title>蓝图控制条</title>
 <link rel="stylesheet" href="panel.css">
 <style>
-#root{width:820px;padding:8px 10px}
-.row{display:flex;align-items:center;gap:8px;min-height:36px}
-.row+.row,#rest .row{margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,.1)}
-.seg{display:flex;gap:3px;background:rgba(0,0,0,.3);border-radius:11px;padding:3px}
+body{font-size:12.5px}
+#root{width:max-content;max-width:600px;padding:5px 7px;border-radius:11px}
+button{min-height:26px;padding:1px 8px;border-radius:7px}
+button.sq{width:25px;padding:1px 0}
+kbd{font-size:10px;padding:2px 4px;margin-left:4px}
+.grip{padding:2px 4px;font-size:14px}
+img.t{width:20px;height:20px}
+.row,.grp{display:flex;align-items:center;gap:5px}
+.row{min-height:26px}
+#rest .row,#rowClose{margin-top:4px;padding-top:4px;border-top:1px solid rgba(255,255,255,.1)}
+.wrap{flex-wrap:wrap}
+#more,#hint,#rowRuns{width:0;min-width:100%}
+/* 缩成一小条 */
+#mini{display:none;align-items:center;gap:7px;white-space:nowrap}
+#mini b{font-size:13px}#mini .g{color:#8fe39f}#mini .r{color:#ff8a80;font-weight:700}#mini .o{color:#ffb84d}
+#miniMore{display:none;max-width:330px;font-size:12px;line-height:1.35;padding:2px 4px 1px}
+#miniMore.warn{color:#ffc65c}#miniMore.ok{color:#8fe39f}
+.mini #full{display:none}.mini #mini{display:flex}.mini #miniMore:not(:empty){display:block}
+.mini#root{padding:2px 8px 2px 3px}
+.seg{display:flex;gap:2px;background:rgba(0,0,0,.3);border-radius:8px;padding:2px}
+.seg button{min-height:24px}
 .seg button{background:transparent}
 .seg button:hover{background:rgba(255,255,255,.12)}
 .seg button.on{background:#6fb242}
-#hint{flex:1;min-width:0;font-size:13.5px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#hint{margin-top:4px;padding:0 4px;font-size:12px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #hint.warn{color:#ffc65c}#hint.ok{color:#8fe39f}
-#score{display:flex;gap:6px;padding:3px 10px}
+#score{display:flex;gap:5px;margin-left:auto}
 #score .g{color:#8fe39f}#score .r{color:#ff8a80;font-weight:700}#score .o{color:#ffb84d}
 .sp{flex:1}
-.now{display:flex;align-items:center;gap:7px;min-width:0;white-space:nowrap}
-.now b{font-size:16px}
-input[type=range]{width:96px;accent-color:#6fb242}
+.now{display:flex;align-items:center;gap:5px;min-width:0;white-space:nowrap}
+.now b{font-size:13px}
+input[type=range]{width:90px;accent-color:#6fb242}
 label.k{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
 input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
-#runs{display:flex;gap:5px;flex-wrap:wrap;max-height:62px;overflow:auto;font-size:13px}
-#runs span{display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.09);border-radius:6px;padding:2px 7px 2px 3px}
-#runs span.e{padding-left:7px;color:#a9bba1}
-#runs img{width:18px;height:18px;border-radius:4px}
+#runs,.runs{display:flex;gap:4px;flex-wrap:wrap;max-height:78px;overflow:auto;font-size:12px}
+#runs span,.runs span{color:#f1f6ec;display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.09);border-radius:6px;padding:2px 7px 2px 3px}
+#runs span.e,.runs span.e{padding-left:7px;color:#a9bba1}
+#runs img,.runs img{width:18px;height:18px;border-radius:4px}
 #map{border-radius:6px;cursor:pointer;flex:none}
-#mapTxt{font-size:13px;line-height:1.7}
-#more .row{flex-wrap:wrap;gap:8px 16px}
-#more small{display:block;color:#a9bba1;font-size:12px}
+#mapTxt{font-size:12px;line-height:1.6}
+#more .row{flex-wrap:wrap;gap:5px 14px}
+#more small{display:block;color:#a9bba1;font-size:11px}
 </style>
 </head>
 <body>
 <div id="root" class="panel">
+ <div id="mini"><span class="grip" data-tauri-drag-region title="按住拖动">⋮⋮</span><span id="miniTxt" class="now"></span></div>
+ <div id="miniMore"></div>
+ <div id="full">
  <div class="row">
   <span class="grip" data-tauri-drag-region title="按住拖动">⋮⋮</span>
   <div class="seg">
    <button id="place" title="鼠标用来拖蓝图，点不到游戏">1 摆位置</button>
    <button id="build" title="鼠标还给游戏，正常铺砖">2 开始铺砖</button>
   </div>
-  <div id="hint"></div>
-  <button id="score" title="点一下，闪出铺错的地方"></button>
   <button id="legend" title="每个编号是哪种砖">编号图</button>
-  <button id="moreBtn">更多</button>
-  <button id="fold" class="sq" title="只留这一行">▴</button>
+  <button id="pin" title="镜头摆正、蓝图放好以后点一下：蓝图钉在屏幕上，镜头怎么动它都不动"></button>
+  <button id="moreBtn" title="蓝图深浅、藏起来、分块大小、清空进度">更多</button>
+  <button id="score" title="点一下，闪出铺错的地方"></button>
   <button id="close" class="sq" title="收起蓝图，或者退出软件">✕</button>
  </div>
  <div class="row" id="rowClose" hidden>
@@ -56,73 +75,92 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
  </div>
 
  <div id="rest">
- <div class="row" id="rowPlace">
+ <div class="row wrap">
+ <div class="grp wrap" id="rowPlace">
   <button id="snap" class="main" title="自动找到游戏里的格子，把蓝图贴上去">贴合格子<kbd>F7</kbd></button>
-  <span class="mut">挪一格</span>
   <button class="sq" data-d="-1,0" title="左移一格">←</button><button class="sq" data-d="0,-1" title="上移一格">↑</button><button class="sq" data-d="0,1" title="下移一格">↓</button><button class="sq" data-d="1,0" title="右移一格">→</button>
   <button id="turn">转 90°</button>
   <button id="corners" title="自动贴不准时，拖四个黄点对到格子角上">手动对四角</button>
+  <button id="half" data-land title="和游戏里的线总差半格时点一下（拿地砖画笔贴合的才需要）">错开半格</button>
+  <span class="now" id="baseBox" data-land title="蓝图贴着的这块地在第几层，一般会自己认出来">这块地在 <button class="sq" id="bM">−</button><b id="bTxt"></b><button class="sq" id="bP">＋</button></span>
  </div>
 
- <div class="row" id="rowBuild">
+ <div class="grp wrap" id="rowBuild">
   <div class="seg" id="filter">
-   <button data-f="all">全部显示</button><button data-f="color">一种一种铺</button><button data-f="row">一排一排铺</button>
+   <button data-f="all" title="整块蓝图都显示">全部</button><button data-f="color" title="一次只显示一种砖">一种一种</button><button data-f="row" title="一次只显示一排">一排一排</button>
   </div>
+  <div class="seg" id="steps" data-land><button data-p="auto">一步一步改</button><button data-p="all">全部显示</button></div>
   <div class="now" id="now"><button class="sq" id="prev">◀</button><span id="nowTxt" class="now"></span><button class="sq" id="next">▶</button></div>
+  <span class="sp" data-land></span><button id="allDone" data-land title="这一步的格子全部标成改好了"></button>
+ </div>
+  <div class="now" id="slice"><button class="sq" id="sL" title="左边一块">◀</button><button class="sq" id="sU" title="上面一块">▲</button><button class="sq" id="sD" title="下面一块">▼</button><button class="sq" id="sR" title="右边一块">▶</button><b id="sTxt"></b><button id="mapBtn" title="看整张图铺到哪了，点一块就跳过去">全图</button></div>
  </div>
  <div class="row" id="rowRuns"><div id="runs"></div></div>
 
- <div class="row" id="rowView">
-  <div class="now" id="slice"><span class="mut">分块铺</span><button class="sq" id="sL" title="左边一块">◀</button><button class="sq" id="sU" title="上面一块">▲</button><button class="sq" id="sD" title="下面一块">▼</button><button class="sq" id="sR" title="右边一块">▶</button><b id="sTxt"></b><button id="mapBtn" title="看整张图铺到哪了，点一块就跳过去">全图</button></div>
-  <span class="sp"></span>
-  <span class="mut">蓝图深浅</span><input type="range" id="op" min="20" max="100">
-  <button id="hide" title="临时藏起蓝图">藏起来<kbd>F10</kbd></button>
+ <div class="row wrap" data-land>
+  <button id="mapLand" data-land title="看整座岛还有哪里要改">全图</button><span class="mut" id="f6" data-land>改好一格按<kbd>F6</kbd>，按住划过去一路标<kbd>Shift+F6</kbd>标一整片</span>
  </div>
 
  <div class="row" id="rowMap" hidden><canvas id="map"></canvas><div class="mut" id="mapTxt"></div></div>
 
  <div id="more" hidden>
   <div class="row">
-   <label class="k"><input type="checkbox" data-v="show_codes">砖上显示编号</label>
-   <label class="k"><input type="checkbox" data-v="verify">检查铺得对不对<kbd>F9</kbd></label>
+   <span class="now"><span class="mut">蓝图深浅</span><input type="range" id="op" min="20" max="100"></span>
+   <button id="hide" title="临时藏起蓝图">藏起来<kbd>F10</kbd></button>
+   <label class="k" title="铺砖时鼠标离开这里，就缩成一小条；移上来再展开"><input type="checkbox" id="roll">不用时缩成一小条</label>
+  </div>
+  <div class="row">
+   <label class="k"><input type="checkbox" data-v="show_codes"><span id="codeTxt">砖上显示编号</span></label>
+   <label class="k"><input type="checkbox" data-v="verify"><span id="verTxt">检查铺得对不对</span><kbd>F9</kbd></label>
    <label class="k"><input type="checkbox" data-v="follow">蓝图跟着镜头走</label>
-   <label class="k"><input type="checkbox" data-v="slice_on">分块铺</label>
+   <label class="k" data-tile><input type="checkbox" data-v="slice_on">分块铺</label>
    <span class="now" id="sizeBox">每块 <button class="sq" id="szM">−</button><b id="sz"></b><button class="sq" id="szP">＋</button> 排 ×<button class="sq" id="swM">−</button><b id="sw"></b><button class="sq" id="swP">＋</button> 列</span>
   </div>
   <div class="row">
-   <span class="now">检查严不严 <span class="seg" id="loose"><button data-l="0.75">严</button><button data-l="1">正常</button><button data-l="1.4">松</button></span></span>
+   <span class="now" data-tile>检查严不严 <span class="seg" id="loose"><button data-l="0.75">严</button><button data-l="1">正常</button><button data-l="1.4">松</button></span></span>
    <label class="k"><input type="checkbox" data-v="recordable"><span>让录屏能拍到蓝图<small id="recNote">开着时不跟镜头、不查对错</small></span></label>
   </div>
   <div class="row">
    <button id="reset">小窗放回原位</button>
    <button id="clear">清空进度</button>
    <button id="main">打开主界面</button>
-   <span class="mut">切换摆位置 / 铺砖：F8</span>
+   <span class="mut" id="f8">切换摆位置 / 铺砖：F8</span>
   </div>
  </div>
  </div>
+ <div id="hint"></div>
+ </div>
 </div>
 <script src="bridge.js"></script>
+<script src="terrain.js"></script>
 <script>
 (() => {
   'use strict';
   const { S, invoke, send, rowsOf, colsOf, blocks } = PP, $ = id => document.getElementById(id);
   const set = patch => { Object.assign(S.view, patch); render(); return invoke('update_view', { patch }); };
-  let map = false, more = false, fold = false, leaving = false, msgAt = 0, lastMsg = '', clearAt = 0;
+  let map = false, told = false, more = false, leaving = false, msgAt = 0, lastMsg = '', clearAt = 0, doneAt = 0, mapAt = 0;
 
   // 一句话说清现在该做什么
+  const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground) : null;
   function hint() {
-    const { view: v, pose, msg, prog } = S;
-    if (pose.st === 'paused') return ['info', '切到别的窗口了，蓝图先收起来。回到游戏会自动出现。'];
+    const { view: v, pose, msg, prog } = S, T = terr();
+    if (pose.st === 'paused') return ['info', '游戏被别的窗口整个挡住了，蓝图先收起来。露出来就会自动出现。'];
     if (v.visible === false) return ['warn', '蓝图藏起来了，点「显示蓝图」或按 F10 恢复。'];
-    if (v.mode === 'build' && pose.st === 'lost') return ['warn', '蓝图跟丢了。停一下镜头会自动找回，找不回就按 F7。'];
-    const go = v.mode === 'build' && blockLeft() && away();
+    if (v.mode === 'build' && pose.st === 'lost') return ['warn', '蓝图跟丢了。停一下镜头会自动找回，找不回就按 F7。老是丢就点「固定蓝图」。'];
+    if (v.follow === false && v.snapped && pose.st === 'moved') return ['info', '蓝图固定着，镜头不在原来的角度。转回去就对得上，或按 F7 重新贴。'];
+    const go = !T && v.mode === 'build' && blockLeft() && away();
     if (go) return ['warn', `这一块在画面${{ 上左: '左上', 上右: '右上', 下左: '左下', 下右: '右下' }[go] || go}方外面，把游戏镜头往那边移就能看到。`];
     if (msg.text && (msg.kind !== 'ok' || Date.now() - msgAt < 9000)) return [msg.kind, msg.text];
+    if (T) {
+      if (v.mode !== 'build') return v.snapped ? ['info', T.area ? '点全图上你现在的位置，再拖动蓝图，让黄色虚线和游戏里的虚线重合。对准了就点「2 开始改地形」。' : new Set(S.bp.terrain.now.replace(/0/g, '')).size === 1 ? '走到海边，点全图上你现在的位置，再拖动蓝图，让白线压住海岸的崖边。对准了就点「2 开始改地形」。' : S.bp.terrain.rough ? '点全图上你现在的位置，再拖动蓝图，让白线压住没改过的崖边。对准了就点「2 开始改地形」。' : '点全图上你现在的位置，再拖动蓝图，让白线压住崖边。对准了就点「2 开始改地形」。'] : ['info', v.looking ? '正在找格子：选「山体」工具（画笔 1 格），鼠标放到平地上停一下。' : '先点「贴合格子」，让蓝图对上游戏里的格子。'];
+      if (prog.total && prog.correct === prog.total) return ['ok', '全部改完了，完工！'];
+      const s = T.steps.find(s => s.id === TR.part(T, v.part));
+      return s && !s.left ? ['ok', '这一步改完了，点 ▶ 看下一步。'] : ['info', { up: '蓝色方块是要垫起来的。', down: '红色的坑是要挖掉的。', fill: '黄色的水要先填平。', pour: '青色的地方要挖成水。' }[s ? s.id.replace(/\d/, '') : ''] || '蓝色垫高，红色挖低，青色挖成水，黄色填平。'];
+    }
     if (v.mode !== 'build') return v.snapped ? ['info', '拖动蓝图到要铺的地方，位置对了就点「2 开始铺砖」。'] : v.looking ? ['info', '正在找游戏里的格子…'] : ['info', '先点「贴合格子」，让蓝图对上游戏里的格子。'];
     if (prog.total && prog.correct === prog.total) return ['ok', '全部铺对了，完工！'];
     if (prog.total && S.view.slice_on && !blockLeft()) return ['ok', '这一块铺完了！点箭头换下一块，或点「全图」挑一块。'];
-    if (prog.wrong) return ['warn', `有 ${prog.wrong} 块铺错了（红框）。点右边数字，错的会闪。`];
+    if (prog.wrong) return ['warn', `有 ${prog.wrong} 块铺错了（红框）。点上面的数字，错的会闪。`];
     return ['info', '照着编号铺。鼠标指到哪格，就告诉你那格铺什么。'];
   }
 
@@ -144,21 +182,33 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   function render() {
     const { bp, view: v, prog } = S;
     if (!bp) return;
-    const build = v.mode === 'build';
+    const build = v.mode === 'build', T = terr();
+    document.querySelectorAll('[data-land]').forEach(e => { e.hidden = !T; }); document.querySelectorAll('[data-tile]').forEach(e => { e.hidden = !!T; });
+    $('f6').hidden = !T || !build; $('f8').textContent = T ? '切换摆位置 / 改地形：F8' : '切换摆位置 / 铺砖：F8';
+    $('build').textContent = T ? '2 开始改地形' : '2 开始铺砖'; $('legend').hidden = $('corners').hidden = $('filter').hidden = !!T;
+    $('codeTxt').textContent = T ? '方块上写垫几层' : '砖上显示编号'; $('verTxt').textContent = T ? '拿 1 格地砖画笔指着地面时，自动认第几层' : '检查铺得对不对';
     $('place').classList.toggle('on', !build); $('build').classList.toggle('on', build);
     const [k, t] = hint(); $('hint').className = k; $('hint').textContent = t; $('hint').title = t;
     const blind = v.recordable && !v.solo; // 只能抓整块屏幕的旧系统，会拍到蓝图自己
     $('recNote').hidden = !!v.solo;
-    $('score').hidden = v.verify === false || blind;
+    $('score').hidden = !T && (v.verify === false || blind);
     $('score').innerHTML = `<span class="g">✓ ${prog.correct}/${prog.total}</span>` + (prog.wrong ? `<span class="r">✕ ${prog.wrong}</span>` : '') + (prog.unsure ? `<span class="o">? ${prog.unsure}</span>` : '');
     $('legend').classList.toggle('on', !!v.legend); $('moreBtn').classList.toggle('on', more); $('more').hidden = !more;
     $('rowClose').hidden = !leaving; $('close').classList.toggle('on', leaving);
-    $('rest').hidden = fold; $('fold').textContent = fold ? '▾' : '▴'; $('fold').title = fold ? '展开全部按钮' : '只留这一行';
     $('rowPlace').hidden = build; $('rowBuild').hidden = !build;
     [...$('filter').children].forEach(b => b.classList.toggle('on', b.dataset.f === v.filter));
-    $('now').hidden = v.filter === 'all';
-    $('rowRuns').hidden = !build || v.filter !== 'row';
-    if (v.filter === 'color') {
+    $('now').hidden = T ? v.part === 'all' : v.filter === 'all';
+    $('rowRuns').hidden = !!T || !build || v.filter !== 'row';
+    if (T) {
+      const id = TR.part(T, v.part), s = T.steps.find(s => s.id === id), k = T.steps.indexOf(s);
+      [...$('steps').children].forEach(b => b.classList.toggle('on', (b.dataset.p === 'all') === (v.part === 'all')));
+      if (s) $('nowTxt').innerHTML = `<b style="color:${TR.COL[s.id.replace(/\d/, '')].top}">■</b><b>${TR.title(id)}</b> <span class="mut">第 ${k + 1} 步 / 共 ${T.steps.length} 步 · ${s.left ? `还差 ${s.left} 格` : '改完了 ✓'}</span>`;
+      $('prev').disabled = k <= 0; $('next').disabled = k < 0 || k >= T.steps.length - 1; $('next').classList.toggle('main', !!s && !s.left);
+      const left = s && v.part !== 'all' ? s.left : 0;
+      $('allDone').hidden = !left; $('allDone').textContent = Date.now() - doneAt < 4000 ? `再点一次，${left} 格都算改好` : '这一步都改好了';
+      $('half').classList.toggle('on', !!v.half); $('bTxt').textContent = `第 ${(S.pose.base ?? 0) + 1} 层`;
+      $('mapLand').classList.toggle('on', map);
+    } else if (v.filter === 'color') {
       const p = bp.palette[v.color] || bp.palette[0], left = prog.left[v.color] ?? p.count;
       $('nowTxt').innerHTML = `<img class="t" src="${p.tex}"><b>${p.code}</b> ${p.name} <span class="mut">${p.kind === 'print' ? `共 ${p.count} 块` : left ? `还差 ${left} 块` : '铺完了 ✓'}</span>`;
     } else if (v.filter === 'row') {
@@ -166,19 +216,32 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
       runs(v.row);
     }
     const s = blocks(bp, v), r = rowsOf(bp, v), k2 = colsOf(bp, v), n = s.ys.length * s.xs.length;
-    $('slice').hidden = !v.slice_on;
+    $('slice').hidden = !v.slice_on || !!T;
     $('sTxt').textContent = `第 ${s.i * s.xs.length + s.j + 1} 块 / 共 ${n} 块`;
     $('sTxt').title = `第 ${r[0] + 1}～${r[1]} 排，左起第 ${k2[0] + 1}～${k2[1]} 格`;
     $('sU').disabled = s.i === 0; $('sD').disabled = s.i === s.ys.length - 1; $('sL').disabled = s.j === 0; $('sR').disabled = s.j === s.xs.length - 1;
     $('sL').hidden = $('sR').hidden = s.xs.length < 2;
-    $('mapBtn').classList.toggle('on', map); $('rowMap').hidden = !map || !v.slice_on; if (map) drawMap();
+    $('mapBtn').classList.toggle('on', map); $('rowMap').hidden = !map || !(v.slice_on || T); if (map) T ? drawLand(T) : drawMap();
+    $('pin').textContent = v.follow === false ? '已固定' : '固定蓝图'; $('pin').classList.toggle('on', v.follow === false);
     $('op').value = Math.round((v.opacity ?? 0.6) * 100);
     $('hide').innerHTML = (v.visible === false ? '显示蓝图' : '藏起来') + '<kbd>F10</kbd>'; $('hide').classList.toggle('main', v.visible === false);
     document.querySelectorAll('[data-v]').forEach(c => { c.checked = !!v[c.dataset.v]; });
     [...$('loose').children].forEach(b => b.classList.toggle('on', Math.abs(+b.dataset.l - (v.loose ?? 1)) < 0.05));
-    $('sizeBox').hidden = !v.slice_on; $('sz').textContent = v.slice_size; $('sw').textContent = v.slice_w;
+    $('sizeBox').hidden = !v.slice_on || !!T; $('sz').textContent = v.slice_size; $('sw').textContent = v.slice_w;
     $('clear').textContent = Date.now() - clearAt < 4000 ? '再点一次，真的清空' : '清空进度';
+    // 缩小时只留：铺了多少、现在是哪一块哪一种、出了什么事
+    const tags = [];
+    if (!$('score').hidden) tags.push($('score').innerHTML); else tags.push('<span class="mut">蓝图</span>');
+    if (!T && v.slice_on && n > 1) tags.push(`<span class="mut">第 ${s.i * s.xs.length + s.j + 1}/${n} 块</span>`);
+    if (!$('now').hidden) tags.push(T || v.filter === 'color' ? $('nowTxt').innerHTML : `<b>第 ${v.row + 1} 排</b>`);
+    const h = tags.join(''); if ($('miniTxt').dataset.h !== h) { $('miniTxt').innerHTML = h; $('miniTxt').dataset.h = h; }
+    const bad = k === 'warn' && !/块铺错了/.test(t) || k === 'ok' || pose_off(), more2 = (bad ? `<div>${t}</div>` : '') + (!T && v.filter === 'row' ? `<div class="runs">${$('runs').innerHTML}</div>` : '');
+    $('miniMore').className = k; if ($('miniMore').dataset.h !== more2) { $('miniMore').innerHTML = more2; $('miniMore').dataset.h = more2; }
+    if (roll && mode !== v.mode) { mode = v.mode; roll.show(); } else if (roll) roll.tell();
   }
+  // 固定着、镜头又不在原来的角度：蓝图和地面对不上是正常的，缩小时也要说一声
+  const pose_off = () => S.view.follow === false && S.view.snapped && S.pose.st === 'moved';
+  let roll = null, mode = '';
   function runs(y) {
     const { bp } = S, out = [];
     const [x0, x1] = colsOf(bp, S.view);
@@ -192,7 +255,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   }
 
   const step = d => {
-    const { bp, view: v } = S;
+    const { bp, view: v } = S, T = terr();
+    if (T) { const s = T.steps[T.steps.findIndex(s => s.id === TR.part(T, v.part)) + d]; if (s) set({ part: s.id }); return; }
     if (v.filter === 'color') return set({ color: (v.color + d + bp.palette.length) % bp.palette.length });
     const [a, b] = rowsOf(bp, v), n = Math.max(0, Math.min(bp.h - 1, v.row + d));
     // 走到这一块的尽头就自动换下一块
@@ -209,9 +273,26 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     for (let y = a; y < b; y++) for (let x = c; x < d; x++) if (bp.cells[y * bp.w + x] >= 0 && prog.statuses[y * bp.w + x] !== 1) n++;
     return n;
   }
+  // 全岛：哪里要垫、哪里要挖，黄框是现在画面里看到的范围
+  let base = null;
+  function drawLand(T) {
+    const c = $('map'), d = devicePixelRatio || 1, k = Math.max(1.5, Math.min(6, 300 / T.h, 480 / T.w)), id = S.view.part === 'all' ? 'all' : TR.part(T, S.view.part);
+    if (!base || base.T !== T || base.id !== id) {
+      const b = document.createElement('canvas'); b.width = T.w * k * d; b.height = T.h * k * d;
+      const g = b.getContext('2d'); g.scale(d, d); TR.map(g, T, k, id); base = { T, id, b };
+    }
+    if (c.width !== base.b.width || c.height !== base.b.height) { c.width = base.b.width; c.height = base.b.height; c.style.width = T.w * k + 'px'; c.style.height = T.h * k + 'px'; }
+    const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(base.b, 0, 0); g.setTransform(d, 0, 0, d, 0, 0);
+    if (S.pose.m && S.pose.eye) {
+      const q = TR.view(TR.lens(S.pose), S.pose.eye[0] * 2, S.pose.eye[1] * 2);
+      for (const [w, s] of [[4.5, 'rgba(0,0,0,.7)'], [2.5, '#ffb52e']]) { g.lineWidth = w; g.strokeStyle = s; g.beginPath(); q.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p[0] * k, p[1] * k)); g.closePath(); g.stroke(); }
+    }
+    const { prog, view: v } = S, h = `${v.mode === 'place' ? '<b>点你现在站的地方</b><br>蓝图就挪过来<br>' : ''}黄框是现在画面里的范围<br><b style="color:${TR.COL.up.top}">■</b> 要垫高　<b style="color:${TR.COL.down.top}">■</b> 要挖低<br><b style="color:${TR.COL.pour.top}">■</b> 挖成水　<b style="color:${TR.COL.fill.top}">■</b> 填平水<br><b style="color:#8a7f9c">■</b> 别的步骤再改<br><b style="color:#6fcf7c">■</b> 改好了 ${prog.correct}/${prog.total}`;
+    if ($('mapTxt').dataset.h !== h) { $('mapTxt').innerHTML = h; $('mapTxt').dataset.h = h; }
+  }
   // 整张图的缩略图：铺好的正常显示，没铺的变暗，铺错的标红，框出当前这一块
   function drawMap() {
-    const { bp, prog, view: v } = S, k = Math.max(1.5, Math.min(6, 190 / bp.h, 480 / bp.w)), c = $('map'), d = devicePixelRatio || 1;
+    const { bp, prog, view: v } = S, k = Math.max(1.5, Math.min(6, 170 / bp.h, 340 / bp.w)), c = $('map'), d = devicePixelRatio || 1;
     c.width = bp.w * k * d; c.height = bp.h * k * d; c.style.width = bp.w * k + 'px'; c.style.height = bp.h * k + 'px';
     const g = c.getContext('2d'); g.scale(k * d, k * d); g.fillStyle = '#0d150c'; g.fillRect(0, 0, bp.w, bp.h);
     bp.cells.forEach((t, i) => {
@@ -227,6 +308,12 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     $('mapTxt').innerHTML = `点一块就跳过去<br>黄框是现在这块：${left ? `还差 ${left} 块砖` : '铺完了 ✓'}<br>第 ${a + 1}～${b} 排，左起第 ${e + 1}～${f} 格<br>暗的是还没铺，红的是铺错`;
   }
   $('map').onclick = e => {
+    const T = terr();
+    if (T) {
+      if (S.view.mode !== 'place') return;
+      const r = $('map').getBoundingClientRect();
+      return invoke('jump_to', { x: Math.floor((e.clientX - r.left) / r.width * T.w) + 0.5, y: Math.floor((e.clientY - r.top) / r.height * T.h) + 0.5 });
+    }
     const r = $('map').getBoundingClientRect(), x = (e.clientX - r.left) / r.width * S.bp.w, y = (e.clientY - r.top) / r.height * S.bp.h, s = blocks(S.bp, S.view);
     const a = s.ys.find(t => y < t[1]) || s.ys.at(-1), c = s.xs.find(t => x < t[1]) || s.xs.at(-1);
     set({ slice_start: a[0], slice_col: c[0] });
@@ -235,8 +322,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   on('place', () => set({ mode: 'place' })); on('build', () => set({ mode: 'build' }));
   on('score', () => { send('bp-flash', null); });
   on('legend', () => set({ legend: !S.view.legend }));
-  on('moreBtn', () => { more = fold || !more; fold = false; render(); });
-  on('fold', () => { fold = !fold; render(); });
+  on('moreBtn', () => { more = !more; render(); });
+  try { $('roll').checked = localStorage.getItem('pp_roll') !== '0'; } catch { $('roll').checked = true; }
+  $('roll').onchange = () => { try { localStorage.setItem('pp_roll', $('roll').checked ? '1' : '0'); } catch { /* 记不住就这次有效 */ } roll.tell(); };
   on('close', () => { leaving = !leaving; render(); });
   on('stay', () => { leaving = false; render(); });
   on('closeOnly', () => { leaving = false; render(); invoke('close_overlay'); });
@@ -252,10 +340,26 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   };
   on('prev', () => step(-1)); on('next', () => step(1));
   on('sU', () => slice(-1)); on('sD', () => slice(1)); on('sL', () => slice(0, -1)); on('sR', () => slice(0, 1));
-  on('mapBtn', () => { map = !map; render(); });
+  on('mapBtn', () => { map = !map; render(); }); on('mapLand', () => { map = !map; render(); });
+  $('steps').onclick = e => { if (e.target.dataset.p) set({ part: e.target.dataset.p }); };
+  on('half', () => set({ half: !S.view.half }));
+  on('bM', () => set({ base: (S.pose.base ?? 0) - 1 })); on('bP', () => set({ base: (S.pose.base ?? 0) + 1 }));
+  on('allDone', () => {
+    const T = terr(); if (!T) return;
+    if (Date.now() - doneAt < 4000) {
+      doneAt = 0;
+      const id = TR.part(T, S.view.part), cells = [];
+      for (let i = 0; i < T.cur.length; i++) if (TR.op(T, i, id)) cells.push([i, TR.done(T, i, id)]);
+      invoke('set_ground', { cells });
+    } else { doneAt = Date.now(); setTimeout(render, 4100); }
+    render();
+  });
   let opT; $('op').oninput = () => { S.view.opacity = $('op').value / 100; if (!opT) opT = setTimeout(() => { opT = 0; invoke('update_view', { patch: { opacity: S.view.opacity } }); }, 60); };
+  // 固定还是跟着走，下次打开也照旧
+  const keep = f => { try { localStorage.setItem('pp_pin', f ? '' : '1'); } catch { /* 记不住也不影响用 */ } return set({ follow: f }); };
+  on('pin', () => keep(S.view.follow === false));
   on('hide', () => set({ visible: S.view.visible === false }));
-  document.querySelectorAll('[data-v]').forEach(c => { c.onchange = () => set({ [c.dataset.v]: c.checked }); });
+  document.querySelectorAll('[data-v]').forEach(c => { c.onchange = () => c.dataset.v === 'follow' ? keep(c.checked) : set({ [c.dataset.v]: c.checked }); });
   $('loose').onclick = e => { if (e.target.dataset.l) set({ loose: +e.target.dataset.l }); };
   on('szM', () => set({ slice_size: Math.max(4, S.view.slice_size - 1) })); on('szP', () => set({ slice_size: Math.min(60, S.view.slice_size + 1) }));
   on('swM', () => set({ slice_w: Math.max(4, S.view.slice_w - 1) })); on('swP', () => set({ slice_w: Math.min(80, S.view.slice_w + 1) }));
@@ -266,9 +370,25 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   });
   on('main', () => invoke('show_main'));
 
+  let first = true;
   PP.start(what => {
+    if (first && S.bp) { first = false; let p = ''; try { p = localStorage.getItem('pp_pin'); } catch { /* 没有就当跟着走 */ } if (p && S.view.follow !== false) set({ follow: false }); }
     if (S.msg.text !== lastMsg) { lastMsg = S.msg.text; msgAt = Date.now(); if (S.msg.kind === 'ok') setTimeout(render, 9100); }
-    if (what !== 'cursor' && what !== 'flash') render();
+    if (what === 'cursor' || what === 'flash' || what === 'mark') return;
+    if (S.bp && S.bp.terrain) {
+      // 刚贴住格子：把全图翻出来，好点自己在哪；开始改了就收起来
+      if (!told && S.view.snapped && S.view.mode === 'place') told = map = true;
+      if (told && what === 'view' && S.view.mode === 'build' && told !== 'shut') { told = 'shut'; map = false; }
+      // 镜头动的时候全图不用每一帧都画
+      if (what === 'pose' && Date.now() - mapAt < 120) return;
+      mapAt = Date.now();
+    }
+    render();
+  });
+  roll = PP.roll(() => S.view.mode === 'build' && !leaving, on => {
+    if (on === $('root').classList.contains('mini')) return;
+    $('root').classList.toggle('mini', on);
+    if (on && (more || map)) { more = map = false; render(); }
   });
   PP.autosize('dock', $('root'));
 })();

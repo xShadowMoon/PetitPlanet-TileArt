@@ -5,21 +5,27 @@
 <title>地砖编号图</title>
 <link rel="stylesheet" href="panel.css">
 <style>
-#root{width:236px;padding:6px}
+#root{width:200px;padding:5px;border-radius:11px}
 header{display:flex;align-items:center;gap:4px;cursor:move}
-header b{flex:1;font-size:14px;pointer-events:none}
-header button{min-height:28px;padding:0 9px;font-size:13px}
-#list{max-height:372px;overflow-y:auto;margin-top:6px;display:grid;gap:3px;scrollbar-width:thin;scrollbar-color:#6b7d64 transparent}
-#list button{display:grid;grid-template-columns:34px 30px 1fr;gap:8px;align-items:center;text-align:left;min-height:42px;padding:3px 8px 3px 4px;background:rgba(255,255,255,.06);width:100%}
+header b{flex:1;font-size:13px;pointer-events:none}
+header button{min-height:24px;padding:0 7px;font-size:12px}
+#list{max-height:372px;overflow-y:auto;margin-top:4px;display:grid;gap:2px;scrollbar-width:thin;scrollbar-color:#6b7d64 transparent}
+#list button{display:grid;grid-template-columns:26px 24px 1fr;gap:6px;align-items:center;text-align:left;min-height:33px;padding:2px 6px 2px 3px;background:rgba(255,255,255,.06);width:100%}
 #list button:hover{background:rgba(255,255,255,.16)}
 #list button.sel{background:#3f6b2a;border-color:#8ed25f}
 #list button.here{border-color:#ffb52e;box-shadow:0 0 0 1px #ffb52e}
-#list img{width:34px;height:34px;border-radius:6px;display:block}
-#list i{font-style:normal;font-weight:800;font-size:20px;text-align:center}
-#list span{font-size:13px;line-height:1.25;white-space:normal}
-#list small{display:block;color:#b6c8ae;font-size:12px}
+#list img{width:26px;height:26px;border-radius:5px;display:block}
+#list i{font-style:normal;font-weight:800;font-size:16px;text-align:center}
+#list span{font-size:12px;line-height:1.2;white-space:normal}
+#list small{display:block;color:#b6c8ae;font-size:11px}
 #list .fin{opacity:.55}
 #foot{font-size:12px;color:#a9bba1;padding:5px 4px 1px}
+/* 鼠标不在上面时只留图和编号 */
+.mini#root{width:max-content;padding:3px}
+.mini header,.mini #foot,.mini #list span{display:none}
+.mini #list{margin:0;grid-auto-flow:column;grid-template-rows:repeat(var(--n,8),auto);max-height:none;overflow:visible}
+.mini #list button{grid-template-columns:22px 20px;gap:3px;min-height:25px;padding:1px 3px 1px 2px}
+.mini #list img{width:22px;height:22px}.mini #list i{font-size:14px}
 </style>
 </head>
 <body>
@@ -35,6 +41,8 @@ header button{min-height:28px;padding:0 9px;font-size:13px}
   let fold = false;
   function build() {
     const { bp } = S; if (!bp) return;
+    // 小格子一列最多 10 种，多了再排第二列
+    $('list').style.setProperty('--n', Math.ceil(bp.palette.length / Math.ceil(bp.palette.length / 10)) || 1);
     $('list').innerHTML = bp.palette.map((p, i) => `<button data-i="${i}" title="点一下只看这种砖"><img src="${p.tex}"><i>${p.code}</i><span>${p.name}<small></small></span></button>`).join('');
     mark();
   }
@@ -59,6 +67,7 @@ header button{min-height:28px;padding:0 9px;font-size:13px}
   $('fold').onclick = () => { fold = !fold; $('body').hidden = fold; $('fold').textContent = fold ? '展开' : '收起'; };
   $('x').onclick = () => invoke('update_view', { patch: { legend: false } });
   PP.start(what => what === 'snapshot' ? build() : what === 'pose' || what === 'flash' || what === 'corners' ? 0 : mark());
+  PP.roll(() => !fold, on => { $('root').classList.toggle('mini', on); if (S.bp) mark(); });
   PP.autosize('legend', $('root'));
 })();
 </script>

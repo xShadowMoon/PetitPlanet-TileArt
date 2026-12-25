@@ -11,7 +11,11 @@ body.place.drag{cursor:grabbing}
 canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;pointer-events:none}
 #stage{position:absolute;inset:0;overflow:hidden;transition:opacity .15s}
 #stage.dim{opacity:.18}
+#stage.lost{opacity:.6}
 #stage.off,#tip.off,.off{display:none!important}
+#land,#landTxt{width:100%;height:100%}
+#hover{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#hover path{fill:none;stroke:#ffd23e;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
 #marks.flash{animation:fl .4s 6 alternate}
 @keyframes fl{to{opacity:.15}}
 .ring{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:4px solid #ff3b30;border-radius:50%;animation:ring .8s 3 ease-out;pointer-events:none;opacity:0}
@@ -31,12 +35,13 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
 </style>
 </head>
 <body>
-<div id="stage"><canvas id="tiles"></canvas><canvas id="marks"></canvas></div>
+<div id="stage"><canvas id="tiles"></canvas><canvas id="marks"></canvas><canvas id="land" class="off"></canvas><canvas id="landTxt" class="off"></canvas><svg id="hover" class="off"><path/></svg></div>
 <div id="hands"></div>
 <div id="tip" class="off"></div>
-<div id="arrow" class="off"><i>➤</i><span>要铺的地方在这边</span></div>
+<div id="arrow" class="off"><i>➤</i><span id="arrowTxt">要铺的地方在这边</span></div>
 <div id="pill" class="off"></div>
 <script src="bridge.js"></script>
+<script src="terrain.js"></script>
 <script>
 (() => {
   'use strict';
@@ -56,10 +61,79 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
   const status = i => S.view.verify !== false && S.prog.statuses.length ? S.prog.statuses[i] : 0;
   const box = (g, x, y, r) => { g.beginPath(); g.roundRect(x, y, C - 2 * (x % C), C - 2 * (y % C), r); };
 
+  // ---- 改地形：立体的，镜头一动就整个重画 ----
+  const land = $('land'), landTxt = $('landTxt'), hover = $('hover');
+  let landT = 0, sweep = null;
+  const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground) : null;
+  const landLater = () => { if (!landT) landT = requestAnimationFrame(() => { landT = 0; drawLand(); }); };
+  function drawLand() {
+    const T = terr(), { view: v, pose: p } = S;
+    if (!T || !p.m || !p.eye) return;
+    const k = devicePixelRatio || 1, W = innerWidth, H = innerHeight, L = TR.lens(p), id = TR.part(T, v.part);
+    const G = [land, landTxt].map(c => {
+      if (c.width !== Math.round(W * k) || c.height !== Math.round(H * k)) { c.width = Math.round(W * k); c.height = Math.round(H * k); }
+      const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(k, 0, 0, k, 0, 0); return g;
+    });
+    const r = TR.draw(G[0], L, T, W, H, { part: id, edge: v.mode === 'place', text: v.show_codes !== false && id === 'all' ? G[1] : null });
+    land.style.opacity = v.mode === 'place' ? 0.95 : v.opacity ?? 0.6;
+    // 这一步要改的地方都不在画面里，指个方向
+    if (!r.n && p.st === 'ok' && v.mode === 'build') {
+      const [x, y] = TR.back(L, W / 2, H / 2, L.base);
+      let best = null;
+      for (let i = 0; i < T.cur.length; i++) if (TR.op(T, i, id)) { const u = i % T.w, w = (i - u) / T.w, d = Math.hypot(u + 0.5 - x, w + 0.5 - y); if (!best || d < best[0]) best = [d, u + 0.5, w + 0.5]; }
+      if (best) {
+        const e = 3 / Math.max(best[0], 1e-6), q = TR.put(L, x + (best[1] - x) * e, y + (best[2] - y) * e, L.base);
+        $('arrowTxt').textContent = `要改的地方在这边，约 ${Math.round(best[0])} 格远`; point(Math.atan2(q[1] - H / 2, q[0] - W / 2)); return;
+      }
+    }
+    $('arrow').classList.add('off');
+  }
+  function landTip() {
+    const T = terr(), c = S.cursor, { view: v, pose: p } = S, hide = !T || !c || v.mode !== 'build' || !['ok', 'moved'].includes(p.st) || !p.m || !p.eye || v.visible === false;
+    tip.classList.toggle('off', hide); hover.classList.toggle('off', hide);
+    if (hide) return;
+    const [x, y] = c, i = y * T.w + x, L = TR.lens(p), l = TR.lv(T.cur[i]), id = TR.part(T, v.part), d = TR.tell(T, i, id);
+    const ring = l => [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => TR.put(L, x + a, y + b, l)), s = a => a[0].toFixed(1) + ' ' + a[1].toFixed(1);
+    // 地面一圈，要改到的高度一圈，中间用竖线连起来
+    const g = ring(l), o = TR.op(T, i, id), u = o && o.to !== l ? ring(o.to) : null, q = u ? g.concat(u) : g, loop = r => 'M' + r.map(s).join('L') + 'Z';
+    hover.firstElementChild.setAttribute('d', loop(g) + (u ? loop(u) + g.map((a, k) => `M${s(a)}L${s(u[k])}`).join('') : ''));
+    const h = `<div>${d.t}</div>`;
+    if (tip.dataset.h !== h) { tip.innerHTML = h; tip.dataset.h = h; }
+    tip.classList.remove('bad'); tip.classList.toggle('done', d.s === 1);
+    const w = tip.offsetWidth, t = tip.offsetHeight, r = Math.max(...q.map(a => a[0])), b = Math.max(...q.map(a => a[1])), X = r + 16 + w > innerWidth ? Math.min(...q.map(a => a[0])) - 16 - w : r + 16;
+    tip.style.transform = `translate(${Math.round(Math.max(4, X))}px,${Math.round(Math.max(4, Math.min(innerHeight - t - 4, b + 8)))}px)`;
+  }
+  // F6：鼠标指着的格子改好了。按住划过去就一路标；连着 Shift 标一整片；标过的再按就退回
+  function markAt(all) {
+    const T = terr(), c = S.cursor;
+    if (!T || !c || S.view.mode !== 'build') return;
+    const i = c[1] * T.w + c[0];
+    if (!sweep) {
+      const id = TR.part(T, S.view.part), o = TR.op(T, i, id), back = !o && TR.undo(T, i, id) !== T.cur[i];
+      // 自动那一档做完会跳到下一步，手里这一笔还算在原来那步
+      sweep = { id, back, none: !o && !back, at: null };
+    }
+    if (sweep.none) return;
+    const f = sweep.back ? TR.undo : TR.done, ch = j => f(T, j, sweep.id) !== T.cur[j];
+    let list = [i];
+    if (all) {
+      const a = TR.op(T, i, sweep.id), same = j => sweep.back ? ch(j) : (o => o && a && o.k === a.k && o.from === a.from && o.to === a.to)(TR.op(T, j, sweep.id));
+      list = TR.patch(T, i, same);
+    } else if (sweep.at) {
+      // 鼠标划得快会跳过几格，补上
+      const [x, y] = sweep.at, n = Math.max(Math.abs(c[0] - x), Math.abs(c[1] - y));
+      list = n > 12 ? [i] : Array.from({ length: n + 1 }, (_, k) => Math.round(y + (c[1] - y) * k / (n || 1)) * T.w + Math.round(x + (c[0] - x) * k / (n || 1)));
+    }
+    sweep.at = c;
+    const cells = list.filter(ch).map(j => [j, f(T, j, sweep.id)]);
+    if (cells.length) invoke('set_ground', { cells });
+  }
+
   // 格子内容画在平面画布上，再整张按透视贴到地面；镜头动时只改贴法，不用重画
   function draw() {
     const { bp, view: v } = S;
     if (!bp) return;
+    if (bp.terrain) return place();
     const [r0, r1] = rowsOf(bp, v), [c0, c1] = colsOf(bp, v), n = r1 - r0, wide = c1 - c0;
     C = Math.max(16, Math.min(84, Math.floor(Math.min(Math.sqrt(14e6 / (wide * n)), 8000 / Math.max(wide, n)))));
     for (const c of [tiles, marks]) { c.width = wide * C; c.height = n * C; }
@@ -118,21 +192,40 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
     place();
   }
 
+  const box4 = ([x, y, w, h]) => `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(1)}v${h.toFixed(1)}h${(-w).toFixed(1)}Z`;
+  // 几个窗口互相叠着时，切成不重叠的小块，不然叠两次又露出来了
+  function union(hs) {
+    const cut = k => [...new Set(hs.flatMap(h => [h[k], h[k] + h[k + 2]]))].sort((a, b) => a - b), xs = cut(0), ys = cut(1), out = [];
+    for (let j = 0; j + 1 < ys.length; j++) for (let i = 0; i + 1 < xs.length; i++) {
+      const x = (xs[i] + xs[i + 1]) / 2, y = (ys[j] + ys[j + 1]) / 2;
+      if (hs.some(h => x > h[0] && x < h[0] + h[2] && y > h[1] && y < h[1] + h[3])) out.push([xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j]]);
+    }
+    return out;
+  }
   function place() {
     const { bp, view: v, pose: p } = S;
     const show = !!(bp && p.m && v.visible !== false && p.st !== 'paused');
     stage.classList.toggle('off', !show);
     // 还在找格子：蓝图先淡下去，让人看得见游戏里的绿框
     const find = v.looking && !v.snapped && v.mode === 'place';
-    stage.classList.toggle('dim', p.st === 'lost' || !!find);
+    stage.classList.toggle('dim', !!find);
+    // 跟丢了也别藏起来，淡一点留在原处
+    stage.classList.toggle('lost', p.st === 'lost' && !find);
+    // 别的窗口盖住的地方不画：整张减去那几块
+    const hs = p.holes || [], W0 = innerWidth, H0 = innerHeight;
+    stage.style.clipPath = hs.length ? `path(evenodd,"M-9 -9H${W0 + 9}V${H0 + 9}H-9Z${hs.length === 1 ? hs.map(box4).join('') : union(hs).map(box4).join('')}")` : '';
     tiles.style.opacity = v.opacity ?? 0.6;
     document.body.classList.toggle('place', v.mode === 'place');
     const pill = $('pill');
     pill.classList.toggle('off', !(show && (p.st === 'lost' || find)));
     pill.classList.toggle('top', !!find);
-    if (find) pill.innerHTML = '正在找游戏里的格子…<small>选好地砖（画笔 1 格），把鼠标放到要铺的空地上停一下</small>';
-    else if (p.st === 'lost') pill.innerHTML = '镜头转得太快，蓝图跟丢了<br>停一下，正在自动找回…';
+    const flat = !(bp && bp.terrain);
+    tiles.classList.toggle('off', !flat); marks.classList.toggle('off', !flat); land.classList.toggle('off', flat); landTxt.classList.toggle('off', flat);
+    if (flat) hover.classList.add('off');
+    if (find) pill.innerHTML = '正在找游戏里的格子…<small>' + (flat ? '选好地砖（画笔 1 格），把鼠标放到要铺的空地上停一下' : '选「山体」工具（画笔 1 格），把鼠标放到平地上停一下') + '</small>';
+    else if (p.st === 'lost') pill.innerHTML = '蓝图跟丢了，停一下正在自动找回…<small>老是丢的话，摆正后点控制条上的「固定蓝图」，它就不动了</small>';
     if (!show) { hands.innerHTML = ''; $('arrow').classList.add('off'); tip.classList.add('off'); return; }
+    if (!flat) { hands.innerHTML = ''; landLater(); landTip(); return; }
     const [r0, r1] = rowsOf(bp, v), [c0, c1] = colsOf(bp, v);
     const m = mul(mul(p.m, move(c0, r0)), scale(1 / C));
     const css = `matrix3d(${m[0]},${m[3]},0,${m[6]},${m[1]},${m[4]},0,${m[7]},0,0,1,0,${m[2]},${m[5]},0,${m[8]})`;
@@ -164,7 +257,12 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
     a.classList.toggle('off', off);
     if (off) return;
     const q = at(p.m, (c0 + c1) / 2, (r0 + r1) / 2), f = q.w > 0 ? 1 : -1;
-    const t = Math.atan2((q.y - H / 2) * f, (q.x - W / 2) * f), c = Math.cos(t), s = Math.sin(t);
+    $('arrowTxt').textContent = '要铺的地方在这边';
+    point(Math.atan2((q.y - H / 2) * f, (q.x - W / 2) * f));
+  }
+  function point(t) {
+    const a = $('arrow'), W = innerWidth, H = innerHeight, c = Math.cos(t), s = Math.sin(t);
+    a.classList.remove('off');
     const k = Math.min((W / 2 - 130) / Math.abs(c || 1e-6), (H / 2 - 150) / Math.abs(s || 1e-6));
     a.style.left = W / 2 + c * k + 'px'; a.style.top = H / 2 + s * k + 'px';
     a.firstElementChild.style.transform = `rotate(${t}rad)`;
@@ -172,8 +270,9 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
 
   // 指着哪格，就告诉这格该铺什么
   function drawTip() {
+    if (S.bp && S.bp.terrain) return landTip();
     const c = S.cursor, { bp, view: v, prog } = S;
-    const hide = !c || !bp || v.mode !== 'build' || S.pose.st !== 'ok' || !S.pose.m;
+    const hide = !c || !bp || v.mode !== 'build' || !['ok', 'moved'].includes(S.pose.st) || !S.pose.m;
     tip.classList.toggle('off', hide);
     if (hide) return;
     const [x, y] = c, i = y * bp.w + x, t = bp.cells[i], st = bp.stamps && bp.stamps[i], s = t < 0 ? 0 : status(i);
@@ -273,16 +372,20 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
   addEventListener('resize', place);
 
   let was = '';
-  PP.start(what => {
+  // 告诉主程序这个页面里 1 个像素是几个屏幕像素，换屏幕、改缩放时再报一次
+  const tellScale = () => invoke('page_scale', { k: devicePixelRatio || 1 });
+  tellScale(); addEventListener('resize', tellScale);
+  PP.start((what, p) => {
     if (what === 'flash') return flash();
+    if (what === 'mark') { sweep = null; if (p[0]) { markAt(p[1]); if (p[1]) sweep = null; } return; }
     if (what === 'corners') { corners = !corners; return place(); }
     if (S.view.snapped) { if (!was) corners = false; manual = false; }
     was = S.view.snapped;
-    if (what === 'cursor') drawTip();
+    if (what === 'cursor') { if (sweep) markAt(false); drawTip(); }
     else if (what === 'pose') place();
     else draw();
   });
-  window.__PP_OVERLAY = { get C() { return C; }, draw, place };
+  window.__PP_OVERLAY = { get C() { return C; }, draw, place, drawLand };
 })();
 </script>
 </body>

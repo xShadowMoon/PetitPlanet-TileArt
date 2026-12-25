@@ -29,6 +29,7 @@ color_js = (SRC / 'color.js').read_text(encoding='utf-8').strip()
 app_js = (SRC / 'app.js').read_text(encoding='utf-8').strip()
 
 demo_js = (SRC / 'demo.js').read_text(encoding='utf-8').strip()
+land_js = (SRC / 'land.js').read_text(encoding='utf-8').strip()
 
 html = (SRC / 'template.html').read_text(encoding='utf-8')
 
@@ -48,7 +49,8 @@ def build_toy():
     demo = re.sub(r'/\*site\*/.*?/\*/site\*/\n?', '', demo_js, flags=re.S)
     demo = demo.split('\n', 1)[1]  # 去掉开头那行提到站外入口的注释
     toy_js = (SRC / 'toy.js').read_text(encoding='utf-8').strip()
-    script = '{\n' + '\n'.join([toy_js, color_js, app_js, demo]) + '\n}\n'
+    app = re.sub(r'/\*site\*/.*?/\*/site\*/\n?', '', app_js, flags=re.S)
+    script = '{\n' + '\n'.join([toy_js, color_js, app, demo]) + '\n}\n'
     out = ROOT / 'dist' / 'toy'
     shutil.rmtree(out, ignore_errors=True)
     (out / 'assets').mkdir(parents=True)
@@ -90,7 +92,8 @@ html = fill(html, [
     ('__FLOWERS__', flowers_json),
     ('__SAMPLE__', sample_uri),
     ('/*__COLOR_JS__*/', color_js),
-    ('/*__APP_JS__*/', app_js),
+    ('/*__APP_JS__*/', re.sub(r'/\*/?site\*/\n?', '', app_js)),
+    ('/*__LAND_JS__*/', land_js),
     ('/*__DEMO_JS__*/', demo_js),
 ])
 

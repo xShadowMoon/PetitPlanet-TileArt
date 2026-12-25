@@ -18,6 +18,11 @@ pub fn turn(k: usize) -> H3 {
 
 /// grid：画面里认出来的格子 -> 像素（原点随意）。返回 蓝图格子 -> grid 格子 的变换和把握程度。
 pub fn locate(bp: &Blueprint, status: &[u8], grid: &H3, rgba: &[u8], w: usize, h: usize) -> Option<(H3, f64)> {
+    locate_near(bp, status, grid, None, rgba, w, h)
+}
+
+/// now：蓝图现在的位置。要把蓝图转个 90° 才对得上的，得有更足的证据，免得一贴合蓝图就横过来
+pub fn locate_near(bp: &Blueprint, status: &[u8], grid: &H3, now: Option<&H3>, rgba: &[u8], w: usize, h: usize) -> Option<(H3, f64)> {
     let mut pts: Vec<(f64, f64, usize)> = Vec::new();
     for (i, s) in status.iter().enumerate().take(bp.cells.len()) {
         let t = bp.cells[i];
@@ -86,6 +91,7 @@ pub fn locate(bp: &Blueprint, status: &[u8], grid: &H3, rgba: &[u8], w: usize, h
     let mut all: Vec<(f64, H3)> = Vec::new();
     for k in 0..4 {
         let r = turn(k);
+        let less = now.map_or(0.0, |n| if turned(&grid.mul(&r), n, (bp.w as f64 * 0.5, bp.h as f64 * 0.5)) { 0.12 } else { 0.0 });
         let cells: Vec<(i64, i64, usize)> = pts
             .iter()
             .map(|p| {
@@ -98,7 +104,7 @@ pub fn locate(bp: &Blueprint, status: &[u8], grid: &H3, rgba: &[u8], w: usize, h
         for dy in (y0 - my1)..=(y0 + gh - my0) {
             for dx in (x0 - mx1)..=(x0 + gw - mx0) {
                 if let Some(s) = fit_score(&cells, dx - x0, dy - y0, gw, gh, &feat, nc, pts.len().min(done)) {
-                    all.push((s, H3::translate(dx as f64, dy as f64).mul(&r)));
+                    all.push((s - less, H3::translate(dx as f64, dy as f64).mul(&r)));
                 }
             }
         }
@@ -155,4 +161,39 @@ fn fit_score(cells: &[(i64, i64, usize)], dx: i64, dy: i64, gw: i64, gh: i64, fe
     let k = n.iter().filter(|v| **v > 0.0).count() as f64;
     let adj = 1.0 - (within / (nn - k).max(1.0)) / (total / (nn - 1.0));
     Some(adj * (0.8 + 0.2 * (hit as f64 / done as f64).min(1.0)))
+}
+
+/// 两个位置的方向是不是差了 45° 以上
+fn turned(a: &H3, b: &H3, mid: (f64, f64)) -> bool {
+    let arm = |m: &H3, c: (f64, f64)| {
+        let (p, q) = (m.at(c.0 - 0.5, c.1), m.at(c.0 + 0.5, c.1));
+        (q.0 - p.0, q.1 - p.1)
+    };
+    // a 的原点随意，拿画面上同一点来比
+    let p = b.at(mid.0, mid.1);
+    let Some(c) = a.inv().map(|i| i.at(p.0, p.1)) else { return false };
+    let (u, v) = (arm(a, c), arm(b, mid));
+    (u.0 * v.1 - u.1 * v.0).atan2(u.0 * v.0 + u.1 * v.1).abs() > std::f64::consts::FRAC_PI_4
+}
+
+/// 在认出来的格子上，选离蓝图当前位置最近的整格（方向也取最接近的）
+pub fn nearest(grid: &H3, h: &H3, mid: (f64, f64)) -> H3 {
+    let dir = |m: &H3| {
+        let (a, b) = (m.at(mid.0, mid.1), m.at(mid.0 + 1.0, mid.1));
+        (b.1 - a.1).atan2(b.0 - a.0)
+    };
+    let p = h.at(mid.0, mid.1);
+    let want = dir(h);
+    let mut best = (f64::MAX, *grid);
+    for k in 0..4 {
+        let g = grid.mul(&turn(k));
+        let Some(i) = g.inv() else { continue };
+        let q = i.at(p.0, p.1);
+        let m = g.mul(&H3::translate((q.0 - mid.0).round(), (q.1 - mid.1).round()));
+        let d = (dir(&m) - want + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI;
+        if d.abs() < best.0 {
+            best = (d.abs(), m);
+        }
+    }
+    best.1
 }

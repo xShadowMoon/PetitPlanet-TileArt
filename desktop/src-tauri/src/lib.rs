@@ -5,27 +5,39 @@
 
 mod capture;
 mod grab;
+mod update;
 mod worker;
 
-use blueprint_core::geom::H3;
+use blueprint_core::geom::{FOCAL, H3};
 use blueprint_core::locate::turn;
 use blueprint_core::follow::Follower;
+use blueprint_core::terrain::{self, Relief};
 use blueprint_core::verify::{Checker, Light, Memory, CORRECT};
 use blueprint_core::Blueprint;
 use capture::ScreenRect;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::menu::MenuBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::Color;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 /// 建造模式镜头拉到最远时，一格约占画面高度的 5.76%（实测 64.8 / 1125）
+/// 控制条展开时大约多宽，摆在正中间要用
+const DOCK: f64 = 470.0;
 const FAR_TILE: f64 = 0.0576;
 /// 认不出格子时该怎么做
-pub(crate) const HOW: &str = "选好地砖（画笔 1 格），把鼠标放到要铺的空地上停一下，出现绿框就会自动贴上。";
+/// 怎么让它认出格子
+pub(crate) fn how(terrain: bool) -> &'static str {
+    if terrain {
+        "选「山体」工具（画笔 1 格），把鼠标放到平地上停一下，就会自动贴上。"
+    } else {
+        "选好地砖（画笔 1 格），把鼠标放到要铺的空地上停一下，出现绿框就会自动贴上。"
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -40,6 +52,7 @@ pub struct View {
     pub color: i32,
     pub show_codes: bool,
     pub verify: bool,
+    /// 跟着镜头走。关掉就是「固定」：蓝图钉在屏幕上，镜头怎么动它都不动
     pub follow: bool,
     /// 对错判断的宽松程度，1 为标准
     pub loose: f32,
@@ -58,6 +71,12 @@ pub struct View {
     pub snapped: bool,
     /// 正在找格子。这时鼠标归游戏，游戏才会在鼠标那里画出方框
     pub looking: bool,
+    /// 改地形，不是铺砖
+    pub terrain: bool,
+    /// 地形格和刚才贴住的格子错开半格（用地砖画笔贴的就是这样；用山体工具贴的不用错开）
+    pub half: bool,
+    /// 改地形时看哪一步："all" 或 "up3"（垫到第 3 层）、"down2"、"fill"、"pour"
+    pub part: String,
 }
 
 impl Default for View {
@@ -83,6 +102,9 @@ impl Default for View {
             legend: true,
             snapped: false,
             looking: false,
+            terrain: false,
+            half: false,
+            part: "all".into(),
         }
     }
 }
@@ -107,6 +129,10 @@ pub struct Patch {
     slice_w: Option<usize>,
     recordable: Option<bool>,
     legend: Option<bool>,
+    half: Option<bool>,
+    part: Option<String>,
+    /// 蓝图贴着的那块地是第几层
+    base: Option<i32>,
 }
 
 /// 铺砖进度，给界面用
@@ -121,15 +147,23 @@ pub struct Progress {
     pub unsure: usize,
     /// 每种砖还差几块
     pub left: Vec<usize>,
+    /// 改地形时，每格现在第几层
+    pub ground: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Pose {
     /// 蓝图格子 -> 蓝图层页面坐标（CSS 像素）
     pub m: Option<[f64; 9]>,
-    /// ok | lost | paused | off
+    /// ok | lost（跟丢了）| moved（蓝图固定着，镜头不在原来的角度）| paused（游戏被挡住了）
     pub st: &'static str,
     pub rev: u64,
+    /// 画面中心和焦距（CSS 像素）。有了它才能算出高处的东西画在哪
+    pub eye: [f64; 3],
+    /// 蓝图贴着的那块地是第几层
+    pub base: i32,
+    /// 别的窗口盖住的地方：左、上、宽、高（CSS 像素）。那里不画蓝图
+    pub holes: Vec<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -177,6 +211,8 @@ pub(crate) struct Core {
     pub view: View,
     /// 蓝图格子 -> 游戏画面物理像素
     pub h: Option<H3>,
+    /// 蓝图固定着的时候，它在游戏里真正的位置（镜头动到哪都跟着算）
+    pub live: Option<H3>,
     pub rev: u64,
     /// 蓝图被挪过几次；后台算完发现变了就作废重来
     pub edits: u64,
@@ -198,6 +234,21 @@ pub(crate) struct Core {
     pub moved: bool,
     pub dirty: bool,
     pub hotkey_note: String,
+    /// 盖在游戏上面的别的窗口，和鼠标是不是正指着它们
+    pub holes: Vec<ScreenRect>,
+    pub hole: bool,
+    /// 蓝图层页面里 1 个 CSS 像素是几个屏幕像素。系统把文字调大时，和显示器缩放不一样
+    pub css: Option<f64>,
+    /// 铺好的砖和蓝图大片对不上，连着多少次了
+    pub odd: u32,
+    /// 改地形：每格现在第几层，边改边更新
+    pub ground: Arc<Vec<u8>>,
+    pub ground_rev: u64,
+    pub base: i32,
+    /// 贴合时看的是哪里（蓝图格子坐标）
+    pub spot: Option<(f64, f64)>,
+    /// 贴合那一刻的地面；后来就算把那格垫高了，贴着的那层也没变
+    pub spot_land: Arc<Vec<u8>>,
 }
 
 /// 加锁顺序固定：先 tracker 后 core，避免互相等
@@ -205,7 +256,11 @@ pub(crate) struct Core {
 pub(crate) struct App {
     pub tracker: Mutex<Follower>,
     pub core: Mutex<Core>,
+    /// 小窗展开时为了不伸出屏幕挪过：原来放在哪、挪到了哪
+    nudge: Mutex<HashMap<String, (Spot, Spot)>>,
 }
+
+type Spot = (i32, i32);
 
 impl Core {
     pub fn rows(&self) -> (usize, usize) {
@@ -237,14 +292,60 @@ impl Core {
     }
     /// 游戏画面像素 -> 蓝图层页面坐标
     pub fn to_css(&self) -> H3 {
-        let p = &self.place;
-        H3::scale(1.0 / p.scale, 1.0 / p.scale).mul(&H3::translate((p.game.x - p.ov_pos.x) as f64, (p.game.y - p.ov_pos.y) as f64))
+        let (p, k) = (&self.place, self.scale());
+        H3::scale(1.0 / k, 1.0 / k).mul(&H3::translate((p.game.x - p.ov_pos.x) as f64, (p.game.y - p.ov_pos.y) as f64))
+    }
+    pub fn scale(&self) -> f64 {
+        self.css.unwrap_or(self.place.scale)
     }
     pub fn pose(&self) -> Pose {
-        Pose { m: self.h.map(|h| self.to_css().mul(&h).normalized().0), st: if self.st.is_empty() { "ok" } else { self.st }, rev: self.rev }
+        let (p, g, k) = (&self.place, &self.place.game, self.scale());
+        let holes = self.holes.iter().map(|r| [(r.x - p.ov_pos.x) as f64 / k, (r.y - p.ov_pos.y) as f64 / k, r.width as f64 / k, r.height as f64 / k]).collect();
+        let eye = [((g.x - p.ov_pos.x) as f64 + g.width as f64 * 0.5) / k, ((g.y - p.ov_pos.y) as f64 + g.height as f64 * 0.5) / k, FOCAL * g.height as f64 / k];
+        Pose { m: self.h.map(|h| self.to_css().mul(&h).normalized().0), st: if self.st.is_empty() { "ok" } else { self.st }, rev: self.rev, eye, base: self.base, holes }
+    }
+    pub fn land(&self) -> Option<&terrain::Terrain> {
+        self.bp.as_ref()?.terrain.as_ref()
+    }
+    /// 蓝图格子 -> 贴住的那套格子，要挪多少
+    pub fn offset(&self) -> f64 {
+        if self.view.terrain && self.view.half { 0.5 } else { 0.0 }
+    }
+    pub fn relief(&self) -> Option<Relief> {
+        let bp = self.bp.as_ref().filter(|b| b.terrain.is_some())?;
+        Some(Relief::new(bp.w, bp.h, self.ground.clone(), self.base))
+    }
+    /// 画面正中间是蓝图的哪里
+    pub fn center(&self) -> Option<(f64, f64)> {
+        let g = &self.place.game;
+        self.h?.inv().map(|i| i.at(g.width as f64 * 0.5, g.height as f64 * 0.5))
+    }
+    /// 蓝图挪过以后，贴着的那块地换成了另一格，层数跟着变
+    pub fn rebase(&mut self) {
+        let Some(mut r) = self.relief() else { return };
+        if let Some(bp) = self.bp.as_ref().filter(|b| self.spot.is_some() && self.spot_land.len() == b.cells.len()) {
+            r = Relief::new(bp.w, bp.h, self.spot_land.clone(), self.base);
+        }
+        if let Some(q) = self.spot.or_else(|| self.center()) {
+            self.base = r.at(q.0, q.1).unwrap_or(0);
+        }
+    }
+    /// 蓝图在格子里挪动、旋转
+    pub fn nudge(&mut self, tr: &mut Follower, m: &H3) {
+        self.h = self.h.map(|h| h.mul(m));
+        self.live = self.live.map(|h| h.mul(m));
+        tr.shift(m);
+        self.spot = self.spot.and_then(|q| Some(m.inv()?.at(q.0, q.1)));
+        self.edits += 1;
+        self.moved = true;
+        self.rebase();
     }
     pub fn progress(&self) -> Progress {
         let Some(bp) = &self.bp else { return Progress::default() };
+        if let Some(t) = &bp.terrain {
+            let (total, correct) = t.count(&self.ground);
+            return Progress { total, correct, ground: String::from_utf8(self.ground.to_vec()).ok(), ..Default::default() };
+        }
         let mut p = Progress { left: bp.palette.iter().map(|_| 0).collect(), ..Default::default() };
         let have = self.mem.status.len() == bp.cells.len();
         if have {
@@ -277,6 +378,17 @@ impl Core {
             }
         }
         p
+    }
+    pub fn put_ground(&mut self, cells: &[(usize, u8)]) {
+        let mut g = (*self.ground).clone();
+        for (i, v) in cells {
+            if let Some(x) = g.get_mut(*i).filter(|_| terrain::valid(*v)) {
+                *x = *v;
+            }
+        }
+        self.ground = Arc::new(g);
+        self.ground_rev += 1;
+        self.dirty = true;
     }
     pub fn say(&mut self, kind: &'static str, text: impl Into<String>) {
         self.msg = Msg { text: text.into(), kind };
@@ -379,7 +491,7 @@ fn default_pose(p: &Place, (c0, r0, c1, r1): (f64, f64, f64, f64)) -> H3 {
     H3([t, 0.0, x0, 0.0, t, y0 - t * r0, 0.0, 0.0, 1.0])
 }
 
-fn hwnd(w: &WebviewWindow) -> *mut core::ffi::c_void {
+pub(crate) fn hwnd(w: &WebviewWindow) -> *mut core::ffi::c_void {
     #[cfg(windows)]
     {
         w.hwnd().map(|h| h.0).unwrap_or(core::ptr::null_mut())
@@ -402,8 +514,10 @@ fn raise_panels(app: &AppHandle) {
 }
 
 pub(crate) fn apply_windows(app: &AppHandle, v: &View) {
+    // 鼠标指着盖在游戏上的别的窗口时，要点得到它
+    let hole = app.state::<App>().core.lock().unwrap().hole;
     if let Some(ov) = app.get_webview_window("overlay") {
-        let _ = ov.set_ignore_cursor_events(v.mode == "build" || v.looking);
+        let _ = ov.set_ignore_cursor_events(v.mode == "build" || v.looking || hole);
         let vis = ov.is_visible().unwrap_or(false);
         if v.visible && !vis {
             let _ = ov.show();
@@ -413,7 +527,7 @@ pub(crate) fn apply_windows(app: &AppHandle, v: &View) {
     }
     if let Some(l) = app.get_webview_window("legend") {
         let vis = l.is_visible().unwrap_or(false);
-        let want = v.legend && v.visible;
+        let want = v.legend && v.visible && !v.terrain;
         if want != vis {
             let _ = if want { l.show() } else { l.hide() };
         }
@@ -463,13 +577,13 @@ fn build_windows(app: &AppHandle, p: &Place) -> Result<(), String> {
         });
     }
     if app.get_webview_window("dock").is_none() {
-        let w = 820.0_f64.min(gw - 20.0);
+        let w = DOCK.min(gw - 20.0);
         let d = float("dock", "dock.html", "蓝图控制条", w, 120.0, gx + (gw - w) * 0.5, gy + 8.0)?;
         capture::set_no_activate(hwnd(&d));
     }
     if app.get_webview_window("legend").is_none() {
         // 左侧中部：避开左上角的建造页签和下面的物品栏
-        let l = float("legend", "legend.html", "地砖编号图", 236.0, 420.0_f64.min(gh * 0.56), gx + 10.0, gy + gh * 0.16)?;
+        let l = float("legend", "legend.html", "地砖编号图", 200.0, 420.0_f64.min(gh * 0.56), gx + 10.0, gy + gh * 0.16)?;
         capture::set_no_activate(hwnd(&l));
     }
     if let Some(ov) = app.get_webview_window("overlay") {
@@ -492,6 +606,9 @@ struct Save {
     status: Vec<u8>,
     correct: usize,
     total: usize,
+    /// 改地形时，每格现在第几层
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ground: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -502,6 +619,7 @@ struct SaveInfo {
     total: usize,
     /// 距离上次保存过了多少分钟
     minutes: u64,
+    terrain: bool,
 }
 
 fn save_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -524,6 +642,9 @@ fn save_name(bp: &Blueprint) -> String {
         }
         eat(1);
     }
+    if let Some(t) = &bp.terrain {
+        t.now.bytes().chain(t.goal.bytes()).for_each(&mut eat);
+    }
     format!("{h:016x}.json")
 }
 
@@ -536,14 +657,20 @@ pub(crate) fn save_now(app: &AppHandle) {
         }
         c.dirty = false;
         let Some(bp) = c.bp.clone() else { return };
-        (bp, c.view.clone(), c.mem.status.clone(), c.progress())
+        let status = if bp.terrain.is_some() { vec![0; bp.cells.len()] } else { c.mem.status.clone() };
+        (bp, c.view.clone(), status, c.progress())
     };
-    if p.correct == 0 {
+    // 还没动工就不存
+    let begun = match &bp.terrain {
+        Some(t) => p.ground.as_ref().is_some_and(|g| *g != t.now),
+        None => p.correct > 0,
+    };
+    if !begun {
         return;
     }
     let Some(dir) = save_dir(app) else { return };
     let name = save_name(&bp);
-    let s = Save { blueprint: (*bp).clone(), view, status, correct: p.correct, total: p.total };
+    let s = Save { blueprint: (*bp).clone(), view, status, correct: p.correct, total: p.total, ground: p.ground };
     if let Ok(t) = serde_json::to_vec(&s) {
         // 先写临时文件再换名，断电也不会留下半截存档
         let tmp = dir.join(format!("{name}.tmp"));
@@ -576,6 +703,13 @@ fn saves(dir: &PathBuf) -> Vec<(std::time::SystemTime, PathBuf)> {
 
 fn load(path: &PathBuf) -> Option<Save> {
     let s: Save = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    if let Some(t) = &s.blueprint.terrain {
+        let n = s.blueprint.cells.len();
+        let g = s.ground.as_ref()?;
+        if t.check(n).is_err() || g.len() != n || !g.bytes().all(terrain::valid) {
+            return None;
+        }
+    }
     (s.status.len() == s.blueprint.cells.len() && s.blueprint.cells.len() == s.blueprint.w * s.blueprint.h).then_some(s)
 }
 
@@ -583,7 +717,7 @@ fn load(path: &PathBuf) -> Option<Save> {
 async fn saved_progress(app: AppHandle) -> Option<SaveInfo> {
     let (t, p) = saves(&save_dir(&app)?).into_iter().next()?;
     let s = load(&p)?;
-    Some(SaveInfo { w: s.blueprint.w, h: s.blueprint.h, correct: s.correct, total: s.total, minutes: t.elapsed().map_or(0, |d| d.as_secs() / 60) })
+    Some(SaveInfo { w: s.blueprint.w, h: s.blueprint.h, correct: s.correct, total: s.total, minutes: t.elapsed().map_or(0, |d| d.as_secs() / 60), terrain: s.blueprint.terrain.is_some() })
 }
 
 // ---------- 命令 ----------
@@ -591,6 +725,9 @@ async fn saved_progress(app: AppHandle) -> Option<SaveInfo> {
 fn check_blueprint(bp: &Blueprint) -> Result<(), String> {
     if bp.w == 0 || bp.h == 0 || bp.w * bp.h != bp.cells.len() || bp.cells.iter().any(|c| *c >= bp.palette.len() as i32) {
         return Err("蓝图数据不完整".into());
+    }
+    if let Some(t) = &bp.terrain {
+        return t.check(bp.cells.len()).map_err(Into::into);
     }
     if !bp.cells.iter().any(|c| *c >= 0) {
         return Err("这张图没有要铺的砖".into());
@@ -600,6 +737,9 @@ fn check_blueprint(bp: &Blueprint) -> Result<(), String> {
 
 async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result<(), String> {
     check_blueprint(&bp)?;
+    if capture::find_game_window_rect().is_none() && capture::wake_game() {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
     let place = find_place(&app);
     let saved = saved.or_else(|| load(&save_dir(&app)?.join(save_name(&bp))));
     {
@@ -612,7 +752,7 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
         if !same || c.h.is_none() {
             tr.clear();
             let old = c.view.clone();
-            c.view = View { opacity: old.opacity, show_codes: old.show_codes, legend: old.legend, loose: old.loose, ..View::default() };
+            c.view = View { opacity: old.opacity, show_codes: old.show_codes, legend: old.legend, loose: old.loose, follow: old.follow, ..View::default() };
             c.mem = Memory::default();
             c.light = Light::default();
             // 一屏放得下就整张显示，放不下自动分块
@@ -621,7 +761,22 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
             c.view.slice_w = wide.clamp(8, 60);
             c.view.slice_on = bp.h > per + 2 || bp.w > c.view.slice_w + 2;
             c.view.slice_size = per + 2;
-            if let Some(s) = &saved {
+            c.spot = None;
+            c.live = None;
+            c.odd = 0;
+            c.base = 0;
+            if let Some(t) = &bp.terrain {
+                // 地形是立体的，画多少都只画看得见的，不用分块
+                c.view.slice_on = false;
+                c.view.terrain = true;
+                c.view.part = "auto".into();
+                c.ground = Arc::new(saved.as_ref().and_then(|s| s.ground.clone()).unwrap_or_else(|| t.now.clone()).into_bytes());
+                c.ground_rev += 1;
+            }
+            if let Some(s) = saved.as_ref().filter(|s| s.ground.is_some()) {
+                c.view.part.clone_from(&s.view.part);
+                c.view.half = s.view.half;
+            } else if let Some(s) = &saved {
                 c.mem.status.clone_from(&s.status);
                 c.mem.detected = vec![-1; s.status.len()];
                 c.mem.other = vec![None; s.status.len()];
@@ -634,8 +789,10 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
                 c.view.row = s.view.row;
                 c.view.color = s.view.color;
             }
+            let view = bp.terrain.as_ref().map(|t| t.focus(bp.w)).map(|(x, y)| (x as f64 - 11.5, y as f64 - 6.0, x as f64 + 12.5, y as f64 + 7.0));
             c.bp = Some(Arc::new(bp));
-            c.h = Some(default_pose(&place, c.area()));
+            c.h = Some(default_pose(&place, view.unwrap_or_else(|| c.area())));
+            c.rebase();
         } else {
             c.bp = Some(Arc::new(bp));
         }
@@ -656,13 +813,27 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
         c.look(900);
     }
     build_windows(&app, &place)?;
+    mark_key(&app, true);
     let v = app.state::<App>().core.lock().unwrap().view.clone();
     apply_windows(&app, &v);
+    // 趁自己还在最前面，先把游戏请上来，再收起主窗口。反过来的话，系统会挑别的窗口顶上来，把游戏挡住
+    if let Some(h) = place.hwnd {
+        capture::bring_to_front(h);
+    }
     if let Some(m) = app.get_webview_window("main") {
         let _ = m.minimize();
     }
     if let Some(h) = place.hwnd {
         capture::bring_to_front(h);
+        // 控制条第一次加载好时会把焦点抢过去，再还给游戏
+        std::thread::spawn(move || {
+            for ms in [600, 900, 1200] {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                if capture::front_is_self() && !capture::mouse_down() {
+                    capture::bring_to_front(h);
+                }
+            }
+        });
     }
     emit_all(&app);
     Ok(())
@@ -687,6 +858,10 @@ fn sync_overlay_blueprint(app: AppHandle, state: State<App>, blueprint: Blueprin
     check_blueprint(&blueprint)?;
     {
         let mut c = state.core.lock().unwrap();
+        // 正在改地形，和主界面那张图没关系
+        if c.view.terrain {
+            return Ok(());
+        }
         if let Some(old) = c.bp.clone() {
             if save_name(&old) != save_name(&blueprint) {
                 let id = |b: &Blueprint, i: usize| b.palette.get(b.cells[i] as usize).map(|p| p.id.clone());
@@ -735,7 +910,8 @@ fn set_mode(c: &mut Core, build: bool) {
             if c.by_hand {
                 c.say("info", "照你对的位置铺。鼠标停到空地上、出现绿框时，会自动帮你对齐到格子。");
             } else {
-                c.say("warn", format!("蓝图还没贴住游戏格子。{HOW}"));
+                let how = how(c.view.terrain);
+                c.say("warn", format!("蓝图还没贴住游戏格子。{how}"));
             }
         }
     } else {
@@ -752,13 +928,35 @@ fn update_view(app: AppHandle, state: State<App>, patch: Patch) {
         let mut tr = state.tracker.lock().unwrap();
         let mut c = state.core.lock().unwrap();
         let (before, bcol) = (c.rows(), c.cols());
+        if let Some(on) = patch.follow.filter(|on| *on != c.view.follow) {
+            let live = c.live.take();
+            if on {
+                // 不固定了：回到它在游戏里真正的位置
+                c.h = live.or(c.h);
+                c.st = "ok";
+                c.say("info", "");
+            } else {
+                c.say("ok", "蓝图固定住了，镜头怎么动它都不动。转回现在这个角度，就正好对得上。");
+            }
+            c.rev += 1;
+        }
         if let Some(m) = &patch.mode {
             set_mode(&mut c, m == "build");
         }
         macro_rules! set {
             ($($f:ident),*) => { $(if let Some(x) = patch.$f.clone() { c.view.$f = x; })* };
         }
-        set!(visible, filter, row, color, show_codes, verify, follow, slice_on, slice_start, slice_col, recordable, legend);
+        set!(visible, filter, row, color, show_codes, verify, follow, slice_on, slice_start, slice_col, recordable, legend, part);
+        if let Some(on) = patch.half.filter(|on| c.view.terrain && *on != c.view.half) {
+            c.view.half = on;
+            let d = if on { -0.5 } else { 0.5 };
+            c.nudge(&mut tr, &H3::translate(d, d));
+            c.rev += 1;
+        }
+        if let Some(b) = patch.base.filter(|_| c.view.terrain) {
+            c.base = b.clamp(0, terrain::TOP);
+            c.edits += 1;
+        }
         if let Some(x) = patch.opacity {
             c.view.opacity = x.clamp(0.15, 1.0);
         }
@@ -771,7 +969,7 @@ fn update_view(app: AppHandle, state: State<App>, patch: Patch) {
         if let Some(x) = patch.slice_w {
             c.view.slice_w = x.clamp(4, 80);
         }
-        if patch.follow == Some(true) || patch.recordable == Some(false) {
+        if patch.recordable == Some(false) {
             c.want_anchor = true;
         }
         if patch.recordable == Some(true) && c.view.solo {
@@ -815,13 +1013,48 @@ fn shift_cells(app: AppHandle, state: State<App>, dx: i32, dy: i32, turns: Optio
             let (cx, cy) = (((a.0 + a.2) * 0.5).floor(), ((a.1 + a.3) * 0.5).floor());
             m = m.mul(&H3::translate(cx, cy)).mul(&turn(k)).mul(&H3::translate(-cx, -cy));
         }
-        c.h = c.h.map(|h| h.mul(&m));
-        tr.shift(&m);
+        c.nudge(&mut tr, &m);
         c.rev = c.rev.max(rev);
-        c.edits += 1;
-        c.moved = true;
     }
     emit_view(&app);
+}
+
+/// 点了全图上的一格：把蓝图的这一格挪到画面正中间
+#[tauri::command]
+fn jump_to(app: AppHandle, state: State<App>, x: f64, y: f64) {
+    {
+        let mut tr = state.tracker.lock().unwrap();
+        let mut c = state.core.lock().unwrap();
+        // 高处的地面看着比贴住的那层近，按那一格自己的高度算
+        let (Some(h), Some(r)) = (c.h, c.relief()) else { return };
+        let g = c.place.game;
+        let (w, hh) = (g.width as f64, g.height as f64);
+        let q = match (r.at(x, y), blueprint_core::geom::Camera::from_h3(&h, w, hh)) {
+            (Some(l), Some((cam, _))) => blueprint_core::mark::lift(&cam, (l - c.base) as f64).h3(w, hh).inv(),
+            _ => h.inv(),
+        };
+        let Some(q) = q.map(|i| i.at(w * 0.5, hh * 0.5)) else { return };
+        let m = H3::translate((q.0 - x).round(), (q.1 - y).round());
+        c.nudge(&mut tr, &m);
+        c.rev += 1;
+        let zone = c.land().is_some_and(|t| t.area.is_some());
+        c.say("info", if zone { "再拖动蓝图，让蓝图的虚线和游戏里的虚线重合，就可以开始改了。" } else { "再拖动蓝图，让白线正好压在游戏里的崖边上，就可以开始改了。" });
+    }
+    emit_view(&app);
+}
+
+/// 改好了（或者标错了要退回）的格子：[第几格, 现在是什么]
+#[tauri::command]
+fn set_ground(app: AppHandle, state: State<App>, cells: Vec<(usize, u8)>) {
+    let p = {
+        let mut c = state.core.lock().unwrap();
+        if c.land().is_none() {
+            return;
+        }
+        c.put_ground(&cells);
+        c.progress()
+    };
+    let _ = app.emit("bp-progress", &p);
 }
 
 /// 手动摆放：直接给出 蓝图格子 -> 页面坐标
@@ -835,6 +1068,7 @@ fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
             return;
         }
         c.h = Some(inv.mul(&H3(m)));
+        c.live = None;
         c.view.snapped = false;
         c.stop();
         c.by_hand = true;
@@ -843,6 +1077,8 @@ fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
         c.want_anchor = true;
         tr.clear();
         c.moved = true;
+        c.spot = None;
+        c.rebase();
     }
     emit_view(&app);
 }
@@ -902,7 +1138,12 @@ fn clear_progress(app: AppHandle, state: State<App>) {
         c.mem = Memory::default();
         c.light = Light::default();
         c.dirty = false;
-        c.say("info", "已清空，重新开始检查。");
+        if let Some(t) = c.land().map(|t| t.now.clone()) {
+            c.ground = Arc::new(t.into_bytes());
+            c.ground_rev += 1;
+        }
+        let land = c.view.terrain;
+        c.say("info", if land { "已清空，从头开始改。" } else { "已清空，重新开始检查。" });
         c.bp.as_ref().map(|b| save_name(b))
     };
     if let (Some(d), Some(f)) = (save_dir(&app), file) {
@@ -911,13 +1152,47 @@ fn clear_progress(app: AppHandle, state: State<App>) {
     emit_all(&app);
 }
 
+/// 小窗跟着内容变大小。width、height 是屏幕像素：系统把文字调大时，按显示器缩放算会切掉一截
 #[tauri::command]
-fn resize_panel(app: AppHandle, label: String, width: f64, height: f64) {
-    if label == "dock" || label == "legend" {
-        if let Some(w) = app.get_webview_window(&label) {
-            let _ = w.set_size(LogicalSize::new(width.clamp(60.0, 1200.0), height.clamp(36.0, 900.0)));
+fn resize_panel(app: AppHandle, state: State<App>, label: String, width: f64, height: f64) {
+    if label != "dock" && label != "legend" {
+        return;
+    }
+    let Some(w) = app.get_webview_window(&label) else { return };
+    let (cw, ch) = (width.clamp(40.0, 5000.0) as i32, height.clamp(20.0, 4000.0) as i32);
+    let _ = w.set_size(PhysicalSize::new(cw as u32, ch as u32));
+    // 正拖着窗口走，别抢
+    if capture::mouse_down() {
+        return;
+    }
+    // 变大以后伸到屏幕外面的，挪回来；缩小以后再回到原来放的地方，不然贴边放的会越跑越远
+    if let (Ok(now), Ok(Some(m))) = (w.outer_position(), w.current_monitor()) {
+        let mut nudge = state.nudge.lock().unwrap();
+        let p = nudge.remove(&label).filter(|(_, to)| *to == (now.x, now.y)).map_or(now, |(from, _)| PhysicalPosition::new(from.0, from.1));
+        let (o, s) = (m.position(), m.size());
+        let x = p.x.min(o.x + s.width as i32 - cw).max(o.x);
+        let y = p.y.min(o.y + s.height as i32 - ch).max(o.y);
+        if (x, y) != (now.x, now.y) {
+            let _ = w.set_position(PhysicalPosition::new(x, y));
+        }
+        if (x, y) != (p.x, p.y) {
+            nudge.insert(label, ((p.x, p.y), (x, y)));
         }
     }
+}
+
+/// 蓝图层页面报上来：1 个 CSS 像素是几个屏幕像素
+#[tauri::command]
+fn page_scale(app: AppHandle, state: State<App>, k: f64) {
+    {
+        let mut c = state.core.lock().unwrap();
+        if !(0.4..=8.0).contains(&k) || c.css == Some(k) {
+            return;
+        }
+        c.css = Some(k);
+        c.rev += 1;
+    }
+    emit_view(&app);
 }
 
 /// 控制条和编号图拖丢了，放回默认位置
@@ -927,8 +1202,7 @@ fn reset_panels(app: AppHandle) {
     let (gx, gy) = (p.game.x as f64 / p.scale, p.game.y as f64 / p.scale);
     let (gw, gh) = (p.game.width as f64 / p.scale, p.game.height as f64 / p.scale);
     if let Some(d) = app.get_webview_window("dock") {
-        let w = d.outer_size().map_or(820.0, |s| s.width as f64 / p.scale);
-        let _ = d.set_position(LogicalPosition::new(gx + (gw - w) * 0.5, gy + 8.0));
+        let _ = d.set_position(LogicalPosition::new(gx + (gw - DOCK) * 0.5, gy + 8.0));
     }
     if let Some(l) = app.get_webview_window("legend") {
         let _ = l.set_position(LogicalPosition::new(gx + 10.0, gy + gh * 0.16));
@@ -1049,8 +1323,23 @@ fn close_overlay(app: AppHandle) {
             let _ = w.hide();
         }
     }
+    mark_key(&app, false);
     let _ = app.emit("bp-closed", ());
     show_main(app);
+}
+
+/// F6 只在改地形时占用，平时留给别的软件
+fn mark_key(app: &AppHandle, open: bool) {
+    let on = open && app.state::<App>().core.lock().unwrap().view.terrain;
+    let g = app.global_shortcut();
+    for k in [Shortcut::new(None, Code::F6), Shortcut::new(Some(Modifiers::SHIFT), Code::F6)] {
+        if on != g.is_registered(k) {
+            let r = if on { g.register(k) } else { g.unregister(k) };
+            if r.is_err() && on {
+                app.state::<App>().core.lock().unwrap().say("warn", "快捷键 F6 被别的程序占用了，改好的地方可以点「这一步都改好了」来标记。");
+            }
+        }
+    }
 }
 
 fn on_hotkey(app: &AppHandle, key: Code) {
@@ -1081,6 +1370,8 @@ fn on_hotkey(app: &AppHandle, key: Code) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 要赶在「只开一个」的检查之前，不然会以为旧版还开着
+    update::tidy();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app.clone())))
         .manage(App::default())
@@ -1089,6 +1380,11 @@ pub fn run() {
             app.handle().plugin(
                 tauri_plugin_global_shortcut::Builder::new()
                     .with_handler(|a, s, e| {
+                        if s.key == Code::F6 {
+                            // 按住不放、鼠标划过去，就一路标过去；同时按着 Shift 是标整片
+                            let _ = a.emit("bp-mark", (e.state() == ShortcutState::Pressed, s.mods.contains(Modifiers::SHIFT)));
+                            return;
+                        }
                         if e.state() == ShortcutState::Pressed {
                             on_hotkey(a, s.key);
                         }
@@ -1122,6 +1418,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            update::check_update,
+            update::install_update,
             open_overlay,
             resume_overlay,
             saved_progress,
@@ -1129,8 +1427,11 @@ pub fn run() {
             get_snapshot,
             update_view,
             shift_cells,
+            jump_to,
+            set_ground,
             set_pose,
             snap_now,
+            page_scale,
             stop_looking,
             clear_progress,
             resize_panel,

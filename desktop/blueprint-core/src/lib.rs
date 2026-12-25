@@ -7,6 +7,7 @@ mod motif;
 pub mod pins;
 mod real;
 pub mod snap;
+pub mod terrain;
 pub mod track;
 pub mod verify;
 
@@ -55,6 +56,9 @@ pub struct Blueprint {
     /// 蓝图没用到的其他路面，铺错时用来说出铺成了什么
     #[serde(default)]
     pub others: Vec<PaletteItem>,
+    /// 有这个就是改地形，不是铺砖
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<terrain::Terrain>,
 }
 
 fn default_version() -> u32 {

@@ -99,24 +99,135 @@ pub fn mouse_down() -> bool {
     false
 }
 
-/// 当前最前面的窗口是不是游戏或本程序
+/// 盖在游戏上面的别的窗口（桌面像素）。mine 是蓝图自己的几个窗口；说不准时返回 None，照旧就行
 #[cfg(windows)]
-pub fn front_is_game_or_self(game: isize) -> bool {
-    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    unsafe {
-        let f = GetForegroundWindow();
-        if f.is_null() || f as isize == game {
-            return true;
+pub fn windows_over(game: isize, rect: ScreenRect, mine: &[isize]) -> Option<Vec<ScreenRect>> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    };
+    struct Ctx<'a> {
+        game: isize,
+        pid: u32,
+        rect: ScreenRect,
+        mine: &'a [isize],
+        out: Vec<ScreenRect>,
+        met: bool,
+    }
+    unsafe extern "system" fn each(w: HWND, p: LPARAM) -> BOOL {
+        let c = &mut *(p as *mut Ctx);
+        // 从最上面一个个往下数，数到游戏就停
+        if w as isize == c.game {
+            c.met = true;
+            return 0;
+        }
+        if c.mine.contains(&(w as isize)) || IsWindowVisible(w) == 0 || IsIconic(w) != 0 {
+            return 1;
+        }
+        // 一直置顶的多半是桌宠、帧数显示这类小东西，不算
+        let ex = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
+        if ex & (WS_EX_TOPMOST | WS_EX_TRANSPARENT) != 0 {
+            return 1;
         }
         let mut pid = 0u32;
-        GetWindowThreadProcessId(f, &mut pid);
+        GetWindowThreadProcessId(w, &mut pid);
+        let mut hid = 0u32;
+        DwmGetWindowAttribute(w, DWMWA_CLOAKED as u32, &mut hid as *mut u32 as _, 4);
+        if pid == c.pid || hid != 0 {
+            return 1;
+        }
+        let mut r: RECT = core::mem::zeroed();
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut r as *mut RECT as _, core::mem::size_of::<RECT>() as u32) != 0 && GetWindowRect(w, &mut r) == 0 {
+            return 1;
+        }
+        let g = c.rect;
+        let (x0, y0) = (r.left.max(g.x), r.top.max(g.y));
+        let (x1, y1) = (r.right.min(g.x + g.width as i32), r.bottom.min(g.y + g.height as i32));
+        if x1 - x0 >= 40 && y1 - y0 >= 40 {
+            c.out.push(ScreenRect { x: x0, y: y0, width: (x1 - x0) as u32, height: (y1 - y0) as u32 });
+        }
+        1
+    }
+    unsafe {
+        let f = GetForegroundWindow();
+        if f.is_null() {
+            return None;
+        }
+        if f as isize == game {
+            return Some(Vec::new());
+        }
+        let mut c = Ctx { game, pid: 0, rect, mine, out: Vec::new(), met: false };
+        GetWindowThreadProcessId(game as _, &mut c.pid);
+        EnumWindows(Some(each), &mut c as *mut Ctx as LPARAM);
+        c.met.then_some(c.out)
+    }
+}
+#[cfg(not(windows))]
+pub fn windows_over(_game: isize, _rect: ScreenRect, _mine: &[isize]) -> Option<Vec<ScreenRect>> {
+    None
+}
+
+/// 游戏画面被挡住了多少（0～1）
+pub fn covered(game: ScreenRect, over: &[ScreenRect]) -> f64 {
+    let (n, m) = (32, 18);
+    let hit = (0..n * m)
+        .filter(|i| {
+            let x = game.x as f64 + (0.5 + (i % n) as f64) / n as f64 * game.width as f64;
+            let y = game.y as f64 + (0.5 + (i / n) as f64) / m as f64 * game.height as f64;
+            over.iter().any(|r| r.has(x as i32, y as i32))
+        })
+        .count();
+    hit as f64 / (n * m) as f64
+}
+
+impl ScreenRect {
+    pub fn has(&self, x: i32, y: i32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.width as i32 && y < self.y + self.height as i32
+    }
+}
+
+/// 游戏最小化了就放出来
+#[cfg(windows)]
+pub fn wake_game() -> bool {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, IsIconic, IsWindowVisible, ShowWindowAsync, SW_RESTORE};
+    unsafe extern "system" fn each(w: HWND, p: LPARAM) -> BOOL {
+        let mut b = [0u16; 128];
+        if IsWindowVisible(w) != 0 && IsIconic(w) != 0 {
+            let n = GetWindowTextW(w, b.as_mut_ptr(), 128);
+            if n > 0 && is_game_title(&String::from_utf16_lossy(&b[..n as usize])) {
+                *(p as *mut isize) = w as isize;
+                return 0;
+            }
+        }
+        1
+    }
+    let mut w = 0isize;
+    unsafe {
+        EnumWindows(Some(each), &mut w as *mut isize as LPARAM);
+        w != 0 && ShowWindowAsync(w as _, SW_RESTORE) != 0
+    }
+}
+#[cfg(not(windows))]
+pub fn wake_game() -> bool {
+    false
+}
+
+/// 当前最前面的是不是本程序的窗口
+#[cfg(windows)]
+pub fn front_is_self() -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
         pid == GetCurrentProcessId()
     }
 }
 #[cfg(not(windows))]
-pub fn front_is_game_or_self(_game: isize) -> bool {
-    true
+pub fn front_is_self() -> bool {
+    false
 }
 
 /// 把游戏切到最前
@@ -309,7 +420,15 @@ pub fn capture_region_bgra(_rect: ScreenRect) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_game_title;
+    use super::{covered, is_game_title, ScreenRect};
+    #[test]
+    fn half_covered_is_not_gone() {
+        let r = |x, y, width, height| ScreenRect { x, y, width, height };
+        let g = r(100, 50, 1600, 900);
+        assert_eq!(covered(g, &[]), 0.0);
+        assert!((covered(g, &[r(100, 50, 800, 900)]) - 0.5).abs() < 0.02);
+        assert_eq!(covered(g, &[r(100, 50, 800, 900), r(900, 0, 900, 1000)]), 1.0);
+    }
     #[test]
     fn only_the_game_itself_counts() {
         for t in ["星布谷地", "Petit Planet", "PetitPlanet", "云·星布谷地"] {
