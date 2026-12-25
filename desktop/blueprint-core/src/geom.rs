@@ -140,6 +140,12 @@ pub struct Camera {
     pub ty: f64,
 }
 
+/// 屏幕比 16:9 窄（16:10 的笔记本）时，不知道游戏是上下多露一点还是左右少露一点。
+/// 上下多露的话，一格占画面高度的比例小一些，算出来的镜头就更远：最远能到多少要跟着放宽这么多倍
+pub fn slack(w: f64, h: f64) -> f64 {
+    (16.0 / 9.0 * h / w).clamp(1.0, 1.4)
+}
+
 impl Camera {
     pub fn h3(&self, w: f64, h: f64) -> H3 {
         let f = FOCAL * h;

@@ -1,6 +1,6 @@
 //! 网格吸附：从画面里找出游戏地面的格子（白色网格线或砖缝都行），算出真实镜头。
 
-use crate::geom::{is_hud, solve5, Camera, H3};
+use crate::geom::{is_hud, slack, solve5, Camera, H3};
 use crate::img::Gray;
 use crate::mark::Mark;
 
@@ -481,7 +481,7 @@ pub fn detect_lines(g: &Gray, focus: (f64, f64), yaw_hint: Option<f64>) -> Optio
 pub fn fit_lines(g: &Gray, tl: &Edges, cam: Camera, focus: (f64, f64)) -> Option<Snap> {
     let (cam, n, err) = polish(g, cam, focus);
     let sure = support(tl, &cam, focus, 2).min(support(tl, &cam, focus, 3) + 0.12);
-    (n >= 14 && err < 0.4 && sure >= MIN_SURE && RANGE.contains(&cam.dist)).then_some(Snap { cam, score: 1.0, sure })
+    (n >= 14 && err < 0.4 && sure >= MIN_SURE && in_range(g, &cam, focus)).then_some(Snap { cam, score: 1.0, sure })
 }
 
 /// 在 focus 附近的一大块地面里找格子或砖缝，返回几个精修过的候选
@@ -525,7 +525,7 @@ fn find(sm: &Gray, e: &Edges, focus: (f64, f64), yaw_hint: Option<f64>, win: &Wi
                 })
             })
             .collect();
-        hs.into_iter().filter_map(|h| h.join().ok()).filter(|s| RANGE.contains(&s.cam.dist)).collect()
+        hs.into_iter().filter_map(|h| h.join().ok()).filter(|s| in_range(sm, &s.cam, focus)).collect()
     })
 }
 
@@ -705,6 +705,36 @@ pub fn evidence(e: &Edges, cam: &Camera) -> f64 {
 /// 镜头能拉到的最近和最远（实机录像里 18.4~35.6，越平视越远）。
 /// 最近时的半格线算出来是 36.9，刚好出界，不会再被当成一格
 const RANGE: std::ops::Range<f64> = 17.9..36.3;
+fn in_range(g: &Gray, c: &Camera, focus: (f64, f64)) -> bool {
+    RANGE.contains(&c.dist) || (RANGE.end..RANGE.end * slack(g.w as f64, g.h as f64)).contains(&c.dist) && !halved(g, c, focus)
+}
+
+/// 线一条亮一条淡，隔着来：亮的是整格线，淡的是半格线，把半格当成一格了
+fn halved(g: &Gray, cam: &Camera, focus: (f64, f64)) -> bool {
+    let hm = cam.h3(g.w as f64, g.h as f64);
+    let Some(q) = hm.inv().map(|i| i.at(focus.0, focus.1)) else { return true };
+    let (cx, cy) = (q.0.round() as i32, q.1.round() as i32);
+    let mut worst = f64::MAX;
+    for dir in 0..2 {
+        let mut s = [(0.0f64, 1e-6f64); 2];
+        let (u0, v0) = if dir == 0 { (cx, cy) } else { (cy, cx) };
+        for u in u0 - 4..=u0 + 4 {
+            for k in 0..48 {
+                let v = v0 as f64 - 4.0 + (k as f64 + 0.5) / 6.0;
+                let pt = |o: f64| if dir == 0 { hm.at(u as f64 + o, v) } else { hm.at(v, u as f64 + o) };
+                let at = |o: f64| { let p = pt(o); g.bil(p.0, p.1).map(|v| v as f64) };
+                if let (Some(on), Some(a), Some(b)) = (at(0.0), at(0.16), at(-0.16)) {
+                    let i = u.rem_euclid(2) as usize;
+                    s[i].0 += (on - 0.5 * (a + b)).clamp(-20.0, 60.0);
+                    s[i].1 += 1.0;
+                }
+            }
+        }
+        let (a, b) = (s[0].0 / s[0].1, s[1].0 / s[1].1);
+        worst = worst.min(a.max(b) / a.min(b).max(0.3));
+    }
+    worst > 1.3
+}
 
 /// 有多少段格线真的看得见（横竖两个方向里较差的那个）。认错的格子往往只有一两条线碰巧压在花纹、台阶边上。
 pub fn support(e: &Edges, cam: &Camera, focus: (f64, f64), r: i32) -> f64 {

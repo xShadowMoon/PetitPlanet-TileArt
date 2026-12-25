@@ -3,7 +3,7 @@
 //! 雪地上白色网格线几乎看不见，但这个方框总是清清楚楚，而且正好是一格。先认出它，
 //! 就知道一格有多大、朝哪边、在哪里，再顺着它去量淡得看不清的线。
 
-use crate::geom::{is_hud, solve5, Camera, H3};
+use crate::geom::{is_hud, slack, solve5, Camera, H3};
 use crate::img::Gray;
 
 /// 框线的中心比格子边线往里缩这么多格（实机截图量的）
@@ -153,10 +153,10 @@ impl Mark {
         self.seen() + 0.5 * self.worst() - 2.0 * self.err
     }
     /// 值得拿去和旁边的线核对
-    fn fair(&self) -> bool {
+    fn fair(&self, w: f64, h: f64) -> bool {
         // 横竖两个方向至少各看清一条边
         let two = self.hit[0].max(self.hit[1]).min(self.hit[2].max(self.hit[3])) >= 0.6;
-        two && self.seen() >= 0.5 && self.err < 0.25 && self.top > 12.0 && self.tinted() && (CLOSE..FAR).contains(&self.cam.dist)
+        two && self.seen() >= 0.5 && self.err < 0.25 && self.top > 12.0 && self.tinted() && (CLOSE..FAR * slack(w, h)).contains(&self.cam.dist)
     }
     /// 框线真的是绿的或红的（橙黄的家具、砖缝不算）
     fn tinted(&self) -> bool {
@@ -343,7 +343,7 @@ pub fn seek(p: &Patch, prior: Prior) -> Vec<Mark> {
         for (k, g) in g.iter().enumerate() {
             let Some(g) = g else { continue };
             for m in rough(p, g, far).into_iter().filter_map(|c| fit(p, k, c, prior, 5.0)) {
-                if !m.fair() || apart(&m.cam, p.at, p.w, p.h) > far + 0.1 {
+                if !m.fair(p.w, p.h) || apart(&m.cam, p.at, p.w, p.h) > far + 0.1 {
                     continue;
                 }
                 let c = mid(&m);
@@ -397,7 +397,7 @@ pub fn on(p: &Patch, cam: &Camera, cells: &[(f64, f64)], out: f64) -> Option<((f
         for c in cells {
             let start = Camera { tx: cam.tx - c.0, ty: cam.ty - c.1, ..*cam };
             let Some(m) = fit(p, k, start, prior, far) else { continue };
-            if m.strong() && m.fair() && apart(&m.cam, p.at, p.w, p.h) < out && best.as_ref().is_none_or(|b| m.score() > b.1.score()) {
+            if m.strong() && m.fair(p.w, p.h) && apart(&m.cam, p.at, p.w, p.h) < out && best.as_ref().is_none_or(|b| m.score() > b.1.score()) {
                 best = Some((*c, m));
             }
         }
@@ -519,7 +519,7 @@ fn squares(p: &Patch, g: &Gray, pitch: f64, yaw: f64, out: f64) -> Option<(f32, 
     let mut best = (12.0f32, 0, 0, 0);
     // 框线中心围成的正方形边长 n 个取样点
     let size = |dist: f64| (1.0 - 2.0 * INSET) / dist / ST;
-    let (lo, hi) = (size(FAR * 0.98) as usize, size(CLOSE).ceil() as usize);
+    let (lo, hi) = (size(FAR * slack(p.w, p.h) * 0.98) as usize, size(CLOSE).ceil() as usize);
     let mid = N / 2;
     for n in lo..=hi {
         let cut = (n as f64 * 0.16) as usize;
