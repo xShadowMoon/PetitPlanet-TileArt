@@ -33,10 +33,10 @@ try {
   // 软件内更新：没新版只显示版本号；有新版亮起来，点了才下载；失败能重试
   assert.ok(await hidden('hdrLandBtn') && await hidden('landEmptyBtn'), '地形投影还没上线');
   assert.equal(await text('updBtn'), 'v1.5.0'); await click('#updBtn'); await b.wait(100); assert.equal(await text('updBtn'), '已经是最新版'); assert.equal((await calls('install_update')).length, 0);
-  await b.ev(`window.__UPD = { here: '1.5.0', version: '1.6.0', size: 11261440 }; window.__BAD = true`); await click('#updBtn'); await b.wait(100); assert.equal(await text('updBtn'), '更新到 v1.6.0'); await shot('update');
-  await click('#updBtn'); await b.wait(100); assert.match(await text('updBtn'), /更新失败/); await b.ev(`window.__BAD = false`); await click('#updBtn'); await b.wait(100); assert.equal((await calls('install_update')).length, 2); assert.match(await text('updBtn'), /重新打开/);
+  await b.ev(`window.__UPD = { here: '1.5.0', version: '1.6.0', size: 11261440, notes: ['防更新缓存错配', '更省内存'] }; window.__BAD = true`); await click('#updBtn'); await b.wait(100); assert.equal(await text('updBtn'), '更新到 v1.6.0'); assert.match(await b.ev(`return document.getElementById('updBtn').title`), /防更新缓存错配/); await shot('update');
+  await click('#updBtn'); await b.wait(100); assert.match(await text('updBtn'), /更新失败/); assert.ok(await b.ev(`return !!document.querySelector('#upMsg a[href*="xbgd.shadowcary.com"]')`), '更新失败应提供手动下载链接'); await b.ev(`window.__BAD = false`); await click('#updBtn'); await b.wait(100); assert.equal((await calls('install_update')).length, 2); assert.match(await text('updBtn'), /重新打开/);
   await go('../index.html');
-  ok('软件内更新：没新版不打扰，有新版点一下就更新，失败能重试');
+  ok('软件内更新：没新版不打扰，有新版展示更新要点，失败能重试并给手动下载链接');
   await click('#resumeOverlayBtn'); assert.equal((await calls('resume_overlay')).length, 1);
   await click('#trySampleEmpty'); await b.wait(1000);
   await click('#openOverlayBtn'); await b.wait(400);
@@ -139,6 +139,9 @@ try {
   await upd('snapshot', snap({ recordable: true, solo: false })); assert.equal(await hidden('score'), true); assert.equal(await hidden('recNote'), false);
   await upd('snapshot', snap({ slice_on: true }));
   await click('[data-l="1.4"]'); assert.equal((await calls('update_view')).at(-1).patch.loose, 1.4);
+  await click('[data-v="alt_hotkeys"]'); assert.equal((await calls('update_view')).at(-1).patch.alt_hotkeys, true);
+  assert.equal(await text('kF7'), 'Alt+F7'); assert.equal(await text('kF9'), 'Alt+F9'); assert.match(await text('f8'), /Alt\+F8/); assert.match(await text('hide'), /Alt\+F10/);
+  await click('[data-v="alt_hotkeys"]'); assert.equal((await calls('update_view')).at(-1).patch.alt_hotkeys, false);
   await click('#clear'); assert.equal((await calls('clear_progress')).length, 0); await click('#clear'); assert.equal((await calls('clear_progress')).length, 1);
   await click('#hide'); assert.match(await text('hint'), /藏起来了/);
   // ✕ 先问清楚，不会直接把蓝图关掉

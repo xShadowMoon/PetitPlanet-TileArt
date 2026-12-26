@@ -1123,6 +1123,7 @@ function palBadge(p) {
 function palTip(p) {
   if (p.kind === 'custom') return `${p.name}（自定义颜色 ${rgbHex(p.rgb)}）`;
   if (p.kind === 'flower') return `${p.name}｜${RAR_LABEL[p.rar]}（${p.rec}）`;
+  if (p.id === 'path-urban-asphalt') return `${p.name}（目前唯一偏黑地砖；单格勾边无白线，连成片时外圈会出白线，大面积纯黑可按需取消勾选）`;
   return `${p.name}${p.gacha ? '（要抽卡）' : ''}${p.edge ? '（连成片时游戏会在外圈自动加一圈边）' : ''}`;
 }
 function drawCustomList() {
@@ -4531,28 +4532,45 @@ if (IS_DESKTOP) {
   refreshResume();
   // 软件内更新：打开时悄悄看一眼，有新版才亮起来；点了才下载
   const upd = $('updBtn'), why = e => (e && e.message) || String(e);
-  let here = '', next = '', busy = false;
+  let here = '', next = '', notes = [], busy = false;
   const label = (t, tip) => { upd.textContent = t; upd.title = tip; upd.classList.toggle('new', !!next); upd.hidden = false; };
+  const shortNote = s => { const a = Array.from(String(s)); return a.length > 42 ? a.slice(0, 41).join('') + '…' : s; };
   const look = async asked => {
     if (asked) label('正在检查…', '');
     try {
       const r = await tauriInvoke('check_update');
       if (!r) return;
-      here = 'v' + r.here; next = r.version || '';
-      if (next) label(`更新到 v${next}`, `现在是 ${here}。点一下自动下载（约 ${Math.round(r.size / 1048576)} MB）、换好、重新打开，铺砖进度不会丢`);
-      else label(asked ? '已经是最新版' : here, '点一下检查有没有新版');
+      here = 'v' + r.here; next = r.version || ''; notes = Array.isArray(r.notes) ? r.notes.filter(Boolean).slice(0, 4) : [];
+      if (next) {
+        const tip = `现在是 ${here}。点一下自动下载（约 ${Math.round(r.size / 1048576)} MB）、换好、重新打开，铺砖进度不会丢` + (notes.length ? '\n\n新版内容：\n• ' + notes.map(shortNote).join('\n• ') : '');
+        label(`更新到 v${next}`, tip);
+      } else label(asked ? '已经是最新版' : here, '点一下检查有没有新版');
     } catch (e) { label(asked ? '检查失败，点我重试' : '检查更新', asked ? why(e) : '点一下检查有没有新版'); }
   };
   upd.onclick = async () => {
     if (busy) return;
     if (!next) return look(true);
-    if (S.img && !confirm(`更新完会重新打开软件，铺砖进度会留着。\n现在这张图还没保存工程的话，请先保存。\n\n现在更新到 v${next} 吗？`)) return;
+    const noteText = notes.length ? `\n\nv${next} 更新内容：\n• ${notes.map(shortNote).join('\n• ')}` : '';
+    if (S.img && !confirm(`更新完会重新打开软件，铺砖进度会留着。\n现在这张图还没保存工程的话，请先保存。${noteText}\n\n现在更新到 v${next} 吗？`)) return;
     busy = true; upd.textContent = '正在下载…';
     try { await tauriInvoke('install_update'); upd.textContent = '正在重新打开…'; }
-    catch (e) { busy = false; label('更新失败，点我重试', why(e)); showUpMsg(`更新失败：${why(e)}。可以再点一次，或者到 xbgd.shadowcary.com 下载新版`, false); }
+    catch (e) {
+      busy = false;
+      const msg = why(e);
+      label('更新失败，点我重试', msg);
+      showUpMsg(`更新失败：${msg}。可以再点一次重试，或 `, false);
+      [$('upMsg'), $('upMsgSide')].filter(Boolean).forEach(el => {
+        const a = document.createElement('a');
+        a.href = 'https://xbgd.shadowcary.com';
+        a.target = '_blank'; a.rel = 'noopener';
+        a.textContent = '去网页手动下载新版';
+        a.style.cssText = 'color:inherit;text-decoration:underline;font-weight:700';
+        el.appendChild(a);
+      });
+    }
   };
   const T = window.__TAURI__;
-  if (T && T.event) T.event.listen('bp-update', e => { if (busy) upd.textContent = `正在下载 ${e.payload}%`; });
+  if (T && T.event) T.event.listen('bp-update', e => { if (busy) upd.textContent = e.payload > 0 ? `正在下载 ${e.payload}%` : '正在重试下载…'; });
   look(false);
 }
 

@@ -76,7 +76,11 @@ def build_toy():
         for f in sorted(out.rglob('*')):
             if f.is_file():
                 z.write(f, f.relative_to(out).as_posix())
-    print(f'dist/toy.zip {(ROOT / "dist" / "toy.zip").stat().st_size // 1024} KB，index.html {len(page.encode()) // 1024} KB')
+    zip_kb = (ROOT / 'dist' / 'toy.zip').stat().st_size // 1024
+    page_kb = len(page.encode('utf-8')) // 1024
+    print(f'dist/toy.zip {zip_kb} KB，index.html {page_kb} KB')
+    if zip_kb > 45 * 1024:
+        sys.exit(f'dist/toy.zip 体积过大（{zip_kb} KB），接近 B 站 Toy 50MB 上限')
 
 
 if '--toy' in sys.argv:
@@ -98,11 +102,15 @@ html = fill(html, [
 ])
 
 out = ROOT / 'index.html'
+size_kb = len(html.encode('utf-8')) // 1024
 
 if '--check' in sys.argv:
     if out.read_text(encoding='utf-8') != html:
         sys.exit('index.html 不是最新的，请运行 python scripts/build.py')
-    print('index.html 是最新的')
+    print(f'index.html 是最新的（{size_kb} KB）')
 else:
     out.write_text(html, encoding='utf-8', newline='\n')
-    print(f'index.html {len(html) // 1024} KB')
+    print(f'index.html {size_kb} KB')
+
+if size_kb > 900:
+    print(f'警告：index.html 体积已达 {size_kb} KB，建议检查内联资源大小', file=sys.stderr)

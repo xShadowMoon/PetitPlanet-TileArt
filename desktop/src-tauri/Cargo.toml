@@ -1,6 +1,6 @@
 [package]
 name = "petit-planet-blueprint"
-version = "1.5.0"
+version = "1.5.1"
 description = "星布谷地地砖画生成器 · 桌面蓝图悬浮窗版"
 authors = ["xShadowMoon"]
 edition = "2021"

@@ -4,7 +4,7 @@ use crate::grab::{self, Got, Grabber, Shot};
 use crate::{apply_windows, capture, emit_view, find_place, save_now, App, Place, Pose, how};
 use blueprint_core::follow::Glide;
 use blueprint_core::geom::{is_hud, Camera, H3};
-use blueprint_core::locate::{locate_near, nearest};
+use blueprint_core::locate::{locate_near_bgra, nearest};
 use blueprint_core::mark::{self, compare, Fits, Prior};
 use blueprint_core::pins::{around, corners, Pin, Spot, Trust};
 use blueprint_core::snap::{self, detect_any, fit_lines, from_marks, refine, support, thin_lines, Edges, Region};
@@ -821,7 +821,7 @@ impl Worker {
         };
         let grid = H3::scale(1.0 / s.s, 1.0 / s.s).mul(&cam.h3(gw, gh));
         let done = status.iter().filter(|v| **v == CORRECT).count();
-        let back = if done >= 8 { s.px.as_ref().and_then(|p| locate_near(&bp, &status, &grid, Some(&h), &p.rgba(), s.w, s.h)) } else { None };
+        let back = if done >= 8 { s.px.as_ref().and_then(|p| locate_near_bgra(&bp, &status, &grid, Some(&h), p.bgra(), s.w, s.h)) } else { None };
         if how == How::Rescue && back.is_none() {
             return;
         }
@@ -932,7 +932,7 @@ fn check(app: &AppHandle, s: &Shot, h: H3, rev: u64) {
         let (Some(bp), Some(ck)) = (c.bp.clone(), c.checker.clone()) else { return };
         (bp, ck, c.rows(), c.light.clone(), c.view.loose)
     };
-    let mut raw = ck.check(&bp, &h, &px.rgba(), s.w, s.h, r.0, r.1, &mut light, loose);
+    let mut raw = ck.check_bgra(&bp, &h, px.bgra(), s.w, s.h, r.0, r.1, &mut light, loose);
     if !raw.ready {
         return;
     }
@@ -943,7 +943,7 @@ fn check(app: &AppHandle, s: &Shot, h: H3, rev: u64) {
     };
     if broken(&raw) {
         let mut l = Default::default();
-        let again = ck.check(&bp, &h, &px.rgba(), s.w, s.h, r.0, r.1, &mut l, loose);
+        let again = ck.check_bgra(&bp, &h, px.bgra(), s.w, s.h, r.0, r.1, &mut l, loose);
         if again.ready && !broken(&again) {
             (raw, light) = (again, l);
         }

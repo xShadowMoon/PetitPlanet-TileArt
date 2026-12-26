@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
 const SITE: &str = "https://xbgd.shadowcary.com";
@@ -24,6 +25,8 @@ struct Latest {
     version: String,
     sha256: String,
     size: usize,
+    #[serde(default)]
+    notes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -32,11 +35,16 @@ pub struct News {
     /// 有新版才有
     version: Option<String>,
     size: usize,
+    notes: Vec<String>,
 }
 
 fn site() -> String {
     // 测试时换成本机的假网站，别的地址一概不认
     std::env::var("PP_UPDATE_SITE").ok().filter(|s| s.starts_with("http://127.0.0.1:")).unwrap_or_else(|| SITE.into())
+}
+
+fn stamp() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// 「1.10.0」比「1.9.3」新；写得不对的当成不新
@@ -46,7 +54,7 @@ fn newer(a: &str, b: &str) -> bool {
 }
 
 fn latest() -> Result<Latest, String> {
-    let b = http::get(&format!("{}/version.json", site()), 64 << 10, |_| {})?;
+    let b = http::get(&format!("{}/version.json?t={}", site(), stamp()), 64 << 10, |_| {})?;
     serde_json::from_slice(&b).map_err(|_| "网站上的版本信息看不懂".into())
 }
 
@@ -54,7 +62,7 @@ fn latest() -> Result<Latest, String> {
 pub fn check_update() -> Result<News, String> {
     let l = latest()?;
     let new = newer(&l.version, HERE);
-    Ok(News { here: HERE, version: new.then_some(l.version), size: l.size })
+    Ok(News { here: HERE, version: new.then_some(l.version), size: l.size, notes: if new { l.notes } else { Vec::new() } })
 }
 
 #[tauri::command(async)]
@@ -105,9 +113,9 @@ fn install(app: &AppHandle) -> Result<(), String> {
         return Err("已经是最新版了".into());
     }
     let mut told = 0;
-    let body = http::get(&format!("{}/{EXE}", site()), MOST, |n| {
+    let body = http::get(&format!("{}/{EXE}?v={}", site(), l.version), MOST, |n| {
         let p = (n * 100 / l.size.max(1)).min(100);
-        if p > told {
+        if p != told && (p > told || n == 0) {
             told = p;
             let _ = app.emit("bp-update", p);
         }
@@ -151,6 +159,7 @@ pub fn tidy() {
 mod http {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
+    use std::time::Duration;
     use windows_sys::Win32::Networking::WinHttp::*;
 
     struct H(*mut c_void);
@@ -174,7 +183,44 @@ mod http {
         s.encode_utf16().chain([0]).collect()
     }
 
-    /// 取一个文件，边取边报取了多少。跟着系统的代理设置走
+    enum FetchErr {
+        Retry(String),
+        Fatal(String),
+    }
+
+    fn once(tls: bool, host: &str, port: u16, path: &str, most: usize, on: &mut impl FnMut(usize)) -> Result<Vec<u8>, FetchErr> {
+        unsafe {
+            let s = H::new(WinHttpOpen(wide("PetitPlanet-TileArt").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0)).map_err(FetchErr::Retry)?;
+            ok(WinHttpSetTimeouts(s.0, 8_000, 10_000, 10_000, 30_000)).map_err(FetchErr::Retry)?;
+            let c = H::new(WinHttpConnect(s.0, wide(host).as_ptr(), port, 0)).map_err(FetchErr::Retry)?;
+            let flags = (if tls { WINHTTP_FLAG_SECURE } else { 0 }) | WINHTTP_FLAG_REFRESH;
+            let r = H::new(WinHttpOpenRequest(c.0, wide("GET").as_ptr(), wide(&format!("/{path}")).as_ptr(), null(), null(), null(), flags)).map_err(FetchErr::Retry)?;
+            ok(WinHttpSendRequest(r.0, null(), 0, null(), 0, 0, 0)).map_err(FetchErr::Retry)?;
+            ok(WinHttpReceiveResponse(r.0, null_mut())).map_err(FetchErr::Retry)?;
+            let (mut code, mut n) = (0u32, 4u32);
+            ok(WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut code as *mut u32).cast(), &mut n, null_mut())).map_err(FetchErr::Retry)?;
+            if code != 200 {
+                let msg = format!("网站没给文件（{code}）");
+                return Err(if code >= 500 || code == 429 { FetchErr::Retry(msg) } else { FetchErr::Fatal(msg) });
+            }
+            let mut out = Vec::new();
+            let mut buf = vec![0u8; 64 << 10];
+            loop {
+                let mut got = 0u32;
+                ok(WinHttpReadData(r.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got)).map_err(FetchErr::Retry)?;
+                if got == 0 {
+                    return Ok(out);
+                }
+                out.extend_from_slice(&buf[..got as usize]);
+                if out.len() > most {
+                    return Err(FetchErr::Fatal("文件大得不对劲".into()));
+                }
+                on(out.len());
+            }
+        }
+    }
+
+    /// 取一个文件，边取边报取了多少。跟着系统的代理设置走；偶发网络波动自动重试两次
     pub fn get(url: &str, most: usize, mut on: impl FnMut(usize)) -> Result<Vec<u8>, String> {
         let (tls, rest) = match url.split_once("://") {
             Some(("https", r)) => (true, r),
@@ -186,33 +232,19 @@ mod http {
             Some((h, p)) => (h, p.parse().map_err(|_| "网址不对")?),
             None => (host, if tls { 443 } else { 80 }),
         };
-        unsafe {
-            let s = H::new(WinHttpOpen(wide("PetitPlanet-TileArt").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0))?;
-            ok(WinHttpSetTimeouts(s.0, 8_000, 8_000, 10_000, 20_000))?;
-            let c = H::new(WinHttpConnect(s.0, wide(host).as_ptr(), port, 0))?;
-            let r = H::new(WinHttpOpenRequest(c.0, wide("GET").as_ptr(), wide(&format!("/{path}")).as_ptr(), null(), null(), null(), if tls { WINHTTP_FLAG_SECURE } else { 0 }))?;
-            ok(WinHttpSendRequest(r.0, null(), 0, null(), 0, 0, 0))?;
-            ok(WinHttpReceiveResponse(r.0, null_mut()))?;
-            let (mut code, mut n) = (0u32, 4u32);
-            ok(WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut code as *mut u32).cast(), &mut n, null_mut()))?;
-            if code != 200 {
-                return Err(format!("网站没给文件（{code}）"));
+        let mut last = String::new();
+        for attempt in 0..3 {
+            if attempt > 0 {
+                on(0);
+                std::thread::sleep(Duration::from_millis(600 * attempt as u64));
             }
-            let mut out = Vec::new();
-            let mut buf = vec![0u8; 64 << 10];
-            loop {
-                let mut got = 0u32;
-                ok(WinHttpReadData(r.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got))?;
-                if got == 0 {
-                    return Ok(out);
-                }
-                out.extend_from_slice(&buf[..got as usize]);
-                if out.len() > most {
-                    return Err("文件大得不对劲".into());
-                }
-                on(out.len());
+            match once(tls, host, port, path, most, &mut on) {
+                Ok(b) => return Ok(b),
+                Err(FetchErr::Fatal(e)) => return Err(e),
+                Err(FetchErr::Retry(e)) => last = e,
             }
         }
+        Err(last)
     }
 }
 #[cfg(not(windows))]
@@ -235,13 +267,21 @@ mod tests {
     }
 
     #[test]
+    fn parses_latest_with_or_without_notes() {
+        let old: Latest = serde_json::from_str(r#"{"version":"1.5.0","sha256":"ab","size":10}"#).unwrap();
+        assert!(old.notes.is_empty());
+        let with: Latest = serde_json::from_str(r#"{"version":"1.5.1","sha256":"ab","size":10,"notes":["修好更新缓存","更省内存"]}"#).unwrap();
+        assert_eq!(with.notes, vec!["修好更新缓存", "更省内存"]);
+    }
+
+    #[test]
     fn only_the_right_file() {
         let b = b"MZ hello".to_vec();
-        let l = Latest { version: "9.0.0".into(), sha256: Sha256::digest(&b).iter().map(|x| format!("{x:02X}")).collect(), size: b.len() };
+        let l = Latest { version: "9.0.0".into(), sha256: Sha256::digest(&b).iter().map(|x| format!("{x:02X}")).collect(), size: b.len(), notes: vec![] };
         assert!(sound(&b, &l));
         assert!(!sound(b"MZ hellO", &l) && !sound(b"MZ hell", &l));
         let web = b"<html>".to_vec();
-        assert!(!sound(&web, &Latest { sha256: Sha256::digest(&web).iter().map(|x| format!("{x:02x}")).collect(), size: 6, version: "9.0.0".into() }));
+        assert!(!sound(&web, &Latest { sha256: Sha256::digest(&web).iter().map(|x| format!("{x:02x}")).collect(), size: 6, version: "9.0.0".into(), notes: vec![] }));
     }
 
     #[test]

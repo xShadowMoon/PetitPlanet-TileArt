@@ -25,9 +25,9 @@ pub struct Shot {
 pub struct Pixels(Vec<u8>);
 
 impl Pixels {
-    /// 认砖用的 RGBA
-    pub fn rgba(&self) -> Vec<u8> {
-        self.0.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect()
+    /// 直接返回抓取到的 BGRA 原始像素，避免每次查对错时整帧拷贝换通道
+    pub fn bgra(&self) -> &[u8] {
+        &self.0
     }
 }
 

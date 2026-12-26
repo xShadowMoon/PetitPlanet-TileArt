@@ -175,14 +175,17 @@ struct Cell {
     pos: (i64, i64),
 }
 
+pub(crate) const RGBA: [usize; 3] = [0, 1, 2];
+pub(crate) const BGRA: [usize; 3] = [2, 1, 0];
+
 /// 物品栏展开时，屏幕最底下是一条固定的深灰色
-pub(crate) fn has_tray(rgba: &[u8], w: usize, h: usize) -> bool {
+pub(crate) fn has_tray(px: &[u8], w: usize, h: usize, ch: [usize; 3]) -> bool {
     let (mut hit, mut n) = (0, 0);
     for y in [h * 970 / 1000, h * 978 / 1000] {
         for x in (w / 5..w * 4 / 5).step_by((w / 160).max(1)) {
             let k = (y * w + x) * 4;
             n += 1;
-            hit += [54i32, 57, 59].iter().enumerate().all(|(c, v)| (rgba[k + 2 - c] as i32 - v).abs() < 14) as i32;
+            hit += [59i32, 57, 54].iter().enumerate().all(|(c, v)| (px[k + ch[c]] as i32 - v).abs() < 14) as i32;
         }
     }
     hit * 10 > n * 7
@@ -195,12 +198,14 @@ fn unshade(v: f64) -> f32 {
 }
 
 /// 取一格里看得到的点。None 表示被界面挡住或出了画面。
-pub(crate) fn sample(rgba: &[u8], w: usize, h: usize, hm: &H3, cx: f64, cy: f64, shade: bool) -> Option<Vec<[f32; 3]>> {
-    Some(sample_all(rgba, w, h, hm, cx, cy, shade)?.into_iter().flatten().collect())
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sample(px: &[u8], w: usize, h: usize, hm: &H3, cx: f64, cy: f64, shade: bool, ch: [usize; 3]) -> Option<Vec<[f32; 3]>> {
+    Some(sample_all(px, w, h, hm, cx, cy, shade, ch)?.into_iter().flatten().collect())
 }
 
 /// 取一格里 10x10 个点，被界面挡住的点是 None
-fn sample_all(rgba: &[u8], w: usize, h: usize, hm: &H3, cx: f64, cy: f64, shade: bool) -> Option<Vec<Option<[f32; 3]>>> {
+#[allow(clippy::too_many_arguments)]
+fn sample_all(buf: &[u8], w: usize, h: usize, hm: &H3, cx: f64, cy: f64, shade: bool, ch: [usize; 3]) -> Option<Vec<Option<[f32; 3]>>> {
     let mut px = Vec::with_capacity(motif::S * motif::S);
     let mut miss = 0;
     for j in 0..motif::S {
@@ -220,7 +225,7 @@ fn sample_all(rgba: &[u8], w: usize, h: usize, hm: &H3, cx: f64, cy: f64, shade:
             }
             let k = ((p.1 as usize).min(h - 1) * w + (p.0 as usize).min(w - 1)) * 4;
             let f = if shade { unshade(p.1 / h as f64) } else { 1.0 };
-            px.push(Some(LIN.with(|t| [t[rgba[k] as usize] * f, t[rgba[k + 1] as usize] * f, t[rgba[k + 2] as usize] * f])));
+            px.push(Some(LIN.with(|t| [t[buf[k + ch[0]] as usize] * f, t[buf[k + ch[1]] as usize] * f, t[buf[k + ch[2]] as usize] * f])));
         }
     }
     Some(px)
@@ -451,12 +456,19 @@ impl Checker {
     /// hm：格子坐标 -> 画面像素。只检查 [r0, r1) 行。
     #[allow(clippy::too_many_arguments)]
     pub fn check(&self, bp: &Blueprint, hm: &H3, rgba: &[u8], w: usize, h: usize, r0: usize, r1: usize, light: &mut Light, loose: f32) -> VerifyResult {
-        let shade = has_tray(rgba, w, h);
-        self.pass(bp, hm, rgba, w, h, r0, r1, light, loose, shade)
+        let shade = has_tray(rgba, w, h, RGBA);
+        self.pass(bp, hm, rgba, w, h, r0, r1, light, loose, shade, RGBA)
+    }
+
+    /// 直接吃 Windows 抓屏的 BGRA 缓冲，免去整帧拷贝换通道
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_bgra(&self, bp: &Blueprint, hm: &H3, bgra: &[u8], w: usize, h: usize, r0: usize, r1: usize, light: &mut Light, loose: f32) -> VerifyResult {
+        let shade = has_tray(bgra, w, h, BGRA);
+        self.pass(bp, hm, bgra, w, h, r0, r1, light, loose, shade, BGRA)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn pass(&self, bp: &Blueprint, hm: &H3, rgba: &[u8], w: usize, h: usize, r0: usize, r1: usize, light: &mut Light, loose: f32, shade: bool) -> VerifyResult {
+    fn pass(&self, bp: &Blueprint, hm: &H3, px: &[u8], w: usize, h: usize, r0: usize, r1: usize, light: &mut Light, loose: f32, shade: bool, ch: [usize; 3]) -> VerifyResult {
         let n = bp.w * bp.h;
         let mut res = VerifyResult {
             statuses: vec![HIDDEN; n],
@@ -469,10 +481,10 @@ impl Checker {
         for y in r0 as i64 - 1..=r1.min(bp.h) as i64 {
             for x in -1..=bp.w as i64 {
                 let inside = x >= 0 && y >= r0 as i64 && x < bp.w as i64 && y < r1.min(bp.h) as i64;
-                if let Some(px) = sample_all(rgba, w, h, hm, x as f64, y as f64, shade) {
+                if let Some(samples) = sample_all(px, w, h, hm, x as f64, y as f64, shade, ch) {
                     let at = if inside { y as usize * bp.w + x as usize } else { usize::MAX };
                     let t = if inside { bp.cells[at] } else { -1 };
-                    cells.push(Cell { px, t: if (t as usize) < self.pal.len() { t } else { -1 }, at, pos: (x, y) });
+                    cells.push(Cell { px: samples, t: if (t as usize) < self.pal.len() { t } else { -1 }, at, pos: (x, y) });
                 }
             }
         }
@@ -849,5 +861,39 @@ impl Memory {
         raw.correct = c;
         raw.wrong = w;
         raw.unsure = u;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn to_bgra(rgba: &[u8]) -> Vec<u8> {
+        rgba.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
+    }
+
+    #[test]
+    fn bgra_matches_rgba_for_tray_and_sampling() {
+        let (w, h) = (320, 200);
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let k = (y * w + x) * 4;
+                let tray = y >= h * 96 / 100;
+                rgba[k] = if tray { 59 } else { (x * 255 / w) as u8 };
+                rgba[k + 1] = if tray { 57 } else { (y * 255 / h) as u8 };
+                rgba[k + 2] = if tray { 54 } else { ((x + y) % 256) as u8 };
+                rgba[k + 3] = 255;
+            }
+        }
+        let bgra = to_bgra(&rgba);
+        assert!(has_tray(&rgba, w, h, RGBA));
+        assert!(has_tray(&bgra, w, h, BGRA));
+        assert!(!has_tray(&rgba, w, h, BGRA) || has_tray(&rgba, w, h, RGBA));
+
+        let hm = H3([20.0, 0.0, 60.0, 0.0, 20.0, 40.0, 0.0, 0.0, 1.0]);
+        let a = sample(&rgba, w, h, &hm, 1.0, 1.0, true, RGBA).unwrap();
+        let b = sample(&bgra, w, h, &hm, 1.0, 1.0, true, BGRA).unwrap();
+        assert_eq!(a, b);
     }
 }

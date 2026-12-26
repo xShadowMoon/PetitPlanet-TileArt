@@ -1,0 +1,26 @@
+name: Sync Site After Release
+
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  trigger-cloudflare-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Cloudflare Workers deploy hook
+        env:
+          CF_DEPLOY_HOOK: ${{ secrets.CF_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$CF_DEPLOY_HOOK" ]; then
+            echo "未配置仓库密钥 CF_DEPLOY_HOOK，跳过自动刷新主站。"
+            echo "在 Cloudflare Workers 设置里创建 Deploy Hook 并填到 GitHub Secrets（名称 CF_DEPLOY_HOOK）后，发完 Release 会自动同步新版 exe 和 version.json。"
+            exit 0
+          fi
+          curl -fsSL -X POST "$CF_DEPLOY_HOOK"
+          echo ""
+          echo "已触发 Cloudflare Workers 重新部署，等待同步最新 Release 的 exe 和 version.json。"

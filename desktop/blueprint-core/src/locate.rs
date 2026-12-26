@@ -3,7 +3,7 @@
 //! 只看「同种砖是不是长得一样、不同砖是不是不一样」，不看绝对颜色，所以白天铺的晚上也能认回来。
 
 use crate::geom::H3;
-use crate::verify::{describe, has_tray, sample, CORRECT, EMPTY};
+use crate::verify::{describe, has_tray, sample, BGRA, CORRECT, EMPTY, RGBA};
 use crate::Blueprint;
 
 /// 每转 90° 的格子变换（以蓝图左上角为轴）
@@ -23,6 +23,16 @@ pub fn locate(bp: &Blueprint, status: &[u8], grid: &H3, rgba: &[u8], w: usize, h
 
 /// now：蓝图现在的位置。要把蓝图转个 90° 才对得上的，得有更足的证据，免得一贴合蓝图就横过来
 pub fn locate_near(bp: &Blueprint, status: &[u8], grid: &H3, now: Option<&H3>, rgba: &[u8], w: usize, h: usize) -> Option<(H3, f64)> {
+    locate_near_ch(bp, status, grid, now, rgba, w, h, RGBA)
+}
+
+/// 直接吃 Windows 抓屏的 BGRA 缓冲，免去整帧拷贝换通道
+pub fn locate_near_bgra(bp: &Blueprint, status: &[u8], grid: &H3, now: Option<&H3>, bgra: &[u8], w: usize, h: usize) -> Option<(H3, f64)> {
+    locate_near_ch(bp, status, grid, now, bgra, w, h, BGRA)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn locate_near_ch(bp: &Blueprint, status: &[u8], grid: &H3, now: Option<&H3>, px: &[u8], w: usize, h: usize, ch: [usize; 3]) -> Option<(H3, f64)> {
     let mut pts: Vec<(f64, f64, usize)> = Vec::new();
     for (i, s) in status.iter().enumerate().take(bp.cells.len()) {
         let t = bp.cells[i];
@@ -64,7 +74,7 @@ pub fn locate_near(bp: &Blueprint, status: &[u8], grid: &H3, now: Option<&H3>, r
     }
     let (x0, y0) = (x0.floor().max(-90.0) as i64, y0.floor().max(-90.0) as i64);
     let (gw, gh) = ((x1.ceil().min(90.0) as i64 - x0).max(1), (y1.ceil().min(90.0) as i64 - y0).max(1));
-    let shade = has_tray(rgba, w, h);
+    let shade = has_tray(px, w, h, ch);
     let mut feat: Vec<Option<[f32; 4]>> = vec![None; (gw * gh) as usize];
     let nt = std::thread::available_parallelism().map_or(2, |v| v.get()).clamp(1, 8);
     let chunk = feat.len().div_ceil(nt);
@@ -79,8 +89,8 @@ pub fn locate_near(bp: &Blueprint, status: &[u8], grid: &H3, now: Option<&H3>, r
                     if (a.0 - b.0).hypot(a.1 - b.1) < 9.0 {
                         continue;
                     }
-                    if let Some(px) = sample(rgba, w, h, grid, c.0, c.1, shade) {
-                        let d = describe(&px);
+                    if let Some(samples) = sample(px, w, h, grid, c.0, c.1, shade, ch) {
+                        let d = describe(&samples);
                         *f = Some([d.m[0] * 0.5, d.m[1], d.m[2], (d.q[0][7] - d.q[0][0]) * 0.35]);
                     }
                 }
