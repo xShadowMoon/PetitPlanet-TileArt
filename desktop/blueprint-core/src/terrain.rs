@@ -12,6 +12,29 @@ use std::sync::Arc;
 
 pub const TOP: i32 = 9;
 
+/// 谷地工坊蓝图里的单个可放置物件（建筑、桥、斜坡、道路/印花、家具、装饰品、树、花、作物）
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaceItem {
+    pub id: String,
+    pub name: String,
+    /// 分组：road | struct | decor | plant
+    pub group: String,
+    /// 对象网格坐标（相对地形格偏移 +0.5）
+    pub x: f64,
+    pub y: f64,
+    /// 旋转后的占地宽高（格）
+    pub w: f64,
+    pub h: f64,
+    /// 所在高度层（0~9，0 为第 1 层）
+    pub lv: i32,
+    /// 朝向：0=南, 90=西, 180=北, 270=东
+    #[serde(default)]
+    pub rot: i32,
+    /// 若为路面/印花且匹配本工具色板，记录对应贴图 id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Terrain {
     pub now: String,
@@ -22,6 +45,9 @@ pub struct Terrain {
     /// 游戏里能改地形的范围（那圈虚线以内是 '1'）。不知道就没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area: Option<String>,
+    /// 蓝图里附带的物品、装饰品、建筑、道路与植物
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<PlaceItem>,
 }
 
 pub fn level(c: u8) -> i32 {
@@ -49,8 +75,11 @@ impl Terrain {
         if self.area.as_ref().is_some_and(|a| a.len() != n || !a.bytes().all(|c| c == b'0' || c == b'1')) {
             return Err("可改范围不完整");
         }
-        if self.now == self.goal {
-            return Err("两份地形一模一样，没有要改的地方");
+        if self.items.iter().any(|o| !o.x.is_finite() || !o.y.is_finite() || !(o.w > 0.0 && o.h > 0.0 && o.w.is_finite() && o.h.is_finite())) {
+            return Err("物品蓝图数据不完整");
+        }
+        if self.now == self.goal && self.items.is_empty() {
+            return Err("两份地形一模一样，也没有要摆的物品");
         }
         Ok(())
     }
@@ -64,13 +93,22 @@ impl Terrain {
         let (a, b) = (level(self.now.as_bytes()[i]), level(self.goal.as_bytes()[i]));
         self.rough || (a.min(b)..=a.max(b)).contains(&l)
     }
-    /// 从哪里开始看：离所有要改的格子的中心最近的那一格
+    /// 从哪里开始看：离所有要改的格子（或物品）的中心最近的位置
     pub fn focus(&self, w: usize) -> (usize, usize) {
         let v: Vec<(f64, f64)> = self.now.bytes().zip(self.goal.bytes()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| ((i % w) as f64, (i / w) as f64)).collect();
-        let n = v.len().max(1) as f64;
-        let c = (v.iter().map(|p| p.0).sum::<f64>() / n, v.iter().map(|p| p.1).sum::<f64>() / n);
-        let d = |p: &(f64, f64)| (p.0 - c.0).hypot(p.1 - c.1);
-        v.iter().min_by(|a, b| d(a).total_cmp(&d(b))).map_or((0, 0), |p| (p.0 as usize, p.1 as usize))
+        if !v.is_empty() {
+            let n = v.len() as f64;
+            let c = (v.iter().map(|p| p.0).sum::<f64>() / n, v.iter().map(|p| p.1).sum::<f64>() / n);
+            let d = |p: &(f64, f64)| (p.0 - c.0).hypot(p.1 - c.1);
+            return v.iter().min_by(|a, b| d(a).total_cmp(&d(b))).map_or((0, 0), |p| (p.0 as usize, p.1 as usize));
+        }
+        if !self.items.is_empty() {
+            let n = self.items.len() as f64;
+            let cx = self.items.iter().map(|o| o.x + o.w * 0.5 + 0.5).sum::<f64>() / n;
+            let cy = self.items.iter().map(|o| o.y + o.h * 0.5 + 0.5).sum::<f64>() / n;
+            return (cx.max(0.0) as usize, cy.max(0.0) as usize);
+        }
+        (w / 2, self.now.len() / w.max(1) / 2)
     }
 }
 
@@ -201,17 +239,27 @@ mod tests {
 
     #[test]
     fn checks_and_focus() {
-        let t = Terrain { now: "1111111111".into(), goal: "11111113b1".into(), rough: false, area: None };
+        let t = Terrain { now: "1111111111".into(), goal: "11111113b1".into(), rough: false, area: None, items: vec![] };
         assert_eq!(t.count(b"1111111111"), (2, 0));
         assert_eq!(t.count(b"2111111311"), (3, 1)); // 第 1 格实际上高一层，也要改
         assert!(t.plausible(7, 2) && !t.plausible(7, 5) && Terrain { rough: true, ..t.clone() }.plausible(7, 5));
         assert!(t.check(10).is_ok() && t.check(9).is_err());
-        assert!(Terrain { now: "11".into(), goal: "11".into(), rough: false, area: None }.check(2).is_err());
-        assert!(Terrain { now: "1x".into(), goal: "11".into(), rough: false, area: None }.check(2).is_err());
+        assert!(Terrain { now: "11".into(), goal: "11".into(), rough: false, area: None, items: vec![] }.check(2).is_err());
+        assert!(Terrain { now: "1x".into(), goal: "11".into(), rough: false, area: None, items: vec![] }.check(2).is_err());
         assert_eq!(t.focus(5).1, 1);
         for (area, ok) in [("1111111111", true), ("111", false), ("11111x1111", false)] {
             assert_eq!(Terrain { area: Some(area.into()), ..t.clone() }.check(10).is_ok(), ok);
         }
+        // 纯摆物品蓝图（地形不变，只有物品）也必须合法，且聚焦到物品中心
+        let flat = Terrain {
+            now: "1111111111".into(),
+            goal: "1111111111".into(),
+            rough: false,
+            area: None,
+            items: vec![PlaceItem { id: "building-myhouse".into(), name: "温馨小别墅".into(), group: "struct".into(), x: 2.0, y: 0.0, w: 2.0, h: 1.0, lv: 1, rot: 0, tile: None }],
+        };
+        assert!(flat.check(10).is_ok());
+        assert_eq!(flat.focus(5), (3, 1));
         assert!(water(b'b') && level(b'b') == 1 && !water(b'3') && land(3) == b'3');
     }
 }

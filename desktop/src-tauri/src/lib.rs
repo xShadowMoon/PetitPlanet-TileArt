@@ -75,8 +75,10 @@ pub struct View {
     pub terrain: bool,
     /// 地形格和刚才贴住的格子错开半格（用地砖画笔贴的就是这样；用山体工具贴的不用错开）
     pub half: bool,
-    /// 改地形时看哪一步："all" 或 "up3"（垫到第 3 层）、"down2"、"fill"、"pour"
+    /// 改地形时看哪一步："all" 或 "up3"（垫到第 3 层）、"down2"、"fill"、"pour"、"obj:road" 等
     pub part: String,
+    /// 物品蓝图清单里只高亮某一种 catalogId；空字符串表示全部显示
+    pub item_pick: String,
     /// 快捷键用单独的 F7～F10；平时是 Ctrl+F7～F10，不容易和别的软件撞
     pub plain_hotkeys: bool,
 }
@@ -107,6 +109,7 @@ impl Default for View {
             terrain: false,
             half: false,
             part: "all".into(),
+            item_pick: String::new(),
             plain_hotkeys: false,
         }
     }
@@ -134,6 +137,7 @@ pub struct Patch {
     legend: Option<bool>,
     half: Option<bool>,
     part: Option<String>,
+    item_pick: Option<String>,
     plain_hotkeys: Option<bool>,
     /// 蓝图贴着的那块地是第几层
     base: Option<i32>,
@@ -153,6 +157,9 @@ pub struct Progress {
     pub left: Vec<usize>,
     /// 改地形时，每格现在第几层
     pub ground: Option<String>,
+    /// 谷地工坊物品蓝图里，每个物品是否已摆好
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_done: Vec<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -248,6 +255,8 @@ pub(crate) struct Core {
     /// 改地形：每格现在第几层，边改边更新
     pub ground: Arc<Vec<u8>>,
     pub ground_rev: u64,
+    /// 谷地工坊物品蓝图：每个物品是否已摆好
+    pub item_done: Vec<bool>,
     pub base: i32,
     /// 贴合时看的是哪里（蓝图格子坐标）
     pub spot: Option<(f64, f64)>,
@@ -347,8 +356,16 @@ impl Core {
     pub fn progress(&self) -> Progress {
         let Some(bp) = &self.bp else { return Progress::default() };
         if let Some(t) = &bp.terrain {
-            let (total, correct) = t.count(&self.ground);
-            return Progress { total, correct, ground: String::from_utf8(self.ground.to_vec()).ok(), ..Default::default() };
+            let (tt, tc) = t.count(&self.ground);
+            let it = t.items.len();
+            let ic = self.item_done.iter().take(it).filter(|v| **v).count();
+            return Progress {
+                total: tt + it,
+                correct: tc + ic,
+                ground: String::from_utf8(self.ground.to_vec()).ok(),
+                item_done: if it > 0 { self.item_done.clone() } else { Vec::new() },
+                ..Default::default()
+            };
         }
         let mut p = Progress { left: bp.palette.iter().map(|_| 0).collect(), ..Default::default() };
         let have = self.mem.status.len() == bp.cells.len();
@@ -392,6 +409,14 @@ impl Core {
         }
         self.ground = Arc::new(g);
         self.ground_rev += 1;
+        self.dirty = true;
+    }
+    pub fn put_items(&mut self, items: &[(usize, bool)]) {
+        for &(i, done) in items {
+            if let Some(x) = self.item_done.get_mut(i) {
+                *x = done;
+            }
+        }
         self.dirty = true;
     }
     pub fn say(&mut self, kind: &'static str, text: impl Into<String>) {
@@ -519,7 +544,11 @@ fn raise_panels(app: &AppHandle) {
 
 pub(crate) fn apply_windows(app: &AppHandle, v: &View) {
     // 鼠标指着盖在游戏上的别的窗口时，要点得到它
-    let hole = app.state::<App>().core.lock().unwrap().hole;
+    let (hole, has_items) = {
+        let st = app.state::<App>();
+        let c = st.core.lock().unwrap();
+        (c.hole, c.land().is_some_and(|t| !t.items.is_empty()))
+    };
     if let Some(ov) = app.get_webview_window("overlay") {
         let _ = ov.set_ignore_cursor_events(v.mode == "build" || v.looking || hole);
         let vis = ov.is_visible().unwrap_or(false);
@@ -531,7 +560,7 @@ pub(crate) fn apply_windows(app: &AppHandle, v: &View) {
     }
     if let Some(l) = app.get_webview_window("legend") {
         let vis = l.is_visible().unwrap_or(false);
-        let want = v.legend && v.visible && !v.terrain;
+        let want = v.legend && v.visible && (!v.terrain || has_items);
         if want != vis {
             let _ = if want { l.show() } else { l.hide() };
         }
@@ -613,6 +642,9 @@ struct Save {
     /// 改地形时，每格现在第几层
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ground: Option<String>,
+    /// 谷地工坊物品蓝图：每个物品是否已摆好
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    item_done: Vec<bool>,
 }
 
 #[derive(Serialize)]
@@ -648,6 +680,13 @@ fn save_name(bp: &Blueprint) -> String {
     }
     if let Some(t) = &bp.terrain {
         t.now.bytes().chain(t.goal.bytes()).for_each(&mut eat);
+        for it in &t.items {
+            it.id.bytes().for_each(&mut eat);
+            eat(2);
+            for v in [it.x.to_bits(), it.y.to_bits(), it.lv as u64, it.rot as u64] {
+                v.to_le_bytes().into_iter().for_each(&mut eat);
+            }
+        }
     }
     format!("{h:016x}.json")
 }
@@ -666,7 +705,7 @@ pub(crate) fn save_now(app: &AppHandle) {
     };
     // 还没动工就不存
     let begun = match &bp.terrain {
-        Some(t) => p.ground.as_ref().is_some_and(|g| *g != t.now),
+        Some(t) => p.ground.as_ref().is_some_and(|g| *g != t.now) || p.item_done.iter().any(|v| *v),
         None => p.correct > 0,
     };
     if !begun {
@@ -674,7 +713,7 @@ pub(crate) fn save_now(app: &AppHandle) {
     }
     let Some(dir) = save_dir(app) else { return };
     let name = save_name(&bp);
-    let s = Save { blueprint: (*bp).clone(), view, status, correct: p.correct, total: p.total, ground: p.ground };
+    let s = Save { blueprint: (*bp).clone(), view, status, correct: p.correct, total: p.total, ground: p.ground, item_done: p.item_done };
     if let Ok(t) = serde_json::to_vec(&s) {
         // 先写临时文件再换名，断电也不会留下半截存档
         let tmp = dir.join(format!("{name}.tmp"));
@@ -776,6 +815,11 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
                 c.view.part = "auto".into();
                 c.ground = Arc::new(saved.as_ref().and_then(|s| s.ground.clone()).unwrap_or_else(|| t.now.clone()).into_bytes());
                 c.ground_rev += 1;
+                let mut done = saved.as_ref().map(|s| s.item_done.clone()).unwrap_or_default();
+                done.resize(t.items.len(), false);
+                c.item_done = done;
+            } else {
+                c.item_done.clear();
             }
             if let Some(s) = saved.as_ref().filter(|s| s.ground.is_some()) {
                 c.view.part.clone_from(&s.view.part);
@@ -962,7 +1006,7 @@ fn update_view(app: AppHandle, state: State<App>, patch: Patch) {
         macro_rules! set {
             ($($f:ident),*) => { $(if let Some(x) = patch.$f.clone() { c.view.$f = x; })* };
         }
-        set!(visible, filter, row, color, show_codes, verify, follow, slice_on, slice_start, slice_col, recordable, legend, part);
+        set!(visible, filter, row, color, show_codes, verify, follow, slice_on, slice_start, slice_col, recordable, legend, part, item_pick);
         if let Some(on) = patch.half.filter(|on| c.view.terrain && *on != c.view.half) {
             c.view.half = on;
             let d = if on { -0.5 } else { 0.5 };
@@ -1085,6 +1129,20 @@ fn set_ground(app: AppHandle, state: State<App>, cells: Vec<(usize, u8)>) {
     let _ = app.emit("bp-progress", &p);
 }
 
+/// 物品摆好了（或取消标记）：[第几个物品, 是否已摆好]
+#[tauri::command]
+fn set_items(app: AppHandle, state: State<App>, items: Vec<(usize, bool)>) {
+    let p = {
+        let mut c = state.core.lock().unwrap();
+        if c.land().is_none() {
+            return;
+        }
+        c.put_items(&items);
+        c.progress()
+    };
+    let _ = app.emit("bp-progress", &p);
+}
+
 /// 手动摆放：直接给出 蓝图格子 -> 页面坐标
 #[tauri::command]
 fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
@@ -1169,6 +1227,7 @@ fn clear_progress(app: AppHandle, state: State<App>) {
         if let Some(t) = c.land().map(|t| t.now.clone()) {
             c.ground = Arc::new(t.into_bytes());
             c.ground_rev += 1;
+            c.item_done.fill(false);
         }
         let land = c.view.terrain;
         c.say("info", if land { "已清空，从头开始改。" } else { "已清空，重新开始检查。" });
@@ -1490,6 +1549,7 @@ pub fn run() {
             shift_cells,
             jump_to,
             set_ground,
+            set_items,
             set_pose,
             snap_now,
             page_scale,

@@ -54,36 +54,42 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
   const img = src => {
     if (!src) return null;
     let i = imgs.get(src);
-    if (!i) { i = new Image(); i.onload = () => later(); i.src = src; imgs.set(src, i); }
+    if (!i) { i = new Image(); i.onload = () => (S.bp && S.bp.terrain ? landLater() : later()); i.src = src; imgs.set(src, i); }
     return i.complete && i.naturalWidth ? i : null;
   };
   const later = () => { if (!queued) queued = requestAnimationFrame(() => { queued = 0; draw(); }); };
   const status = i => S.view.verify !== false && S.prog.statuses.length ? S.prog.statuses[i] : 0;
   const box = (g, x, y, r) => { g.beginPath(); g.roundRect(x, y, C - 2 * (x % C), C - 2 * (y % C), r); };
 
-  // ---- 改地形：立体的，镜头一动就整个重画 ----
+  // ---- 谷地工坊蓝图（地形 + 物品）：立体的，镜头一动就整个重画 ----
   const land = $('land'), landTxt = $('landTxt'), hover = $('hover');
   let landT = 0, sweep = null;
-  const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground) : null;
+  const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground, S.prog.item_done) : null;
   const landLater = () => { if (!landT) landT = requestAnimationFrame(() => { landT = 0; drawLand(); }); };
   function drawLand() {
     const T = terr(), { view: v, pose: p } = S;
     if (!T || !p.m || !p.eye) return;
-    const k = devicePixelRatio || 1, W = innerWidth, H = innerHeight, L = TR.lens(p), id = TR.part(T, v.part);
+    const k = devicePixelRatio || 1, W = innerWidth, H = innerHeight, L = TR.lens(p), id = TR.part(T, v.part), pick = v.item_pick || '';
     const G = [land, landTxt].map(c => {
       if (c.width !== Math.round(W * k) || c.height !== Math.round(H * k)) { c.width = Math.round(W * k); c.height = Math.round(H * k); }
       const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(k, 0, 0, k, 0, 0); return g;
     });
     const r = TR.draw(G[0], L, T, W, H, { part: id, edge: v.mode === 'place', text: v.show_codes !== false && id === 'all' ? G[1] : null });
+    const ri = TR.drawItems(G[0], G[1], L, T, W, H, { part: id, pick, edge: v.mode === 'place', range: r.range, imgFn: img, showLabels: v.show_codes !== false });
     land.style.opacity = v.mode === 'place' ? 0.95 : v.opacity ?? 0.6;
-    // 这一步要改的地方都不在画面里，指个方向
-    if (!r.n && p.st === 'ok' && v.mode === 'build') {
+    // 这一步要改/要摆的地方都不在画面里，指个方向
+    if (!(r.n + ri.n) && p.st === 'ok' && v.mode === 'build') {
       const [x, y] = TR.back(L, W / 2, H / 2, L.base);
-      let best = null;
-      for (let i = 0; i < T.cur.length; i++) if (TR.op(T, i, id)) { const u = i % T.w, w = (i - u) / T.w, d = Math.hypot(u + 0.5 - x, w + 0.5 - y); if (!best || d < best[0]) best = [d, u + 0.5, w + 0.5]; }
+      let best = null, isObj = false;
+      for (let i = 0; i < T.cur.length; i++) if (TR.op(T, i, id)) { const u = i % T.w, w = (i - u) / T.w, d = Math.hypot(u + 0.5 - x, w + 0.5 - y); if (!best || d < best[0]) { best = [d, u + 0.5, w + 0.5]; isObj = false; } }
+      for (let i = 0; i < T.items.length; i++) {
+        if (T.itemDone[i] || !TR.itemShown(T, i, id, pick)) continue;
+        const it = T.items[i], cx = it.x + 0.5 + it.w * 0.5, cy = it.y + 0.5 + it.h * 0.5, d = Math.hypot(cx - x, cy - y);
+        if (!best || d < best[0]) { best = [d, cx, cy]; isObj = true; }
+      }
       if (best) {
         const e = 3 / Math.max(best[0], 1e-6), q = TR.put(L, x + (best[1] - x) * e, y + (best[2] - y) * e, L.base);
-        $('arrowTxt').textContent = `要改的地方在这边，约 ${Math.round(best[0])} 格远`; point(Math.atan2(q[1] - H / 2, q[0] - W / 2)); return;
+        $('arrowTxt').textContent = `${isObj ? '要摆的物品在这边' : '要改的地方在这边'}，约 ${Math.round(best[0])} 格远`; point(Math.atan2(q[1] - H / 2, q[0] - W / 2)); return;
       }
     }
     $('arrow').classList.add('off');
@@ -92,26 +98,61 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
     const T = terr(), c = S.cursor, { view: v, pose: p } = S, hide = !T || !c || v.mode !== 'build' || !['ok', 'moved'].includes(p.st) || !p.m || !p.eye || v.visible === false;
     tip.classList.toggle('off', hide); hover.classList.toggle('off', hide);
     if (hide) return;
-    const [x, y] = c, i = y * T.w + x, L = TR.lens(p), l = TR.lv(T.cur[i]), id = TR.part(T, v.part), d = TR.tell(T, i, id);
-    const ring = l => [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => TR.put(L, x + a, y + b, l)), s = a => a[0].toFixed(1) + ' ' + a[1].toFixed(1);
-    // 地面一圈，要改到的高度一圈，中间用竖线连起来
-    const g = ring(l), o = TR.op(T, i, id), u = o && o.to !== l ? ring(o.to) : null, q = u ? g.concat(u) : g, loop = r => 'M' + r.map(s).join('L') + 'Z';
-    hover.firstElementChild.setAttribute('d', loop(g) + (u ? loop(u) + g.map((a, k) => `M${s(a)}L${s(u[k])}`).join('') : ''));
+    const [x, y] = c, i = y * T.w + x, L = TR.lens(p), id = TR.part(T, v.part), pick = v.item_pick || '';
+    const s = a => a[0].toFixed(1) + ' ' + a[1].toFixed(1), loop = r => 'M' + r.map(s).join('L') + 'Z';
+    const o = TR.op(T, i, id), hit = TR.hitItem(T, x, y, id, pick);
+    let q, d;
+    if (hit >= 0 && (TR.isObjPart(id) || pick || !o)) {
+      const it = T.items[hit], [ox0, oy0, ox1, oy1] = TR.itemBox(it);
+      const col = TR.OCOL[it.group] || TR.OCOL.decor;
+      const dh = it.group === 'road' ? 0 : (it.group === 'struct' ? (it.w >= 3 || it.h >= 3 ? 1.05 : 0.62) : col.h);
+      const rect = z => [[ox0, oy0], [ox1, oy0], [ox1, oy1], [ox0, oy1]].map(([a, b]) => TR.put(L, a, b, z));
+      const g = rect(it.lv), u = dh > 0 ? rect(it.lv + dh) : null;
+      q = u ? g.concat(u) : g;
+      hover.firstElementChild.setAttribute('d', loop(g) + (u ? loop(u) + g.map((a, k) => `M${s(a)}L${s(u[k])}`).join('') : ''));
+      d = TR.tellItem(T, hit);
+    } else {
+      const l = TR.lv(T.cur[i]);
+      const ring = z => [[0, 0], [1, 0], [1, 1], [0, 1]].map(([a, b]) => TR.put(L, x + a, y + b, z));
+      const g = ring(l), u = o && o.to !== l ? ring(o.to) : null;
+      q = u ? g.concat(u) : g;
+      hover.firstElementChild.setAttribute('d', loop(g) + (u ? loop(u) + g.map((a, k) => `M${s(a)}L${s(u[k])}`).join('') : ''));
+      d = TR.tell(T, i, id);
+    }
     const h = `<div>${d.t}</div>`;
     if (tip.dataset.h !== h) { tip.innerHTML = h; tip.dataset.h = h; }
     tip.classList.remove('bad'); tip.classList.toggle('done', d.s === 1);
     const w = tip.offsetWidth, t = tip.offsetHeight, r = Math.max(...q.map(a => a[0])), b = Math.max(...q.map(a => a[1])), X = r + 16 + w > innerWidth ? Math.min(...q.map(a => a[0])) - 16 - w : r + 16;
     tip.style.transform = `translate(${Math.round(Math.max(4, X))}px,${Math.round(Math.max(4, Math.min(innerHeight - t - 4, b + 8)))}px)`;
   }
-  // F6：鼠标指着的格子改好了。按住划过去就一路标；连着 Shift 标一整片；标过的再按就退回
+  // F6：鼠标指着的格子或物品做好了。按住划过去一路标；Shift+F6 标整片地形或相连同款物品；标过的再按就退回
   function markAt(all) {
     const T = terr(), c = S.cursor;
     if (!T || !c || S.view.mode !== 'build') return;
     const i = c[1] * T.w + c[0];
     if (!sweep) {
-      const id = TR.part(T, S.view.part), o = TR.op(T, i, id), back = !o && TR.undo(T, i, id) !== T.cur[i];
-      // 自动那一档做完会跳到下一步，手里这一笔还算在原来那步
-      sweep = { id, back, none: !o && !back, at: null };
+      const id = TR.part(T, S.view.part), pick = S.view.item_pick || '';
+      const o = TR.op(T, i, id), hit = TR.hitItem(T, c[0], c[1], id, pick);
+      if (hit >= 0 && (TR.isObjPart(id) || pick || !o)) {
+        sweep = { item: true, id, pick, wantDone: !T.itemDone[hit], seen: new Set() };
+      } else {
+        const back = !o && TR.undo(T, i, id) !== T.cur[i];
+        // 自动那一档做完会跳到下一步，手里这一笔还算在原来那步
+        sweep = { item: false, id, back, none: !o && !back, at: null };
+      }
+    }
+    if (sweep.item) {
+      const hit = TR.hitItem(T, c[0], c[1], sweep.id, sweep.pick);
+      if (hit < 0 || Boolean(T.itemDone[hit]) === sweep.wantDone || sweep.seen.has(hit)) return;
+      const idxs = all ? TR.itemPatch(T, hit, sweep.wantDone) : [hit];
+      const items = [];
+      for (const k of idxs) {
+        if (sweep.seen.has(k) || Boolean(T.itemDone[k]) === sweep.wantDone) continue;
+        sweep.seen.add(k);
+        items.push([k, sweep.wantDone]);
+      }
+      if (items.length) invoke('set_items', { items });
+      return;
     }
     if (sweep.none) return;
     const f = sweep.back ? TR.undo : TR.done, ch = j => f(T, j, sweep.id) !== T.cur[j];

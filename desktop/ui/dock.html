@@ -142,7 +142,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   let map = false, told = false, more = false, leaving = false, msgAt = 0, lastMsg = '', clearAt = 0, doneAt = 0, mapAt = 0;
 
   // 一句话说清现在该做什么
-  const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground) : null;
+  const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground, S.prog.item_done) : null;
   const hk = k => (S.view.plain_hotkeys ? '' : 'Ctrl+') + k;
   function hint() {
     const { view: v, pose, msg, prog } = S, T = terr();
@@ -154,9 +154,18 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     if (go) return ['warn', `这一块在画面${{ 上左: '左上', 上右: '右上', 下左: '左下', 下右: '右下' }[go] || go}方外面，把游戏镜头往那边移就能看到。`];
     if (msg.text && (msg.kind !== 'ok' || Date.now() - msgAt < 9000)) return [msg.kind, msg.text];
     if (T) {
-      if (v.mode !== 'build') return v.snapped ? ['info', T.area ? '点全图上你现在的位置，再拖动蓝图，让黄色虚线和游戏里的虚线重合。对准了就点「2 开始改地形」。' : new Set(S.bp.terrain.now.replace(/0/g, '')).size === 1 ? '走到海边，点全图上你现在的位置，再拖动蓝图，让白线压住海岸的崖边。对准了就点「2 开始改地形」。' : S.bp.terrain.rough ? '点全图上你现在的位置，再拖动蓝图，让白线压住没改过的崖边。对准了就点「2 开始改地形」。' : '点全图上你现在的位置，再拖动蓝图，让白线压住崖边。对准了就点「2 开始改地形」。'] : ['info', v.looking ? '正在找格子：选「山体」工具（画笔 1 格），鼠标放到平地上停一下。' : '先点「贴合格子」，让蓝图对上游戏里的格子。'];
-      if (prog.total && prog.correct === prog.total) return ['ok', '全部改完了，完工！'];
-      const s = T.steps.find(s => s.id === TR.part(T, v.part));
+      const hasItems = T.items.length > 0, actName = hasItems ? '2 开始建造' : '2 开始改地形';
+      if (v.mode !== 'build') return v.snapped ? ['info', T.area ? `点全图上你现在的位置，再拖动蓝图，让黄色虚线和游戏里的虚线重合。对准了就点「${actName}」。` : new Set(S.bp.terrain.now.replace(/0/g, '')).size === 1 ? `走到海边，点全图上你现在的位置，再拖动蓝图，让白线压住海岸的崖边。对准了就点「${actName}」。` : S.bp.terrain.rough ? `点全图上你现在的位置，再拖动蓝图，让白线压住没改过的崖边。对准了就点「${actName}」。` : `点全图上你现在的位置，再拖动蓝图，让白线压住崖边。对准了就点「${actName}」。`] : ['info', v.looking ? '正在找格子：选「山体」或地砖工具（画笔 1 格），鼠标放到平地上停一下。' : '先点「贴合格子」，让蓝图对上游戏里的格子。'];
+      if (prog.total && prog.correct === prog.total) return ['ok', hasItems ? '地形和物品全部完工啦！' : '全部改完了，完工！'];
+      if (v.item_pick) {
+        const one = T.items.find(x => x.id === v.item_pick);
+        return ['info', `正在单独高亮「${one ? one.name : v.item_pick}」，在物品清单里再点一次可恢复全部。`];
+      }
+      const id = TR.part(T, v.part), s = T.steps.find(s => s.id === id);
+      if (s && s.obj) {
+        if (!s.left) return ['ok', '这一步摆完了，点 ▶ 看下一步。'];
+        return ['info', { 'obj:road': '照着铺路面与印花；铺好按 F6，Shift+F6 可连标一整片同款。', 'obj:struct': '橙色立体块是建筑 / 桥 / 斜坡，白色箭头是正面朝向；摆好按 F6。', 'obj:decor': '紫色立体块是家具与装饰，白色箭头是正面朝向；摆好按 F6。', 'obj:plant': '绿色块是树 / 花 / 作物；种好按 F6，Shift+F6 可连标一片。' }[id] || '照着立体占位块摆放物品，摆好按 F6 标记。'];
+      }
       return s && !s.left ? ['ok', '这一步改完了，点 ▶ 看下一步。'] : ['info', { up: '蓝色方块是要垫起来的。', down: '红色的坑是要挖掉的。', fill: '黄色的水要先填平。', pour: '青色的地方要挖成水。' }[s ? s.id.replace(/\d/, '') : ''] || '蓝色垫高，红色挖低，青色挖成水，黄色填平。'];
     }
     if (v.mode !== 'build') return v.snapped ? ['info', '拖动蓝图到要铺的地方，位置对了就点「2 开始铺砖」。'] : v.looking ? ['info', '正在找游戏里的格子…'] : ['info', '先点「贴合格子」，让蓝图对上游戏里的格子。'];
@@ -184,12 +193,18 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   function render() {
     const { bp, view: v, prog } = S;
     if (!bp) return;
-    const build = v.mode === 'build', T = terr();
+    const build = v.mode === 'build', T = terr(), hasItems = !!(T && T.items.length);
     document.querySelectorAll('[data-land]').forEach(e => { e.hidden = !T; }); document.querySelectorAll('[data-tile]').forEach(e => { e.hidden = !!T; });
-    $('f6').hidden = !T || !build; $('f8').textContent = (T ? '切换摆位置 / 改地形：' : '切换摆位置 / 铺砖：') + hk('F8');
+    $('f6').hidden = !T || !build;
+    $('f6').innerHTML = hasItems ? '改好一格或摆好一件按<kbd>F6</kbd>，<kbd>Shift+F6</kbd>连标整片' : '改好一格按<kbd>F6</kbd>，按住划过去一路标<kbd>Shift+F6</kbd>标一整片';
+    $('f8').textContent = (T ? (hasItems ? '切换摆位置 / 建造：' : '切换摆位置 / 改地形：') : '切换摆位置 / 铺砖：') + hk('F8');
     $('kF7').textContent = hk('F7'); $('kF9').textContent = hk('F9');
-    $('build').textContent = T ? '2 开始改地形' : '2 开始铺砖'; $('legend').hidden = $('corners').hidden = $('filter').hidden = !!T;
-    $('codeTxt').textContent = T ? '方块上写垫几层' : '砖上显示编号'; $('verTxt').textContent = T ? '拿 1 格地砖画笔指着地面时，自动认第几层' : '检查铺得对不对';
+    $('build').textContent = T ? (hasItems ? '2 开始建造' : '2 开始改地形') : '2 开始铺砖';
+    $('corners').hidden = $('filter').hidden = !!T;
+    $('legend').hidden = !!T && !hasItems;
+    $('legend').textContent = T ? '物品清单' : '编号图';
+    $('legend').title = T ? '查看所有物品数量，点一项可在游戏里单独高亮' : '每个编号是哪种砖';
+    $('codeTxt').textContent = T ? (hasItems ? '显示层数与物品名称' : '方块上写垫几层') : '砖上显示编号'; $('verTxt').textContent = T ? '拿 1 格地砖画笔指着地面时，自动认第几层' : '检查铺得对不对';
     $('place').classList.toggle('on', !build); $('build').classList.toggle('on', build);
     const [k, t] = hint(); $('hint').className = k; $('hint').textContent = t; $('hint').title = t;
     const blind = v.recordable && !v.solo; // 只能抓整块屏幕的旧系统，会拍到蓝图自己
@@ -205,10 +220,17 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     if (T) {
       const id = TR.part(T, v.part), s = T.steps.find(s => s.id === id), k = T.steps.indexOf(s);
       [...$('steps').children].forEach(b => b.classList.toggle('on', (b.dataset.p === 'all') === (v.part === 'all')));
-      if (s) $('nowTxt').innerHTML = `<b style="color:${TR.COL[s.id.replace(/\d/, '')].top}">■</b><b>${TR.title(id)}</b> <span class="mut">第 ${k + 1} 步 / 共 ${T.steps.length} 步 · ${s.left ? `还差 ${s.left} 格` : '改完了 ✓'}</span>`;
+      if (s) {
+        const dot = s.obj ? (TR.OCOL[s.group] || TR.OCOL.decor).dot : TR.COL[s.id.replace(/\d/, '')].top;
+        const unit = s.obj ? '件' : '格', okTxt = s.obj ? '摆完了 ✓' : '改完了 ✓';
+        $('nowTxt').innerHTML = `<b style="color:${dot}">■</b><b>${TR.title(id)}</b> <span class="mut">第 ${k + 1} 步 / 共 ${T.steps.length} 步 · ${s.left ? `还差 ${s.left} ${unit}` : okTxt}</span>`;
+      }
       $('prev').disabled = k <= 0; $('next').disabled = k < 0 || k >= T.steps.length - 1; $('next').classList.toggle('main', !!s && !s.left);
       const left = s && v.part !== 'all' ? s.left : 0;
-      $('allDone').hidden = !left; $('allDone').textContent = Date.now() - doneAt < 4000 ? `再点一次，${left} 格都算改好` : '这一步都改好了';
+      $('allDone').hidden = !left;
+      $('allDone').textContent = s && s.obj
+        ? (Date.now() - doneAt < 4000 ? `再点一次，${left} 件都算摆好` : '这一步都摆好了')
+        : (Date.now() - doneAt < 4000 ? `再点一次，${left} 格都算改好` : '这一步都改好了');
       $('half').classList.toggle('on', !!v.half); $('bTxt').textContent = `第 ${(S.pose.base ?? 0) + 1} 层`;
       $('mapLand').classList.toggle('on', map);
     } else if (v.filter === 'color') {
@@ -259,7 +281,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
 
   const step = d => {
     const { bp, view: v } = S, T = terr();
-    if (T) { const s = T.steps[T.steps.findIndex(s => s.id === TR.part(T, v.part)) + d]; if (s) set({ part: s.id }); return; }
+    if (T) { const s = T.steps[T.steps.findIndex(s => s.id === TR.part(T, v.part)) + d]; if (s) set(v.item_pick ? { part: s.id, item_pick: '' } : { part: s.id }); return; }
     if (v.filter === 'color') return set({ color: (v.color + d + bp.palette.length) % bp.palette.length });
     const [a, b] = rowsOf(bp, v), n = Math.max(0, Math.min(bp.h - 1, v.row + d));
     // 走到这一块的尽头就自动换下一块
@@ -276,13 +298,14 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     for (let y = a; y < b; y++) for (let x = c; x < d; x++) if (bp.cells[y * bp.w + x] >= 0 && prog.statuses[y * bp.w + x] !== 1) n++;
     return n;
   }
-  // 全岛：哪里要垫、哪里要挖，黄框是现在画面里看到的范围
+  // 全岛：哪里要垫、哪里要挖、物品分布在哪，黄框是现在画面里看到的范围
   let base = null;
   function drawLand(T) {
-    const c = $('map'), d = devicePixelRatio || 1, k = Math.max(1.5, Math.min(6, 300 / T.h, 480 / T.w)), id = S.view.part === 'all' ? 'all' : TR.part(T, S.view.part);
-    if (!base || base.T !== T || base.id !== id) {
+    const c = $('map'), d = devicePixelRatio || 1, k = Math.max(1.5, Math.min(6, 300 / T.h, 480 / T.w));
+    const id = S.view.part === 'all' ? 'all' : TR.part(T, S.view.part), pick = S.view.item_pick || '';
+    if (!base || base.T !== T || base.id !== id || base.pick !== pick) {
       const b = document.createElement('canvas'); b.width = T.w * k * d; b.height = T.h * k * d;
-      const g = b.getContext('2d'); g.scale(d, d); TR.map(g, T, k, id); base = { T, id, b };
+      const g = b.getContext('2d'); g.scale(d, d); TR.map(g, T, k, id, pick); base = { T, id, pick, b };
     }
     if (c.width !== base.b.width || c.height !== base.b.height) { c.width = base.b.width; c.height = base.b.height; c.style.width = T.w * k + 'px'; c.style.height = T.h * k + 'px'; }
     const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(base.b, 0, 0); g.setTransform(d, 0, 0, d, 0, 0);
@@ -290,7 +313,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
       const q = TR.view(TR.lens(S.pose), S.pose.eye[0] * 2, S.pose.eye[1] * 2);
       for (const [w, s] of [[4.5, 'rgba(0,0,0,.7)'], [2.5, '#ffb52e']]) { g.lineWidth = w; g.strokeStyle = s; g.beginPath(); q.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](p[0] * k, p[1] * k)); g.closePath(); g.stroke(); }
     }
-    const { prog, view: v } = S, h = `${v.mode === 'place' ? '<b>点你现在站的地方</b><br>蓝图就挪过来<br>' : ''}黄框是现在画面里的范围<br><b style="color:${TR.COL.up.top}">■</b> 要垫高　<b style="color:${TR.COL.down.top}">■</b> 要挖低<br><b style="color:${TR.COL.pour.top}">■</b> 挖成水　<b style="color:${TR.COL.fill.top}">■</b> 填平水<br><b style="color:#8a7f9c">■</b> 别的步骤再改<br><b style="color:#6fcf7c">■</b> 改好了 ${prog.correct}/${prog.total}`;
+    const { prog, view: v } = S;
+    const itemLeg = T.items.length ? `<br><b style="color:#f59e0b">■</b> 建筑　<b style="color:#0ea5e9">■</b> 路面<br><b style="color:#a855f7">■</b> 装饰　<b style="color:#22c55e">■</b> 花树` : '';
+    const h = `${v.mode === 'place' ? '<b>点你现在站的地方</b><br>蓝图就挪过来<br>' : ''}黄框是现在画面里的范围<br><b style="color:${TR.COL.up.top}">■</b> 要垫高　<b style="color:${TR.COL.down.top}">■</b> 要挖低<br><b style="color:${TR.COL.pour.top}">■</b> 挖成水　<b style="color:${TR.COL.fill.top}">■</b> 填平水${itemLeg}<br><b style="color:#6fcf7c">■</b> 进度 ${prog.correct}/${prog.total}`;
     if ($('mapTxt').dataset.h !== h) { $('mapTxt').innerHTML = h; $('mapTxt').dataset.h = h; }
   }
   // 整张图的缩略图：铺好的正常显示，没铺的变暗，铺错的标红，框出当前这一块
@@ -344,16 +369,23 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   on('prev', () => step(-1)); on('next', () => step(1));
   on('sU', () => slice(-1)); on('sD', () => slice(1)); on('sL', () => slice(0, -1)); on('sR', () => slice(0, 1));
   on('mapBtn', () => { map = !map; render(); }); on('mapLand', () => { map = !map; render(); });
-  $('steps').onclick = e => { if (e.target.dataset.p) set({ part: e.target.dataset.p }); };
+  $('steps').onclick = e => { if (e.target.dataset.p) set({ part: e.target.dataset.p, item_pick: '' }); };
   on('half', () => set({ half: !S.view.half }));
   on('bM', () => set({ base: (S.pose.base ?? 0) - 1 })); on('bP', () => set({ base: (S.pose.base ?? 0) + 1 }));
   on('allDone', () => {
     const T = terr(); if (!T) return;
     if (Date.now() - doneAt < 4000) {
       doneAt = 0;
-      const id = TR.part(T, S.view.part), cells = [];
-      for (let i = 0; i < T.cur.length; i++) if (TR.op(T, i, id)) cells.push([i, TR.done(T, i, id)]);
-      invoke('set_ground', { cells });
+      const id = TR.part(T, S.view.part);
+      if (TR.isObjPart(id)) {
+        const items = [];
+        for (let i = 0; i < T.items.length; i++) if (!T.itemDone[i] && TR.itemShown(T, i, id, '')) items.push([i, true]);
+        if (items.length) invoke('set_items', { items });
+      } else {
+        const cells = [];
+        for (let i = 0; i < T.cur.length; i++) if (TR.op(T, i, id)) cells.push([i, TR.done(T, i, id)]);
+        if (cells.length) invoke('set_ground', { cells });
+      }
     } else { doneAt = Date.now(); setTimeout(render, 4100); }
     render();
   });

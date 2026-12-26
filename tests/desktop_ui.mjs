@@ -31,7 +31,7 @@ try {
   await go('../index.html');
   assert.match(await text('resumeOverlayBtn'), /40×30.*120\/900.*1 小时前/);
   // 软件内更新：没新版只显示版本号；有新版亮起来，点了才下载；失败能重试
-  assert.ok(await hidden('hdrLandBtn') && await hidden('landEmptyBtn'), '地形投影还没上线');
+  assert.ok(!await hidden('hdrLandBtn') && !await hidden('landEmptyBtn'), '谷地工坊蓝图入口已在桌面版正式开放');
   assert.equal(await text('updBtn'), 'v1.5.0'); await click('#updBtn'); await b.wait(100); assert.equal(await text('updBtn'), '已经是最新版'); assert.equal((await calls('install_update')).length, 0);
   await b.ev(`window.__UPD = { here: '1.5.0', version: '1.6.0', size: 11261440, notes: ['防更新缓存错配', '更省内存'] }; window.__BAD = true`); await click('#updBtn'); await b.wait(100); assert.equal(await text('updBtn'), '更新到 v1.6.0'); assert.match(await b.ev(`return document.getElementById('updBtn').title`), /防更新缓存错配/); await shot('update');
   await click('#updBtn'); await b.wait(100); assert.match(await text('updBtn'), /更新失败/); assert.ok(await b.ev(`return !!document.querySelector('#upMsg a[href*="xbgd.shadowcary.com"]')`), '更新失败应提供手动下载链接'); await b.ev(`window.__BAD = false`); await click('#updBtn'); await b.wait(100); assert.equal((await calls('install_update')).length, 2); assert.match(await text('updBtn'), /重新打开/);
@@ -349,7 +349,140 @@ try {
     ok('控制条：点全图挪位置、改层数、换步骤、这一步都改好要点两次；换回铺砖一切照旧');
   }
 
+  // ---- 谷地工坊完整蓝图（物品 + 区域蓝图包 + 3D 物品投影 + 清单高亮）----
+  {
+    await size(1200, 800);
+    await b.ev(`window.__INV = []; localStorage.removeItem('pt_land')`);
+    await go('../index.html');
+    const N = 169 * 140;
+    const drop = (k, name, body) => b.ev(`const f = document.getElementById('landFile_${k}'), d = new DataTransfer(); d.items.add(new File([${JSON.stringify(body)}], '${name}')); f.files = d.files; f.dispatchEvent(new Event('change'))`);
+    // 1. 整岛存档包含建筑、路面、装饰、花树以及自定义 catalogInfo
+    const fullWithItems = JSON.stringify({
+      format: 'petitmaker.map',
+      templateId: 'hexia',
+      notes: { title: '樱花小镇' },
+      cells: `${N}*t1:0`,
+      catalogInfo: { 'custom-arch-01': { name: '星愿拱门', w: 3, h: 1, category: 'decoration' } },
+      objects: [
+        { id: 'o1', catalogId: 'building-myhouse', x: 20, y: 20, rotation: 0, elevation: 1 },
+        { id: 'o2', catalogId: 'path-cobblestone', x: 25, y: 20, rotation: 0, elevation: 1 },
+        { id: 'o3', catalogId: 'path-cobblestone', x: 26, y: 20, rotation: 90, elevation: 1 },
+        { id: 'o4', catalogId: 'custom-arch-01', x: 25, y: 22, rotation: 90, elevation: 1 },
+        { id: 'o5', catalogId: 'tree-apple', x: 28, y: 20, rotation: 0, elevation: 1 },
+      ],
+    });
+    await click('#hdrLandBtn');
+    await drop('goal', '樱花小镇.json', fullWithItems); await b.wait(150);
+    assert.ok(!await hidden('landItems') && !await hidden('landExport'));
+    assert.match(await text('landItems'), /建筑.*1.*路面.*2.*装饰.*1.*树.*1/);
+    await click('#landExport'); await b.wait(100);
+    assert.match(await text('mtxt'), /樱花小镇.*共 5 件.*温馨小别墅（自己） × 1.*广场石砖路 × 2.*星愿拱门 × 1.*苹果树 × 1/s);
+    await click('#mclose');
+    await click('#landGo'); await b.wait(150);
+    const fullBp = (await calls('open_overlay')).at(-1).blueprint;
+    assert.equal(fullBp.terrain.items.length, 5);
+    assert.equal(fullBp.terrain.items[0].name, '温馨小别墅（自己）');
+    assert.equal(fullBp.terrain.items[0].group, 'struct');
+    assert.deepEqual([fullBp.terrain.items[3].w, fullBp.terrain.items[3].h], [1, 3], '旋转 90° 时宽高应对调');
+    assert.equal(fullBp.palette.length, 1);
+    assert.equal(fullBp.palette[0].id, 'path-cobblestone');
+    assert.ok(fullBp.palette[0].tex.startsWith('data:image/'), '路面应携带真实贴图');
+    ok('谷地工坊整岛存档：正确识别 870+ 物品库与 catalogInfo、旋转宽高、路面贴图与备货清单导出');
+
+    // 2. 区域蓝图包（petitmaker.blueprint），包含 2 份蓝图（其中第 2 份纯平地物品蓝图）
+    const pack = JSON.stringify({
+      format: 'petitmaker.blueprint',
+      version: 2,
+      records: [
+        { name: '门口小花坛', author: '小满', body: { w: 6, h: 5, cells: `${7 * 6}*_`, objects: [{ catalogId: 'flower-rose', x: 1, y: 1, rotation: 0, rise: 0 }] } },
+        { name: '庭院小广场', author: '小星', body: { w: 7, h: 5, cells: `${8 * 6}*_`, objects: [
+          { catalogId: 'path-cobblestone', x: 1, y: 1, rotation: 0, rise: 0 },
+          { catalogId: 'path-cobblestone', x: 2, y: 1, rotation: 0, rise: 0 },
+          { catalogId: 'ramp-park-steps', x: 0, y: 2, rotation: 0, rise: 0 },
+          { catalogId: 'furniture-park-bench', x: 4, y: 1, rotation: 180, rise: 0 },
+          { catalogId: 'tree-ginkgo', x: 5, y: 3, rotation: 0, rise: 0 },
+        ] } },
+      ],
+    });
+    await click('#hdrLandBtn');
+    await drop('goal', '庭院合集.json', pack); await b.wait(150);
+    assert.ok(!await hidden('landRecBox') && await hidden('landPick_now') && await hidden('landBaseBox'));
+    await b.ev(`const s = document.getElementById('landRec'); s.value = '1'; s.dispatchEvent(new Event('change'))`); await b.wait(100);
+    assert.match(await text('landSum'), /地形无需改动，共包含 5 件物品/);
+    assert.ok(!await b.ev(`return document.getElementById('landGo').disabled`), '纯物品平地蓝图也应允许投影');
+    await click('#landGo'); await b.wait(150);
+    const regBp = (await calls('open_overlay')).at(-1).blueprint;
+    assert.equal(regBp.w, 8); assert.equal(regBp.h, 6);
+    assert.equal(regBp.terrain.now, '0'.repeat(48));
+    assert.equal(regBp.terrain.goal, '0'.repeat(48));
+    assert.equal(regBp.terrain.items.length, 5);
+    ok('区域蓝图包：支持多蓝图切换、自动隐藏整岛基准、允许纯物品平地蓝图直接投影');
+
+    // 3. 3D 物品投影、悬停提示、F6 单件标记、Shift+F6 连标同款路面、清单单品高亮
+    const f = 1.98 * 800, D = 20, p = 0.9, sp = Math.sin(p), cp = Math.cos(p);
+    const H3 = [f, -600 * cp, 600 * (D + 3 * cp) - 4 * f, 0, f * sp - 400 * cp, 400 * (D + 3 * cp) - 3 * f * sp, 0, -cp, D + 3 * cp].map(v => v / (D + 3 * cp));
+    const lp = { m: H3, eye: [600, 400, f], base: 0, st: 'ok', rev: 1 };
+    const wsnap = (v = {}, done = [false, false, false, false, false]) => ({
+      blueprint: regBp,
+      view: { ...view, terrain: true, part: 'auto', half: false, item_pick: '', ...v },
+      pose: lp,
+      progress: { statuses: [], detected: [], other: [], left: [], total: 5, correct: done.filter(Boolean).length, wrong: 0, unsure: 0, ground: regBp.terrain.now, item_done: done },
+      msg: { text: '', kind: 'info' },
+    });
+    const ink = (x, y) => b.ev(`const c = document.getElementById('land'), k = devicePixelRatio; return [...c.getContext('2d').getImageData(${x} * k | 0, ${y} * k | 0, 1, 1).data]`);
+    const spot = (x, y, l) => b.ev(`return TR.put(TR.lens(window.__PP_TEST.S.pose), ${x}, ${y}, ${l})`);
+    await go('../desktop/dist/overlay.html');
+    await upd('snapshot', wsnap({ part: 'all' })); await b.wait(250);
+    // 公园长凳位于 (4,1) 朝北 180°，占位 [4.5,6.5]×[1.5,2.5] 紫色立体块（采样偏左避免压到白色朝向箭头）
+    const benchPx = await ink(...await spot(4.8, 2.0, 0.48));
+    assert.ok(benchPx[3] > 80 && benchPx[0] > 90 && benchPx[2] > 140, `装饰立体块应画成紫色：${benchPx}`);
+    // 悬停在公园长凳上（地形格 (4,1)）应显示物品名、尺寸、朝向与 F6 提示
+    await upd('cursor', [4, 1]);
+    assert.match(await text('tip'), /摆.*公园长凳.*装饰.*2×1 格.*朝北 ↑.*第 1 层.*同类还差 1 个/);
+    // 按 F6 标记公园长凳为已摆好
+    await upd('mark', [true, false]); await upd('mark', [false, false]);
+    assert.deepEqual((await calls('set_items')).at(-1).items, [[3, true]]);
+    // 在连着的两块广场石砖路 (1,1)+(2,1) 上按 Shift+F6，一次连标两块
+    await upd('cursor', [1, 1]);
+    await upd('mark', [true, true]); await upd('mark', [false, true]);
+    assert.deepEqual((await calls('set_items')).at(-1).items.sort((a, b) => a[0] - b[0]), [[0, true], [1, true]]);
+    // 物品清单单品高亮 item_pick：只亮银杏树，不亮公园长凳
+    await upd('snapshot', wsnap({ part: 'all', item_pick: 'tree-ginkgo' })); await b.wait(150);
+    const benchOff = await ink(...await spot(4.8, 2.0, 0.48));
+    const treeOn = await ink(...await spot(6.0, 4.0, 0.42));
+    assert.equal(benchOff[3], 0, '单品高亮时其它物品不画');
+    assert.ok(treeOn[3] > 80 && treeOn[1] > 120, `单品高亮时目标植物应画成绿色：${treeOn}`);
+    ok('3D 物品投影：立体块与朝向、悬停提示、F6 单标、Shift+F6 连标同款、单品高亮全部正常');
+
+    // 4. 控制条（dock.html）：有物品时显示「物品清单」按钮，步骤包含 4 个 obj:* 步骤，「这一步都摆好了」调用 set_items
+    await size(860, 640); await go('../desktop/dist/dock.html'); await b.ev(`localStorage.setItem('pp_roll', '0')`);
+    await upd('snapshot', wsnap()); await b.wait(150);
+    assert.equal(await hidden('legend'), false, '有物品的工坊蓝图应显示物品清单按钮');
+    assert.equal(await text('legend'), '物品清单');
+    assert.match(await text('build'), /开始建造/);
+    assert.match(await text('nowTxt'), /铺路与印花.*第 1 步 \/ 共 4 步 · 还差 2 件/);
+    await click('#allDone'); assert.equal((await calls('set_items')).length, 0); assert.match(await text('allDone'), /再点一次，2 件都算摆好/);
+    await click('#allDone'); assert.deepEqual((await calls('set_items')).at(-1).items, [[0, true], [1, true]]);
+    await click('#next'); assert.deepEqual((await calls('update_view')).at(-1).patch, { part: 'obj:struct' });
+    assert.match(await text('nowTxt'), /摆建筑.*还差 1 件/);
+    ok('控制条：支持工坊物品步骤、物品清单开关和批量标好');
+
+    // 5. 物品清单面板（legend.html）：按类别分组展示数量、点击切换 item_pick、悬停高亮对应行
+    await size(260, 470); await go('../desktop/dist/legend.html');
+    await upd('snapshot', wsnap({ part: 'all' })); await b.wait(150);
+    assert.match(await text('title'), /物品清单（5）/);
+    assert.match(await text('list'), /公园石阶.*还差 1 件.*广场石砖路.*还差 2 件.*公园长凳.*还差 1 件.*银杏树.*还差 1 件/);
+    await click('#list button[data-id="path-cobblestone"]');
+    assert.deepEqual((await calls('update_view')).at(-1).patch, { item_pick: 'path-cobblestone' });
+    await click('#list button[data-id="path-cobblestone"]');
+    assert.deepEqual((await calls('update_view')).at(-1).patch, { item_pick: '' });
+    await upd('cursor', [4, 1]);
+    assert.equal(await b.ev(`return document.querySelector('#list .here')?.dataset.id`), 'furniture-park-bench');
+    ok('物品清单面板：按建筑/路面/装饰/植物分组、实时计数、点击单品高亮、悬停联动');
+  }
+
   assert.deepEqual(b.errors, []); ok('桌面界面没有脚本错误');
 } finally {
   await b.close();
 }
+

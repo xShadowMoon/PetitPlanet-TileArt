@@ -301,21 +301,27 @@ a.hdr-btn{display:inline-flex;align-items:center;text-decoration:none}
 .btn-dl{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:7px 16px;border-radius:10px;background:var(--grass);color:#fff;font-size:14px;font-weight:700;text-decoration:none;box-shadow:0 2px 8px rgba(72,138,42,.24)}
 .btn-dl:hover{filter:brightness(1.06)}
 .btn-dl:focus-visible,a.hdr-btn:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.modal .land-box{width:min(100%,640px)}
+#modal{z-index:30}
+.modal .land-box{width:min(100%,660px)}
 .land-tip{margin:0 0 12px;font-size:14px;color:var(--mut)}
 .land-note{margin:10px 0 0}
 .land-base{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;font-size:14px}
 .land-base .on{border-color:var(--grass);box-shadow:inset 0 0 0 1px var(--grass)}
 .land-base label{display:flex;align-items:center;gap:6px}
+.land-rec{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;font-size:14px}
+.land-rec select{max-width:100%}
 .land-picks{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .land-pick{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:74px;padding:12px 14px;text-align:left;border:2px dashed var(--line);border-radius:12px}
 .land-pick.has{border-style:solid;border-color:var(--grass)}
 .land-pick span{font-size:13px;color:var(--mut);overflow-wrap:anywhere}
 #landSum{margin:12px 0 0;font-size:14px}
+.land-items{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12.5px}
+.land-items span{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:var(--bg);border:1px solid var(--line)}
+.land-items i{width:8px;height:8px;border-radius:50%;display:inline-block}
 .land-err{margin:12px 0 0;font-size:14px;color:#c0392b;font-weight:700}
-#landMap{display:block;width:auto;height:min(44vh,420px,calc(100vh - 520px));min-height:150px;max-width:100%;margin:10px auto 0;border-radius:10px;image-rendering:pixelated}
+#landMap{display:block;width:auto;height:min(44vh,420px,calc(100vh - 540px));min-height:150px;max-width:100%;margin:10px auto 0;border-radius:10px;image-rendering:pixelated}
 #landMap[hidden]{display:none}
-.land-acts{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
+.land-acts{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:14px}
 .modal .demo-box{width:min(100%,920px)}
 .demo-top{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 14px;min-height:46px;font-size:14px}
 #demoScore{display:flex;gap:10px;flex:none;font-variant-numeric:tabular-nums}
