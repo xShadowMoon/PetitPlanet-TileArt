@@ -811,10 +811,15 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
             c.say("warn", "没找到星布谷地的窗口。先打开游戏、进入建造模式，再点「贴合格子」。");
         } else if !note.is_empty() {
             c.say("warn", note);
+        } else if !c.view.follow {
+            c.stop();
+            c.say("info", "蓝图已固定，不会跟着镜头移动。需要重新贴格时点「贴合格子」。");
         } else {
             c.say("info", "正在找游戏里的格子…");
         }
-        c.look(900);
+        if c.view.follow {
+            c.look(900);
+        }
     }
     build_windows(&app, &place)?;
     mark_key(&app, true);
@@ -906,7 +911,8 @@ fn set_mode(c: &mut Core, build: bool) {
     c.view.mode = if build { "build" } else { "place" }.into();
     if build {
         c.view.visible = true;
-        if c.view.snapped {
+        if c.view.snapped || !c.view.follow {
+            c.stop();
             c.say("info", "");
         } else {
             // 接着等鼠标停到空地上，看到方框就贴
@@ -919,7 +925,7 @@ fn set_mode(c: &mut Core, build: bool) {
             }
         }
     } else {
-        if c.by_hand {
+        if c.by_hand || !c.view.follow {
             c.stop();
         }
         c.say("info", "");
@@ -933,14 +939,20 @@ fn update_view(app: AppHandle, state: State<App>, patch: Patch) {
         let mut c = state.core.lock().unwrap();
         let (before, bcol) = (c.rows(), c.cols());
         if let Some(on) = patch.follow.filter(|on| *on != c.view.follow) {
-            let live = c.live.take();
+            c.view.follow = on;
+            c.live = None;
+            c.want_rescue = false;
+            c.st = "ok";
+            tr.clear();
             if on {
-                // 不固定了：回到它在游戏里真正的位置
-                c.h = live.or(c.h);
-                c.st = "ok";
-                c.say("info", "");
+                // 恢复跟随：留在当前位置重新锚定，不乱跳
+                c.want_anchor = true;
+                c.say("info", "蓝图已恢复跟随镜头。");
             } else {
-                c.say("ok", "蓝图固定住了，镜头怎么动它都不动。转回现在这个角度，就正好对得上。");
+                // 固定蓝图：彻底停掉自动找格和追踪，镜头怎么动都不会再移动
+                c.stop();
+                c.want_anchor = false;
+                c.say("ok", "蓝图已固定，镜头怎么动都不会再移动。");
             }
             c.rev += 1;
         }

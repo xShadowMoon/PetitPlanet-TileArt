@@ -354,8 +354,8 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
     const d = drag; drag = null; document.body.classList.remove('drag');
     if (!d.moved || d.v) return;
     sendPose(true);
-    // 随手拖到大概位置后，自动吸到最近的格子；正在手动对四角时不抢
-    if (d.corner === undefined && !manual) invoke('snap_now', { quiet: true });
+    // 随手拖到大概位置后，自动吸到最近的格子；正在手动对四角或已固定蓝图时不抢
+    if (d.corner === undefined && !manual && S.view.follow !== false) invoke('snap_now', { quiet: true });
   };
   addEventListener('pointerup', end); addEventListener('pointercancel', end);
   addEventListener('wheel', e => {

@@ -111,6 +111,9 @@ try {
   await go('../desktop/dist/overlay.html');
   await upd('snapshot', snap({ mode: 'place', snapped: false })); await drag(300, 300, 340, 320);
   assert.equal((await calls('snap_now')).length, 1); ok('随手拖到附近，松手自动贴格子');
+  await go('../desktop/dist/overlay.html');
+  await upd('snapshot', snap({ mode: 'place', snapped: false, follow: false })); await drag(300, 300, 340, 320);
+  assert.equal((await calls('snap_now')).length, 0); ok('固定蓝图后拖动松手不会自动乱贴');
 
   // 正在找格子：鼠标归游戏，蓝图淡下去别挡着绿框，黄点先收起来
   const dim = () => b.ev(`return document.getElementById('stage').classList.contains('dim')`), dots = () => b.ev(`return document.querySelectorAll('.hd').length`), pilled = () => b.ev(`return !document.getElementById('pill').classList.contains('off')`);

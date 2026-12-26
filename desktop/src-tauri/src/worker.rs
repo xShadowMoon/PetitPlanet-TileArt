@@ -204,17 +204,52 @@ impl Worker {
         if !(place.hwnd.is_some() && grab::supported()) && !st.core.lock().unwrap().holes.is_empty() {
             return Duration::from_millis(100);
         }
-        // 固定着：蓝图不动，只在镜头转回原来的角度时才查对错
+        // 固定着：彻底不跟镜头、不自动找格、不挪位置；仅在主动按 F7 或铺砖定时查对错时抓一帧
         let pinned = !view.follow;
-        let ready = self.lost_since.is_none() && (!pinned || self.home);
+        if pinned {
+            self.glide.clear();
+            self.lost_since = None;
+            self.settle = false;
+            self.home = true;
+            let judge = build && view.verify && !view.terrain && self.last_check.elapsed() > CHECK_EVERY * 2;
+            let find = snap;
+            if !find && !judge {
+                return Duration::from_millis(60);
+            }
+            let mouse = self.ground(&place);
+            let shot = match self.eye.next(place.hwnd, place.game, true, mouse.filter(|_| find)) {
+                Got::New(s) => s,
+                Got::Same => return Duration::from_millis(30),
+                Got::Fail => return Duration::from_millis(300),
+            };
+            if view.recordable && !self.eye.solo() {
+                return Duration::from_millis(60);
+            }
+            if find {
+                self.mouse.looked(true);
+                self.snap(&shot, How::Full);
+                return Duration::from_millis(20);
+            }
+            let (h, rev) = {
+                let c = st.core.lock().unwrap();
+                (c.h, c.edits)
+            };
+            if let Some(h) = h {
+                if self.send.try_send((shot, h, rev)).is_ok() {
+                    self.last_check = Instant::now();
+                }
+            }
+            return Duration::from_millis(60);
+        }
+        let ready = self.lost_since.is_none();
         let judge = build && view.verify && !view.terrain && ready && {
             let t = self.last_check.elapsed();
             t > CHECK_EVERY * 3 || (t > CHECK_EVERY && self.last_move.elapsed() > Duration::from_millis(120))
         };
-        let rescue = std::mem::take(&mut self.rescue) && !pinned;
+        let rescue = std::mem::take(&mut self.rescue);
         // 鼠标停稳了，就看一眼它那里的方框：还没贴住就凭它贴，贴住了就凭它修准
         let mouse = self.ground(&place);
-        let calm = view.looking || (view.snapped && ready && (!pinned || view.terrain) && self.rested(REST * 2));
+        let calm = view.looking || (view.snapped && ready && self.rested(REST * 2));
         let look = mouse.is_some() && calm && !held && !self.mouse.done && self.mouse.since.elapsed() > REST && self.mouse.next <= Instant::now();
         let find = snap || rescue || (look && view.looking);
         let shot = match self.eye.next(place.hwnd, place.game, find || judge, mouse.filter(|_| find || look)) {
@@ -239,7 +274,7 @@ impl Worker {
                 self.measure(&shot);
             }
         }
-        if judge && self.lost_since.is_none() && (!pinned || self.home) {
+        if judge && self.lost_since.is_none() {
             let (h, rev) = {
                 let c = st.core.lock().unwrap();
                 (c.h, c.edits)
@@ -289,8 +324,8 @@ impl Worker {
                 c.live = None;
                 tr.clear();
                 self.glide.clear();
-                c.want_anchor = true;
-                if old.hwnd.is_some() || c.view.snapped {
+                c.want_anchor = c.view.follow;
+                if c.view.follow && (old.hwnd.is_some() || c.view.snapped) {
                     c.want_snap = Some(Instant::now() + Duration::from_millis(500));
                     c.snap_tries = 4;
                 }
@@ -476,6 +511,9 @@ impl Worker {
         let (gw, gh) = (s.g.w as f64, s.g.h as f64);
         let back = H3::scale(1.0 / s.s, 1.0 / s.s);
         let mut c = st.core.lock().unwrap();
+        if !c.view.follow {
+            return;
+        }
         let was = c.st;
         c.st = "ok";
         // 很小的晃动不理会，免得蓝图发抖
@@ -771,9 +809,11 @@ impl Worker {
         let st = self.app.state::<App>();
         let (h, bp, area, status, rev, place, snapped, hand, off, base, center) = {
             let c = st.core.lock().unwrap();
+            if how != How::Full && !c.view.follow {
+                return;
+            }
             let (Some(h), Some(bp)) = (c.h, c.bp.clone()) else { return };
-            // 固定着的时候镜头动过，按它在游戏里真正的位置来找
-            (c.live.unwrap_or(h), bp, c.area(), c.mem.status.clone(), c.edits, c.place, c.view.snapped, c.by_hand, c.offset(), c.base, c.center())
+            (h, bp, c.area(), c.mem.status.clone(), c.edits, c.place, c.view.snapped, c.by_hand, c.offset(), c.base, c.center())
         };
         let (gw, gh) = (s.g.w as f64, s.g.h as f64);
         let terrain = bp.terrain.is_some();
@@ -960,7 +1000,10 @@ fn check(app: &AppHandle, s: &Shot, h: H3, rev: u64) {
         }
         c.moved = false;
         if c.mem.broken(&raw) {
-            c.want_rescue = c.view.follow;
+            if !c.view.follow {
+                return;
+            }
+            c.want_rescue = true;
             c.odd += 1;
             if c.odd == 5 {
                 c.say("warn", "铺好的砖和蓝图对不上。镜头对着花纹按 F7；不行就回「摆位置」拖回去。");
