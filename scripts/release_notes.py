@@ -24,7 +24,7 @@ def build_notes(tag: str) -> str:
 ## 用之前看一眼
 
 - 电脑版只看屏幕画面，不读游戏内存、不改游戏文件、不模拟键鼠
-- 快捷键若和 QQ/微信/OBS 等软件冲突，会自动切换为 `Alt+F7～F10`（也可在「更多」里手动切换）
+- 快捷键是 `Ctrl+F7～F10`；想单按 `F7～F10`，在「更多」里勾上「快捷键不用按 Ctrl」
 - 「固定蓝图」打开时，蓝图钉在屏幕上，不会跟着地面走；镜头转回原来的角度才对得上
 - 详细用法见[电脑版说明](https://github.com/xShadowMoon/PetitPlanet-TileArt/blob/main/desktop/README.md)
 '''

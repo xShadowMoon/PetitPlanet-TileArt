@@ -142,9 +142,11 @@ try {
   await upd('snapshot', snap({ recordable: true, solo: false })); assert.equal(await hidden('score'), true); assert.equal(await hidden('recNote'), false);
   await upd('snapshot', snap({ slice_on: true }));
   await click('[data-l="1.4"]'); assert.equal((await calls('update_view')).at(-1).patch.loose, 1.4);
-  await click('[data-v="alt_hotkeys"]'); assert.equal((await calls('update_view')).at(-1).patch.alt_hotkeys, true);
-  assert.equal(await text('kF7'), 'Alt+F7'); assert.equal(await text('kF9'), 'Alt+F9'); assert.match(await text('f8'), /Alt\+F8/); assert.match(await text('hide'), /Alt\+F10/);
-  await click('[data-v="alt_hotkeys"]'); assert.equal((await calls('update_view')).at(-1).patch.alt_hotkeys, false);
+  // 快捷键默认带 Ctrl，可以换成单按，换了界面上写的键也跟着变
+  assert.equal(await text('kF7'), 'Ctrl+F7'); assert.equal(await text('kF9'), 'Ctrl+F9'); assert.match(await text('f8'), /Ctrl\+F8/); assert.match(await text('hide'), /Ctrl\+F10/);
+  await click('[data-v="plain_hotkeys"]'); assert.equal((await calls('update_view')).at(-1).patch.plain_hotkeys, true);
+  assert.equal(await text('kF7'), 'F7'); assert.equal(await text('kF9'), 'F9'); assert.match(await text('f8'), /：F8/); assert.match(await text('hide'), /[^+]F10/);
+  await click('[data-v="plain_hotkeys"]'); assert.equal((await calls('update_view')).at(-1).patch.plain_hotkeys, false); assert.equal(await text('kF7'), 'Ctrl+F7');
   await click('#clear'); assert.equal((await calls('clear_progress')).length, 0); await click('#clear'); assert.equal((await calls('clear_progress')).length, 1);
   await click('#hide'); assert.match(await text('hint'), /藏起来了/);
   // ✕ 先问清楚，不会直接把蓝图关掉

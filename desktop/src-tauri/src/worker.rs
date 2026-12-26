@@ -726,7 +726,8 @@ impl Worker {
                 Fits::Layer(z) => format!("比蓝图{}{}层，格子对不上", if z > 0 { "高" } else { "低" }, ["", "一", "两", "三"][z.unsigned_abs().min(3) as usize]),
                 Fits::Odd => "和蓝图的格子对不上".into(),
             };
-            c.say("warn", format!("鼠标这里的地{how}。要铺在这里就按 F7 重新贴。"));
+            let k = crate::key_name(c.view.plain_hotkeys, "F7");
+            c.say("warn", format!("鼠标这里的地{how}。要铺在这里就按 {k} 重新贴。"));
         }
         emit_view(&self.app);
     }
@@ -952,7 +953,8 @@ impl Worker {
             } else if c.view.snapped {
                 // 本来就贴着，只是想重新贴：维持原样
                 c.view.looking = false;
-                c.say("warn", format!("没认出格子，蓝图还在原来的位置。{how}再按 F7。"));
+                let k = crate::key_name(c.view.plain_hotkeys, "F7");
+                c.say("warn", format!("没认出格子，蓝图还在原来的位置。{how}再按 {k}。"));
             } else {
                 c.say("warn", format!("还没贴住格子。{how}实在不行就点「手动对四角」。"));
             }
@@ -1006,7 +1008,8 @@ fn check(app: &AppHandle, s: &Shot, h: H3, rev: u64) {
             c.want_rescue = true;
             c.odd += 1;
             if c.odd == 5 {
-                c.say("warn", "铺好的砖和蓝图对不上。镜头对着花纹按 F7；不行就回「摆位置」拖回去。");
+                let k = crate::key_name(c.view.plain_hotkeys, "F7");
+                c.say("warn", format!("铺好的砖和蓝图对不上。镜头对着花纹按 {k}；不行就回「摆位置」拖回去。"));
                 drop(c);
                 emit_view(app);
             }

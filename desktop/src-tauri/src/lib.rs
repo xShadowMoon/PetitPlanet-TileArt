@@ -77,8 +77,8 @@ pub struct View {
     pub half: bool,
     /// 改地形时看哪一步："all" 或 "up3"（垫到第 3 层）、"down2"、"fill"、"pour"
     pub part: String,
-    /// 快捷键改用 Alt+F7～F10，避免和 QQ/微信/OBS 等软件冲突
-    pub alt_hotkeys: bool,
+    /// 快捷键用单独的 F7～F10；平时是 Ctrl+F7～F10，不容易和别的软件撞
+    pub plain_hotkeys: bool,
 }
 
 impl Default for View {
@@ -107,7 +107,7 @@ impl Default for View {
             terrain: false,
             half: false,
             part: "all".into(),
-            alt_hotkeys: false,
+            plain_hotkeys: false,
         }
     }
 }
@@ -134,7 +134,7 @@ pub struct Patch {
     legend: Option<bool>,
     half: Option<bool>,
     part: Option<String>,
-    alt_hotkeys: Option<bool>,
+    plain_hotkeys: Option<bool>,
     /// 蓝图贴着的那块地是第几层
     base: Option<i32>,
 }
@@ -756,7 +756,7 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
         if !same || c.h.is_none() {
             tr.clear();
             let old = c.view.clone();
-            c.view = View { opacity: old.opacity, show_codes: old.show_codes, legend: old.legend, loose: old.loose, follow: old.follow, alt_hotkeys: old.alt_hotkeys, ..View::default() };
+            c.view = View { opacity: old.opacity, show_codes: old.show_codes, legend: old.legend, loose: old.loose, follow: old.follow, plain_hotkeys: old.plain_hotkeys, ..View::default() };
             c.mem = Memory::default();
             c.light = Light::default();
             // 一屏放得下就整张显示，放不下自动分块
@@ -1008,23 +1008,18 @@ fn update_view(app: AppHandle, state: State<App>, patch: Patch) {
             c.edits += 1;
         }
         c.dirty = true;
-        let want_alt = patch.alt_hotkeys.filter(|on| *on != c.view.alt_hotkeys);
-        if let Some(on) = want_alt {
-            c.view.alt_hotkeys = on;
-        }
+        let want_plain = patch.plain_hotkeys.filter(|on| *on != c.view.plain_hotkeys);
         let v = c.view.clone();
         drop(c);
         drop(tr);
-        if let Some(on) = want_alt {
-            let bad = bind_hotkeys(&app, on);
+        if let Some(on) = want_plain {
+            let (plain, note) = pick_hotkeys(&app, on);
             let mut c = state.core.lock().unwrap();
-            if bad.is_empty() {
-                c.hotkey_note.clear();
-                c.say("ok", if on { "快捷键已切到 Alt+F7～F10。" } else { "快捷键已切回 F7～F10。" });
+            c.view.plain_hotkeys = plain;
+            c.hotkey_note = note.clone();
+            if note.is_empty() {
+                c.say("ok", format!("快捷键已换成 {}。", key_name(plain, "F7～F10")));
             } else {
-                let p = if on { "Alt+" } else { "" };
-                let note = format!("快捷键 {} 被别的程序占用了，先用按钮操作也一样。", bad.iter().map(|k| format!("{p}{k}")).collect::<Vec<_>>().join("、"));
-                c.hotkey_note = note.clone();
                 c.say("warn", note);
             }
         }
@@ -1401,11 +1396,16 @@ fn on_hotkey(app: &AppHandle, key: Code) {
     emit_view(app);
 }
 
-/// 绑定或切换 F7～F10 / Alt+F7～F10，返回没抢到的键名
-fn bind_hotkeys(app: &AppHandle, alt: bool) -> Vec<&'static str> {
+/// 界面上写的键名
+fn key_name(plain: bool, k: &str) -> String {
+    if plain { k.into() } else { format!("Ctrl+{k}") }
+}
+
+/// 绑定 Ctrl+F7～F10 或单独的 F7～F10，返回没抢到的键名
+fn bind_hotkeys(app: &AppHandle, plain: bool) -> Vec<String> {
     const KEYS: [(Code, &str); 4] = [(Code::F7, "F7"), (Code::F8, "F8"), (Code::F9, "F9"), (Code::F10, "F10")];
     let g = app.global_shortcut();
-    for m in [None, Some(Modifiers::ALT)] {
+    for m in [None, Some(Modifiers::CONTROL)] {
         for (k, _) in KEYS {
             let s = Shortcut::new(m, k);
             if g.is_registered(s) {
@@ -1413,14 +1413,22 @@ fn bind_hotkeys(app: &AppHandle, alt: bool) -> Vec<&'static str> {
             }
         }
     }
-    let mods = alt.then_some(Modifiers::ALT);
-    let mut bad = Vec::new();
-    for (k, n) in KEYS {
-        if g.register(Shortcut::new(mods, k)).is_err() {
-            bad.push(n);
-        }
+    let mods = (!plain).then_some(Modifiers::CONTROL);
+    KEYS.iter().filter(|(k, _)| g.register(Shortcut::new(mods, *k)).is_err()).map(|(_, n)| key_name(plain, n)).collect()
+}
+
+/// 先用想要的那一组；有键被占、另一组又全空着，就自动换过去。返回实际用的是不是单独的 F 键，和要告诉用户的话
+fn pick_hotkeys(app: &AppHandle, want: bool) -> (bool, String) {
+    let bad = bind_hotkeys(app, want);
+    if bad.is_empty() {
+        return (want, String::new());
     }
-    bad
+    let bad = bad.join("、");
+    if bind_hotkeys(app, !want).is_empty() {
+        return (!want, format!("快捷键 {bad} 被别的程序占用了，现在用 {}。", key_name(!want, "F7～F10")));
+    }
+    let _ = bind_hotkeys(app, want);
+    (want, format!("快捷键 {bad} 被别的程序占用了，先用按钮操作也一样。"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1446,19 +1454,12 @@ pub fn run() {
                     })
                     .build(),
             )?;
-            let bad = bind_hotkeys(&h, false);
-            if !bad.is_empty() {
-                let alt_bad = bind_hotkeys(&h, true);
+            let (plain, note) = pick_hotkeys(&h, false);
+            {
                 let st = h.state::<App>();
                 let mut c = st.core.lock().unwrap();
-                if alt_bad.is_empty() {
-                    c.view.alt_hotkeys = true;
-                    c.hotkey_note = format!("快捷键 {} 被别的程序占用了，已自动改用 Alt+F7～F10（可在「更多」里切换）。", bad.join("、"));
-                } else {
-                    drop(c);
-                    let _ = bind_hotkeys(&h, false);
-                    h.state::<App>().core.lock().unwrap().hotkey_note = format!("快捷键 {} 被别的程序占用了（多半是旧版本还没关掉），先用按钮操作也一样。", bad.join("、"));
-                }
+                c.view.plain_hotkeys = plain;
+                c.hotkey_note = note;
             }
             // 图标放不上也不影响别的功能
             let _ = build_tray(app);

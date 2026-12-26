@@ -77,7 +77,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
  <div id="rest">
  <div class="row wrap">
  <div class="grp wrap" id="rowPlace">
-  <button id="snap" class="main" title="自动找到游戏里的格子，把蓝图贴上去">贴合格子<kbd id="kF7">F7</kbd></button>
+  <button id="snap" class="main" title="自动找到游戏里的格子，把蓝图贴上去">贴合格子<kbd id="kF7">Ctrl+F7</kbd></button>
   <button class="sq" data-d="-1,0" title="左移一格">←</button><button class="sq" data-d="0,-1" title="上移一格">↑</button><button class="sq" data-d="0,1" title="下移一格">↓</button><button class="sq" data-d="1,0" title="右移一格">→</button>
   <button id="turn">转 90°</button>
   <button id="corners" title="自动贴不准时，拖四个黄点对到格子角上">手动对四角</button>
@@ -106,12 +106,12 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
  <div id="more" hidden>
   <div class="row">
    <span class="now"><span class="mut">蓝图深浅</span><input type="range" id="op" min="20" max="100"></span>
-   <button id="hide" title="临时藏起蓝图">藏起来<kbd>F10</kbd></button>
+   <button id="hide" title="临时藏起蓝图">藏起来<kbd>Ctrl+F10</kbd></button>
    <label class="k" title="铺砖时鼠标离开这里，就缩成一小条；移上来再展开"><input type="checkbox" id="roll">不用时缩成一小条</label>
   </div>
   <div class="row">
    <label class="k"><input type="checkbox" data-v="show_codes"><span id="codeTxt">砖上显示编号</span></label>
-   <label class="k"><input type="checkbox" data-v="verify"><span id="verTxt">检查铺得对不对</span><kbd id="kF9">F9</kbd></label>
+   <label class="k"><input type="checkbox" data-v="verify"><span id="verTxt">检查铺得对不对</span><kbd id="kF9">Ctrl+F9</kbd></label>
    <label class="k"><input type="checkbox" data-v="follow">蓝图跟着镜头走</label>
    <label class="k" data-tile><input type="checkbox" data-v="slice_on">分块铺</label>
    <span class="now" id="sizeBox">每块 <button class="sq" id="szM">−</button><b id="sz"></b><button class="sq" id="szP">＋</button> 排 ×<button class="sq" id="swM">−</button><b id="sw"></b><button class="sq" id="swP">＋</button> 列</span>
@@ -119,13 +119,13 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   <div class="row">
    <span class="now" data-tile>检查严不严 <span class="seg" id="loose"><button data-l="0.75">严</button><button data-l="1">正常</button><button data-l="1.4">松</button></span></span>
    <label class="k"><input type="checkbox" data-v="recordable"><span>让录屏能拍到蓝图<small id="recNote">开着时不跟镜头、不查对错</small></span></label>
-   <label class="k" title="F7～F10 和 QQ/微信/录屏软件冲突时打开"><input type="checkbox" data-v="alt_hotkeys">快捷键改用 Alt+F7～F10</label>
+   <label class="k" title="单按 F7～F10 容易和别的软件撞；被占用时会自动换回 Ctrl+F7～F10"><input type="checkbox" data-v="plain_hotkeys">快捷键不用按 Ctrl</label>
   </div>
   <div class="row">
    <button id="reset">小窗放回原位</button>
    <button id="clear">清空进度</button>
    <button id="main">打开主界面</button>
-   <span class="mut" id="f8">切换摆位置 / 铺砖：F8</span>
+   <span class="mut" id="f8">切换摆位置 / 铺砖：Ctrl+F8</span>
   </div>
  </div>
  </div>
@@ -143,7 +143,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
 
   // 一句话说清现在该做什么
   const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground) : null;
-  const hk = k => (S.view.alt_hotkeys ? 'Alt+' : '') + k;
+  const hk = k => (S.view.plain_hotkeys ? '' : 'Ctrl+') + k;
   function hint() {
     const { view: v, pose, msg, prog } = S, T = terr();
     if (pose.st === 'paused') return ['info', '游戏被别的窗口整个挡住了，蓝图先收起来。露出来就会自动出现。'];
@@ -358,13 +358,13 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     render();
   });
   let opT; $('op').oninput = () => { S.view.opacity = $('op').value / 100; if (!opT) opT = setTimeout(() => { opT = 0; invoke('update_view', { patch: { opacity: S.view.opacity } }); }, 60); };
-  // 固定还是跟着走、是否用 Alt 快捷键，下次打开也照旧
+  // 固定还是跟着走、快捷键要不要按 Ctrl，下次打开也照旧
   const keep = f => { try { localStorage.setItem('pp_pin', f ? '' : '1'); } catch { /* 记不住也不影响用 */ } return set({ follow: f }); };
-  const keepAlt = a => { try { localStorage.setItem('pp_alt_keys', a ? '1' : ''); } catch { /* 记不住也不影响用 */ } return set({ alt_hotkeys: a }); };
+  const keepKeys = a => { try { localStorage.setItem('pp_plain_keys', a ? '1' : ''); } catch { /* 记不住也不影响用 */ } return set({ plain_hotkeys: a }); };
   on('pin', () => keep(S.view.follow === false));
   on('hide', () => set({ visible: S.view.visible === false }));
   document.querySelectorAll('[data-v]').forEach(c => {
-    c.onchange = () => c.dataset.v === 'follow' ? keep(c.checked) : c.dataset.v === 'alt_hotkeys' ? keepAlt(c.checked) : set({ [c.dataset.v]: c.checked });
+    c.onchange = () => c.dataset.v === 'follow' ? keep(c.checked) : c.dataset.v === 'plain_hotkeys' ? keepKeys(c.checked) : set({ [c.dataset.v]: c.checked });
   });
   $('loose').onclick = e => { if (e.target.dataset.l) set({ loose: +e.target.dataset.l }); };
   on('szM', () => set({ slice_size: Math.max(4, S.view.slice_size - 1) })); on('szP', () => set({ slice_size: Math.min(60, S.view.slice_size + 1) }));
@@ -381,10 +381,10 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     if (first && S.bp) {
       first = false;
       let p = '', a = '';
-      try { p = localStorage.getItem('pp_pin'); a = localStorage.getItem('pp_alt_keys'); } catch { /* 没有就按默认 */ }
+      try { p = localStorage.getItem('pp_pin'); a = localStorage.getItem('pp_plain_keys'); } catch { /* 没有就按默认 */ }
       const patch = {};
       if (p && S.view.follow !== false) patch.follow = false;
-      if (a && !S.view.alt_hotkeys) patch.alt_hotkeys = true;
+      if (a && !S.view.plain_hotkeys) patch.plain_hotkeys = true;
       if (Object.keys(patch).length) set(patch);
     }
     if (S.msg.text !== lastMsg) { lastMsg = S.msg.text; msgAt = Date.now(); if (S.msg.kind === 'ok') setTimeout(render, 9100); }
