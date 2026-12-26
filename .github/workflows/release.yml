@@ -1,0 +1,68 @@
+name: Release Windows Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.5.1)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop/blueprint-core -> target
+            desktop/src-tauri -> target
+
+      - name: Prepare desktop frontend dist
+        run: python desktop/scripts/prepare_dist.py
+
+      - name: Build Tauri Windows binary
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop/src-tauri
+
+      - name: Stage portable exe and publish Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CF_DEPLOY_HOOK: ${{ secrets.CF_DEPLOY_HOOK }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          mkdir -p desktop_artifacts
+          cp desktop/src-tauri/target/release/petit-planet-blueprint.exe desktop_artifacts/PetitPlanet-TileArt.exe
+          python scripts/release_notes.py "$tag" release_notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" desktop_artifacts/PetitPlanet-TileArt.exe --clobber
+            gh release edit "$tag" --title "$tag" --notes-file release_notes.md
+          else
+            gh release create "$tag" desktop_artifacts/PetitPlanet-TileArt.exe --title "$tag" --notes-file release_notes.md
+          fi
+          if [ -n "$CF_DEPLOY_HOOK" ]; then
+            curl -fsSL -X POST "$CF_DEPLOY_HOOK"
+            echo ""
+            echo "已触发 Cloudflare Workers 重新部署"
+          fi
