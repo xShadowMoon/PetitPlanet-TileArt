@@ -95,6 +95,7 @@ details.fold .fold-body{display:flex;flex-direction:column;gap:6px;margin-top:8p
 .pal input{position:absolute;opacity:0;pointer-events:none;width:0;height:0}
 .pal .tag{position:absolute;top:0;right:0;background:var(--acc);color:#fff;font-size:10px;font-style:normal;line-height:1.4;border-radius:4px;padding:0 3px}
 .pal .tag.edge{right:auto;left:0;background:var(--deep);color:var(--card)}
+.pal .tag.span{right:auto;left:0;background:#6d5ca8;color:#fff}
 .pal .tag.t-high{background:#6d8c3e}
 .pal .tag.t-islet{background:#24938b}
 .pal .tag.t-blue{background:#3482d6}

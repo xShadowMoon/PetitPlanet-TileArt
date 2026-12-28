@@ -190,6 +190,9 @@ PAL.forEach(loadTexEntry);
 // 会「整片外圈长一条边」的路面（柏油路、花径砖路……）：格子中间铺 inner，外圈从 tex 上取边
 const INNER = {};
 BASE_PAL.forEach(p => { if (!p.inner) return; const i = new Image(); i.onload = onTexLoad; i.src = p.inner; INNER[p.id] = i; });
+// 会「跨多格拼接循环」的路面（拼花砖、海浪路……）：按世界坐标 span×span 格平铺整张实拍循环贴图
+const TILE_TEX = {};
+BASE_PAL.forEach(p => { if (!p.tile) return; const i = new Image(); i.onload = onTexLoad; i.src = p.tile; TILE_TEX[p.id] = i; });
 
 // ---- 路面 / 花朵 / 自定义色板渲染与交互 ----
 function flowerMatchesFilter(f) {
@@ -207,13 +210,13 @@ function palBadge(p) {
     if (p.src === 'high') return '<em class="tag t-high">高山</em>';
     return '';
   }
-  return `${p.gacha ? '<em class="tag">抽卡</em>' : ''}${p.edge ? '<em class="tag edge">边框</em>' : ''}`;
+  return `${p.gacha ? '<em class="tag">抽卡</em>' : ''}${p.edge ? '<em class="tag edge">边框</em>' : ''}${p.span ? '<em class="tag span">拼花</em>' : ''}`;
 }
 function palTip(p) {
   if (p.kind === 'custom') return `${p.name}（自定义颜色 ${rgbHex(p.rgb)}）`;
   if (p.kind === 'flower') return `${p.name}｜${RAR_LABEL[p.rar]}（${p.rec}）`;
   if (p.id === 'path-urban-asphalt') return `${p.name}（目前唯一偏黑地砖；单格勾边无白线，连成片时外圈会出白线，大面积纯黑可按需取消勾选）`;
-  return `${p.name}${p.gacha ? '（要抽卡）' : ''}${p.edge ? '（连成片时游戏会在外圈自动加一圈边）' : ''}`;
+  return `${p.name}${p.gacha ? '（要抽卡）' : ''}${p.edge ? '（连成片时游戏会在外圈自动加一圈边）' : ''}${p.span ? '（跨格连续拼花路面，预览已按游戏内 2.5×2.5 格实铺拼接还原；单格铺设仅显示局部纹理）' : ''}`;
 }
 function drawCustomList() {
   const el = $('custList'), bd = $('custBadge');
@@ -3020,12 +3023,38 @@ function drawFieldStroke(g, X, Y, ts, ov, forPlan) {
 }
 
 // 游戏里大多数路面每格就是一块完整的图案（棋格路每格一个圆圈加一圈框）；
-// 少数路面（柏油路、花径砖路……）连成一片时只在整片外圈长一条边：中间铺 inner，哪一边挨着别的东西，就从图标上取那一边的边盖上去。
+// 少数路面（柏油路、花径砖路……）连成一片时只在整片外圈长一条边：中间铺 inner，哪一边挨着别的东西，就从图标上取那一边的边盖上去；
+// 拼花类/海浪类路面则按世界坐标每 span×span 格（如 2.5×2.5 格）无缝循环一整张贴图，用 repeat pattern 按格子裁切还原实铺效果。
 const EDGE_F = 0.2;
 function drawTiles(g, W, H, ts) {
   const res = S.res;
   g.imageSmoothingEnabled = true;
-  res.forEach((p, i) => g.drawImage((p.edge && INNER[p.id]) || TEX[p.id], (i % W) * ts, ((i / W) | 0) * ts, ts, ts));
+  const pats = {};
+  const hasMatrix = typeof DOMMatrix === 'function';
+  res.forEach((p, i) => {
+    const x = (i % W) * ts, y = ((i / W) | 0) * ts;
+    const tImg = p.span && TILE_TEX[p.id];
+    if (tImg && tImg.complete && tImg.naturalWidth) {
+      let pat = pats[p.id];
+      if (pat === undefined) {
+        pat = g.createPattern(tImg, 'repeat');
+        if (pat && pat.setTransform && hasMatrix) {
+          const sx = (ts * p.span) / tImg.naturalWidth;
+          const sy = (ts * p.span) / tImg.naturalHeight;
+          pat.setTransform(new DOMMatrix().scale(sx, sy));
+        } else {
+          pat = null;
+        }
+        pats[p.id] = pat;
+      }
+      if (pat) {
+        g.fillStyle = pat;
+        g.fillRect(x, y, ts, ts);
+        return;
+      }
+    }
+    g.drawImage((p.edge && INNER[p.id]) || TEX[p.id], x, y, ts, ts);
+  });
   const db = ts * EDGE_F;
   res.forEach((p, i) => {
     if (!p.edge) return;
@@ -3530,11 +3559,11 @@ $('projFile').onchange = async e => {
 };
 
 // ---- 桌面端（Tauri）游戏内蓝图悬浮窗桥接 ----
-// 16×16 的贴图颜色，桌面端靠它认出地上铺的是哪种砖。会长边的路面取中间那块，成片铺开时看到的就是它
+// 16×16 的贴图颜色，桌面端靠它认出地上铺的是哪种砖。会长边的路面取中间那块，跨格拼花路面取实铺循环整图
 const pxCache = new Map();
 function tilePx(p) {
   if (pxCache.has(p.id)) return pxCache.get(p.id);
-  const im = [INNER[p.id], TEX[p.id]].find(i => i && i.complete && i.naturalWidth);
+  const im = [INNER[p.id], TILE_TEX[p.id], TEX[p.id]].find(i => i && i.complete && i.naturalWidth);
   if (!im) return [];
   const c = document.createElement('canvas'); c.width = c.height = 16;
   const g = c.getContext('2d', { willReadFrequently: true });
@@ -3600,7 +3629,7 @@ if (IS_DESKTOP) {
   };
   const launch = async () => {
     // 贴图没加载完就认不准砖，等它们都好
-    await Promise.all([...Object.values(TEX), ...Object.values(INNER)].map(i => i.complete ? null : i.decode().catch(() => null)));
+    await Promise.all([...Object.values(TEX), ...Object.values(INNER), ...Object.values(TILE_TEX)].map(i => i.complete ? null : i.decode().catch(() => null)));
     const bp = buildBlueprintPayload();
     if (!bp) { showUpMsg('请先选一张图片，或点「用示例图体验」，再开启游戏蓝图', false); return; }
     try { await tauriInvoke('open_overlay', { blueprint: bp }); desktopOverlayActive = true; } catch (err) { fail(err); }
