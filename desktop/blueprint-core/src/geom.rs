@@ -21,6 +21,13 @@ impl H3 {
     pub fn scale(sx: f64, sy: f64) -> Self {
         H3([sx, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 1.0])
     }
+    pub fn rotate(rad: f64) -> Self {
+        let (s, c) = rad.sin_cos();
+        H3([c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0])
+    }
+    pub fn around(cx: f64, cy: f64, m: &H3) -> Self {
+        H3::translate(cx, cy).mul(m).mul(&H3::translate(-cx, -cy))
+    }
     /// self * o（先做 o 再做 self）
     pub fn mul(&self, o: &H3) -> H3 {
         let (a, b) = (&self.0, &o.0);
@@ -271,6 +278,12 @@ impl Camera {
     pub fn arr(&self) -> [f64; 5] {
         [self.pitch, self.yaw, self.dist, self.tx, self.ty]
     }
+    /// 在当前画面中心保持不动的前提下，微调 3D 俯角（度），解决近处对齐、远处越偏越多的问题
+    pub fn tilt(hm: &H3, w: f64, h: f64, d_pitch_deg: f64) -> Option<H3> {
+        let (mut cam, _) = Camera::from_h3(hm, w, h)?;
+        cam.pitch = (cam.pitch + d_pitch_deg.to_radians()).clamp(0.45, 1.5707);
+        Some(cam.h3(w, h))
+    }
 }
 
 pub(crate) fn solve5(mut a: [[f64; 5]; 5], mut b: [f64; 5]) -> Option<[f64; 5]> {
@@ -342,5 +355,21 @@ mod tests {
             assert!(e < 0.05, "rms {e}");
             assert!((r.pitch - p).abs() < 1e-3 && (r.yaw - y).abs() < 1e-3 && (r.dist - d).abs() < 0.05);
         }
+    }
+
+    #[test]
+    fn rotate_around_and_tilt_work() {
+        let m = H3::around(5.0, 5.0, &H3::rotate(45.0f64.to_radians()));
+        let (cx, cy) = m.at(5.0, 5.0);
+        assert!((cx - 5.0).abs() < 1e-9 && (cy - 5.0).abs() < 1e-9);
+        let (px, py) = m.at(6.0, 5.0);
+        assert!((px - (5.0 + std::f64::consts::FRAC_1_SQRT_2)).abs() < 1e-9);
+        assert!((py - (5.0 + std::f64::consts::FRAC_1_SQRT_2)).abs() < 1e-9);
+
+        let cam = Camera { pitch: 55.0f64.to_radians(), yaw: 0.2, dist: 34.0, tx: 10.0, ty: 10.0 };
+        let h = cam.h3(1920.0, 1080.0);
+        let tilted = Camera::tilt(&h, 1920.0, 1080.0, -5.0).unwrap();
+        let (got, _) = Camera::from_h3(&tilted, 1920.0, 1080.0).unwrap();
+        assert!((got.pitch.to_degrees() - 50.0).abs() < 0.2, "pitch={}", got.pitch.to_degrees());
     }
 }

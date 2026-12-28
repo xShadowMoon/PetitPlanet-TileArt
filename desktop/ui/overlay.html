@@ -125,8 +125,40 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
     const w = tip.offsetWidth, t = tip.offsetHeight, r = Math.max(...q.map(a => a[0])), b = Math.max(...q.map(a => a[1])), X = r + 16 + w > innerWidth ? Math.min(...q.map(a => a[0])) - 16 - w : r + 16;
     tip.style.transform = `translate(${Math.round(Math.max(4, X))}px,${Math.round(Math.max(4, Math.min(innerHeight - t - 4, b + 8)))}px)`;
   }
-  // F6：鼠标指着的格子或物品做好了。按住划过去一路标；Shift+F6 标整片地形或相连同款物品；标过的再按就退回
+  // F6：地形/工坊标做好，地砖画手动标对/屏蔽误判红框（Shift+F6 连标同色相邻片；再按取消）
+  function markTileAt(all) {
+    const bp = S.bp, c = S.cursor;
+    if (!bp || bp.terrain || !c || S.view.mode !== 'build') return;
+    const [x, y] = c, i = y * bp.w + x, col = bp.cells[i];
+    if (col < 0) return;
+    const isLocked = j => !!(S.prog.locked && S.prog.locked[j]);
+    if (!sweep) sweep = { tile: true, wantLock: !isLocked(i), seen: new Set() };
+    if (!sweep.tile || isLocked(i) === sweep.wantLock || sweep.seen.has(i)) return;
+    let list = [i];
+    if (all) {
+      const [r0, r1] = rowsOf(bp, S.view), [c0, c1] = colsOf(bp, S.view);
+      const q = [i], vis = new Set([i]);
+      list = [];
+      while (q.length) {
+        const k = q.pop(), kx = k % bp.w, ky = (k - kx) / bp.w;
+        if (bp.cells[k] !== col || isLocked(k) === sweep.wantLock) continue;
+        list.push(k);
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = kx + dx, ny = ky + dy, j = ny * bp.w + nx;
+          if (nx >= c0 && nx < c1 && ny >= r0 && ny < r1 && !vis.has(j)) { vis.add(j); q.push(j); }
+        }
+      }
+    }
+    const cells = [];
+    for (const k of list) {
+      if (sweep.seen.has(k) || isLocked(k) === sweep.wantLock) continue;
+      sweep.seen.add(k);
+      cells.push([k, sweep.wantLock]);
+    }
+    if (cells.length) invoke('set_tiles', { cells });
+  }
   function markAt(all) {
+    if (S.bp && !S.bp.terrain) return markTileAt(all);
     const T = terr(), c = S.cursor;
     if (!T || !c || S.view.mode !== 'build') return;
     const i = c[1] * T.w + c[0];
@@ -193,7 +225,7 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
       if (c < 0 && !st) continue;
       const X = (x - c0) * C, Y = (y - r0) * C, s = c < 0 ? 0 : status(i);
       const sc = st ? byCode.get(st.code) : -1;
-      const pick = v.filter === 'color' ? c === v.color || sc === v.color : v.filter === 'row' ? y === v.row : true;
+      const pick = v.filter === 'color' ? c === v.color || sc === v.color : v.filter === 'row' ? y === v.row : v.filter === 'todo' ? s !== 1 : true;
       // 铺对的不再盖住，露出游戏里真实的砖
       if (c >= 0 && s !== 1) {
         g.globalAlpha = pick || s === 2 ? 1 : 0.16;
@@ -208,10 +240,12 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
       }
       k.globalAlpha = 1;
       if (s === 1) {
-        k.strokeStyle = 'rgba(0,60,20,.75)'; k.lineCap = k.lineJoin = 'round';
-        for (const [w, col] of [[C * 0.13, 'rgba(0,50,18,.8)'], [C * 0.075, '#5be07a']]) {
-          k.lineWidth = w; k.strokeStyle = col;
-          k.beginPath(); k.moveTo(X + C * 0.70, Y + C * 0.83); k.lineTo(X + C * 0.78, Y + C * 0.90); k.lineTo(X + C * 0.92, Y + C * 0.73); k.stroke();
+        if (v.filter !== 'todo') {
+          k.strokeStyle = 'rgba(0,60,20,.75)'; k.lineCap = k.lineJoin = 'round';
+          for (const [w, col] of [[C * 0.13, 'rgba(0,50,18,.8)'], [C * 0.075, '#5be07a']]) {
+            k.lineWidth = w; k.strokeStyle = col;
+            k.beginPath(); k.moveTo(X + C * 0.70, Y + C * 0.83); k.lineTo(X + C * 0.78, Y + C * 0.90); k.lineTo(X + C * 0.92, Y + C * 0.73); k.stroke();
+          }
         }
       } else if (s === 2) {
         k.lineWidth = C * 0.11; k.strokeStyle = '#ff2d22'; k.lineCap = 'round';
@@ -223,6 +257,10 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
         k.lineWidth = C * 0.05; k.strokeStyle = '#ff9f1c'; k.setLineDash([C * 0.14, C * 0.1]);
         k.strokeRect(X + C * 0.06, Y + C * 0.06, C * 0.88, C * 0.88); k.setLineDash([]);
         text('?', X + C * 0.82, Y + C * 0.2, C * 0.26, '#ffb84d', 'rgba(50,25,0,.9)');
+      } else if (v.filter === 'todo' && c >= 0) {
+        // 收尾模式：漏铺的格子描一圈亮黄框，一眼找得到
+        k.lineWidth = C * 0.08; k.strokeStyle = '#ffd23e';
+        k.strokeRect(X + C * 0.05, Y + C * 0.05, C * 0.9, C * 0.9);
       }
       if (c >= 0 && s !== 1 && (s === 2 || (v.show_codes !== false && pick))) text(pal[c].code, X + C * 0.5, Y + C * 0.53, C * 0.44, '#fff', s === 2 ? 'rgba(130,0,0,.95)' : 'rgba(10,25,10,.85)');
       if (st && v.show_codes !== false && pick) text(st.code, X + C * 0.2, Y + C * 0.2, C * 0.26, '#ffe27a', 'rgba(10,25,10,.9)');
@@ -286,9 +324,29 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
     cs.forEach((c, i) => { hands.children[i].style.left = c.x + 'px'; hands.children[i].style.top = c.y + 'px'; hands.children[i].hidden = c.w <= 0; });
   }
 
-  // 要铺的那块跑到画面外了，指个方向
+  // 要铺的那块跑到画面外了（或收尾模式下未铺/铺错的砖在画面外），指个方向
   function drawArrow(c0, c1, r0, r1) {
-    const a = $('arrow'), W = innerWidth, H = innerHeight, p = S.pose;
+    const a = $('arrow'), W = innerWidth, H = innerHeight, { bp, view: v, pose: p } = S;
+    if (v.filter === 'todo' && v.mode === 'build' && p.st === 'ok' && bp) {
+      let seen = 0, bestWrong = null, bestMiss = null;
+      for (let y = r0; y < r1; y++) for (let x = c0; x < c1; x++) {
+        const i = y * bp.w + x;
+        if (bp.cells[i] < 0) continue;
+        const s = status(i);
+        if (s === 1) continue;
+        const q = at(p.m, x + 0.5, y + 0.5);
+        if (q.w > 0 && q.x > 16 && q.y > 16 && q.x < W - 16 && q.y < H - 16) { seen++; continue; }
+        const f = q.w > 0 ? 1 : -1, dx = (q.x - W / 2) * f, dy = (q.y - H / 2) * f, d = Math.hypot(dx, dy);
+        if (s === 2) { if (!bestWrong || d < bestWrong.d) bestWrong = { d, dx, dy, y }; }
+        else if (!bestMiss || d < bestMiss.d) bestMiss = { d, dx, dy, y };
+      }
+      if (!seen && (bestWrong || bestMiss)) {
+        const b = bestWrong || bestMiss;
+        $('arrowTxt').textContent = `${bestWrong ? '铺错的砖' : '未铺的砖'}在这边（第 ${b.y + 1} 排）`;
+        point(Math.atan2(b.dy, b.dx));
+        return;
+      }
+    }
     let seen = 0;
     for (let j = 0; j <= 10; j++) for (let i = 0; i <= 10; i++) {
       const q = at(p.m, c0 + (c1 - c0) * i / 10, r0 + (r1 - r0) * j / 10);
@@ -317,6 +375,7 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
     tip.classList.toggle('off', hide);
     if (hide) return;
     const [x, y] = c, i = y * bp.w + x, t = bp.cells[i], st = bp.stamps && bp.stamps[i], s = t < 0 ? 0 : status(i);
+    const locked = !!(prog.locked && prog.locked[i]);
     const pos = `第 ${y + 1} 排 · 左起第 ${x + 1} 格`;
     let html;
     const stampLine = st ? `<small>上面再贴 <b style="font-size:12px">${st.code}</b> ${st.name}${st.rot ? `（转 ${st.rot}°）` : ''}</small>` : '';
@@ -325,11 +384,11 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
       const p = bp.palette[t], left = prog.left[t];
       let run = 1;
       while (x + run < bp.w && bp.cells[i + run] === t) run++;
-      if (s === 1) html = `<img src="${p.tex}"><div>✓ 铺对了：<b>${p.code}</b> ${p.name}<small>${pos}</small>${stampLine}</div>`;
+      if (s === 1) html = `<img src="${p.tex}"><div>${locked ? '✓ 手动标好' : '✓ 铺对了'}：<b>${p.code}</b> ${p.name}<small>${pos}${locked ? ' · 再按 F6 取消' : ''}</small>${stampLine}</div>`;
       else if (s === 2) {
         const d = prog.detected[i], now = d >= 0 ? bp.palette[d].name : prog.other[i];
-        html = `<img src="${p.tex}"><div>✕ 铺错了，换成 <b>${p.code}</b> ${p.name}<small>${now ? `现在看着像 ${now} · ` : ''}${pos}</small></div>`;
-      } else html = `<img src="${p.tex}"><div>铺 <b>${p.code}</b> ${p.name}<small>${run > 1 ? `往右连着 ${run} 块 · ` : ''}还差 ${left ?? p.count} 块 · ${pos}</small>${stampLine}</div>`;
+        html = `<img src="${p.tex}"><div>✕ 铺错了，换成 <b>${p.code}</b> ${p.name}<small>${now ? `现在看着像 ${now} · ` : ''}${pos} · 误判按 F6 标好</small></div>`;
+      } else html = `<img src="${p.tex}"><div>铺 <b>${p.code}</b> ${p.name}<small>${run > 1 ? `往右连着 ${run} 块 · ` : ''}还差 ${left ?? p.count} 块 · ${pos}${s === 4 ? ' · 确认按 F6' : ''}</small>${stampLine}</div>`;
     }
     if (tip.dataset.h !== html) { tip.innerHTML = html; tip.dataset.h = html; }
     tip.classList.toggle('bad', s === 2); tip.classList.toggle('done', s === 1);
@@ -400,15 +459,23 @@ canvas{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform
   };
   addEventListener('pointerup', end); addEventListener('pointercancel', end);
   addEventListener('wheel', e => {
-    if (S.view.mode !== 'place' || S.view.snapped || !S.pose.m) return;
+    if (S.view.mode !== 'place' || !S.pose.m) return;
+    if (e.shiftKey) {
+      e.preventDefault();
+      invoke('nudge_pose', { deg: e.deltaY < 0 ? 1 : -1, rev: ++S.rev });
+      return;
+    }
+    if (S.view.snapped) return;
     const k = e.deltaY < 0 ? 1.04 : 1 / 1.04;
     free(mul(mul(mul(move(e.clientX, e.clientY), scale(k)), move(-e.clientX, -e.clientY)), S.pose.m)); sendPose();
-  }, { passive: true });
+  }, { passive: false });
   addEventListener('keydown', e => {
     const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     if (!d || S.view.mode !== 'place' || !S.pose.m) return;
     e.preventDefault();
-    if (S.view.snapped) cells(...d); else { free(mul(move(d[0] * 2, d[1] * 2), S.pose.m)); sendPose(true); }
+    if (e.shiftKey) invoke('nudge_pose', { dx: d[0] * 0.1, dy: d[1] * 0.1, rev: ++S.rev });
+    else if (S.view.snapped) cells(...d);
+    else { free(mul(move(d[0] * 2, d[1] * 2), S.pose.m)); sendPose(true); }
   });
   addEventListener('resize', place);
 

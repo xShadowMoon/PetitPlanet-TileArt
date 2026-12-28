@@ -789,6 +789,8 @@ pub struct Memory {
     pub status: Vec<u8>,
     pub detected: Vec<i32>,
     pub other: Vec<Option<String>>,
+    /// 手动标对（F6）锁定的格子：自动查对错不会再把它们改回铺错或问号
+    pub locked: Vec<bool>,
     pend: Vec<(u8, u8)>,
 }
 
@@ -796,10 +798,44 @@ impl Memory {
     pub fn reset(&mut self) {
         *self = Memory::default();
     }
+    pub fn set_locked(&mut self, cells: &[(usize, bool)], bp: &Blueprint) {
+        let n = bp.cells.len();
+        if self.status.len() != n {
+            self.status = vec![EMPTY; n];
+            self.detected = vec![-1; n];
+            self.other = vec![None; n];
+        }
+        if self.locked.len() != n {
+            self.locked.resize(n, false);
+        }
+        if self.pend.len() != n {
+            self.pend.resize(n, (EMPTY, 0));
+        }
+        for &(i, lock) in cells {
+            if i >= n || bp.cells[i] < 0 {
+                continue;
+            }
+            self.locked[i] = lock;
+            if lock {
+                self.status[i] = CORRECT;
+                self.detected[i] = bp.cells[i];
+                self.other[i] = None;
+                self.pend[i] = (CORRECT, 0);
+            } else {
+                self.status[i] = EMPTY;
+                self.detected[i] = -1;
+                self.other[i] = None;
+                self.pend[i] = (EMPTY, 0);
+            }
+        }
+    }
     /// 之前确认铺对的格子，这次有多少变成「不对」。突然大面积变脸说明是位置偏了，不是砖变了。
     pub fn broken(&self, raw: &VerifyResult) -> bool {
         let (mut n, mut bad) = (0, 0);
-        for (a, b) in self.status.iter().zip(&raw.statuses) {
+        for (i, (a, b)) in self.status.iter().zip(&raw.statuses).enumerate() {
+            if self.locked.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             if *a == CORRECT && *b != HIDDEN {
                 n += 1;
                 bad += (*b != CORRECT) as usize;
@@ -814,6 +850,9 @@ impl Memory {
             self.detected = vec![-1; n];
             self.other = vec![None; n];
         }
+        if self.locked.len() != n {
+            self.locked.resize(n, false);
+        }
         if self.pend.len() != n {
             self.pend = vec![(EMPTY, 0); n];
         }
@@ -822,9 +861,17 @@ impl Memory {
             if bp.cells[i] < 0 {
                 raw.statuses[i] = EMPTY;
                 self.status[i] = EMPTY;
+                self.locked[i] = false;
                 continue;
             }
             t += 1;
+            if self.locked[i] {
+                self.status[i] = CORRECT;
+                self.detected[i] = bp.cells[i];
+                self.other[i] = None;
+                c += 1;
+                continue;
+            }
             let s = raw.statuses[i];
             if s != HIDDEN {
                 if s == self.status[i] {
@@ -895,5 +942,33 @@ mod tests {
         let a = sample(&rgba, w, h, &hm, 1.0, 1.0, true, RGBA).unwrap();
         let b = sample(&bgra, w, h, &hm, 1.0, 1.0, true, BGRA).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn locked_cells_survive_merge_and_unlock() {
+        let bp = Blueprint {
+            v: 1,
+            w: 2,
+            h: 2,
+            ground_rgb: [0, 0, 0],
+            palette: vec![crate::PaletteItem { id: "a".into(), code: "A".into(), name: "A".into(), rgb: [10, 20, 30], kind: "road".into(), count: 3, px: vec![], tex: String::new() }],
+            cells: vec![0, 0, 0, -1],
+            stamps: None,
+            others: vec![],
+            terrain: None,
+        };
+        let mut mem = Memory::default();
+        mem.set_locked(&[(0, true), (3, true)], &bp);
+        assert_eq!(mem.status[0], CORRECT);
+        assert!(mem.locked[0] && !mem.locked[3]);
+        // 连续多次识别为铺错，锁定的格子仍保持已铺好
+        for _ in 0..4 {
+            let mut raw = VerifyResult { statuses: vec![WRONG, WRONG, CORRECT, EMPTY], detected: vec![-1, -1, 0, -1], other: vec![None; 4], total: 3, correct: 1, wrong: 2, unsure: 0, ready: true };
+            mem.merge(&mut raw, &bp);
+            assert_eq!(raw.statuses[0], CORRECT);
+        }
+        assert_eq!(mem.status[1], WRONG);
+        mem.set_locked(&[(0, false)], &bp);
+        assert!(!mem.locked[0] && mem.status[0] == EMPTY);
     }
 }

@@ -85,6 +85,7 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
+        let solo = grab::supported();
         View {
             mode: "place".into(),
             visible: true,
@@ -101,8 +102,8 @@ impl Default for View {
             slice_size: 12,
             slice_col: 0,
             slice_w: 26,
-            recordable: false,
-            solo: grab::supported(),
+            recordable: solo,
+            solo,
             legend: true,
             snapped: false,
             looking: false,
@@ -160,6 +161,9 @@ pub struct Progress {
     /// 谷地工坊物品蓝图里，每个物品是否已摆好
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_done: Vec<bool>,
+    /// 地砖画里按 F6 手动标对锁定的格子
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -175,6 +179,12 @@ pub struct Pose {
     pub base: i32,
     /// 别的窗口盖住的地方：左、上、宽、高（CSS 像素）。那里不画蓝图
     pub holes: Vec<[f64; 4]>,
+    /// 当前累计微调偏转角度（度，范围 (-180, 180]）
+    #[serde(default)]
+    pub fine_deg: f64,
+    /// 是否有可撤销的微调记录
+    #[serde(default)]
+    pub can_undo: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -236,7 +246,7 @@ pub(crate) struct Core {
     pub want_snap: Option<std::time::Instant>,
     /// 没认出来还能自动再试几次：窗口切换动画、提示弹窗挡一下很常见
     pub snap_tries: u8,
-    /// 四个角是用户自己拖着对的，别乱改
+    /// 四个角或微调是用户自己对的，别乱改
     pub by_hand: bool,
     pub want_anchor: bool,
     /// 铺好的砖大片对不上了，重新认一次位置
@@ -262,6 +272,10 @@ pub(crate) struct Core {
     pub spot: Option<(f64, f64)>,
     /// 贴合那一刻的地面；后来就算把那格垫高了，贴着的那层也没变
     pub spot_land: Arc<Vec<u8>>,
+    /// 当前累计微调偏转角度（度）
+    pub fine_deg: f64,
+    /// 微调撤销栈：(变换矩阵, 累计偏转角度)
+    pub pose_undo: Vec<(H3, f64)>,
 }
 
 /// 加锁顺序固定：先 tracker 后 core，避免互相等
@@ -315,7 +329,24 @@ impl Core {
         let (p, g, k) = (&self.place, &self.place.game, self.scale());
         let holes = self.holes.iter().map(|r| [(r.x - p.ov_pos.x) as f64 / k, (r.y - p.ov_pos.y) as f64 / k, r.width as f64 / k, r.height as f64 / k]).collect();
         let eye = [((g.x - p.ov_pos.x) as f64 + g.width as f64 * 0.5) / k, ((g.y - p.ov_pos.y) as f64 + g.height as f64 * 0.5) / k, FOCAL * g.height as f64 / k];
-        Pose { m: self.h.map(|h| self.to_css().mul(&h).normalized().0), st: if self.st.is_empty() { "ok" } else { self.st }, rev: self.rev, eye, base: self.base, holes }
+        Pose {
+            m: self.h.map(|h| self.to_css().mul(&h).normalized().0),
+            st: if self.st.is_empty() { "ok" } else { self.st },
+            rev: self.rev,
+            eye,
+            base: self.base,
+            holes,
+            fine_deg: self.fine_deg,
+            can_undo: !self.pose_undo.is_empty(),
+        }
+    }
+    pub fn push_undo(&mut self) {
+        if let Some(h) = self.h {
+            self.pose_undo.push((h, self.fine_deg));
+            if self.pose_undo.len() > 24 {
+                self.pose_undo.remove(0);
+            }
+        }
     }
     pub fn land(&self) -> Option<&terrain::Terrain> {
         self.bp.as_ref()?.terrain.as_ref()
@@ -373,6 +404,9 @@ impl Core {
             p.statuses.clone_from(&self.mem.status);
             p.detected.clone_from(&self.mem.detected);
             p.other.clone_from(&self.mem.other);
+            if self.mem.locked.len() == bp.cells.len() && self.mem.locked.iter().any(|v| *v) {
+                p.locked.clone_from(&self.mem.locked);
+            }
         }
         for (i, c) in bp.cells.iter().enumerate() {
             if *c < 0 {
@@ -434,6 +468,7 @@ impl Core {
         self.view.snapped = true;
         self.stop();
         self.by_hand = false;
+        self.fine_deg = 0.0;
     }
     /// 不找了
     pub fn stop(&mut self) {
@@ -645,6 +680,19 @@ struct Save {
     /// 谷地工坊物品蓝图：每个物品是否已摆好
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     item_done: Vec<bool>,
+    /// 地砖画里按 F6 手动标对锁定的格子
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    locked: Vec<bool>,
+    /// 固定或微调后的蓝图位置，继续上次时自动恢复
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pose: Option<[f64; 9]>,
+    /// 存位置时的游戏画面宽高，分辨率变了就不套旧坐标
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    game_size: Option<(u32, u32)>,
+    #[serde(default)]
+    fine_deg: f64,
+    #[serde(default)]
+    by_hand: bool,
 }
 
 #[derive(Serialize)]
@@ -692,7 +740,7 @@ fn save_name(bp: &Blueprint) -> String {
 }
 
 pub(crate) fn save_now(app: &AppHandle) {
-    let (bp, view, status, p) = {
+    let (bp, view, status, p, locked, pose, game_size, fine_deg, by_hand) = {
         let st = app.state::<App>();
         let mut c = st.core.lock().unwrap();
         if !c.dirty {
@@ -701,19 +749,24 @@ pub(crate) fn save_now(app: &AppHandle) {
         c.dirty = false;
         let Some(bp) = c.bp.clone() else { return };
         let status = if bp.terrain.is_some() { vec![0; bp.cells.len()] } else { c.mem.status.clone() };
-        (bp, c.view.clone(), status, c.progress())
+        let locked = if bp.terrain.is_none() && c.mem.locked.iter().any(|v| *v) { c.mem.locked.clone() } else { Vec::new() };
+        let keep_pose = !c.view.follow || c.by_hand || c.view.snapped;
+        let pose = if keep_pose { c.h.map(|x| x.0) } else { None };
+        let game_size = pose.map(|_| (c.place.game.width, c.place.game.height));
+        (bp, c.view.clone(), status, c.progress(), locked, pose, game_size, c.fine_deg, c.by_hand)
     };
-    // 还没动工就不存
+    // 还没动工、也没手动调过位置就不存
+    let has_pose = pose.is_some() && (!view.follow || by_hand);
     let begun = match &bp.terrain {
-        Some(t) => p.ground.as_ref().is_some_and(|g| *g != t.now) || p.item_done.iter().any(|v| *v),
-        None => p.correct > 0,
+        Some(t) => p.ground.as_ref().is_some_and(|g| *g != t.now) || p.item_done.iter().any(|v| *v) || has_pose,
+        None => p.correct > 0 || !locked.is_empty() || has_pose,
     };
     if !begun {
         return;
     }
     let Some(dir) = save_dir(app) else { return };
     let name = save_name(&bp);
-    let s = Save { blueprint: (*bp).clone(), view, status, correct: p.correct, total: p.total, ground: p.ground, item_done: p.item_done };
+    let s = Save { blueprint: (*bp).clone(), view, status, correct: p.correct, total: p.total, ground: p.ground, item_done: p.item_done, locked, pose, game_size, fine_deg, by_hand };
     if let Ok(t) = serde_json::to_vec(&s) {
         // 先写临时文件再换名，断电也不会留下半截存档
         let tmp = dir.join(format!("{name}.tmp"));
@@ -790,14 +843,17 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
         let mut tr = st.tracker.lock().unwrap();
         let mut c = st.core.lock().unwrap();
         let same = c.bp.as_ref().is_some_and(|o| save_name(o) == save_name(&bp));
+        let mut restored_pose = false;
         c.place = place;
         c.checker = Some(Arc::new(Checker::new(&bp)));
         if !same || c.h.is_none() {
             tr.clear();
             let old = c.view.clone();
-            c.view = View { opacity: old.opacity, show_codes: old.show_codes, legend: old.legend, loose: old.loose, follow: old.follow, plain_hotkeys: old.plain_hotkeys, ..View::default() };
+            c.view = View { opacity: old.opacity, show_codes: old.show_codes, legend: old.legend, loose: old.loose, follow: old.follow, recordable: old.recordable, plain_hotkeys: old.plain_hotkeys, ..View::default() };
             c.mem = Memory::default();
             c.light = Light::default();
+            c.fine_deg = 0.0;
+            c.pose_undo.clear();
             // 一屏放得下就整张显示，放不下自动分块
             let per = ((0.74 - 0.15) / FAR_TILE) as usize;
             let wide = ((place.game.width as f64 * 0.86) / (place.game.height as f64 * FAR_TILE)) as usize;
@@ -828,6 +884,9 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
                 c.mem.status.clone_from(&s.status);
                 c.mem.detected = vec![-1; s.status.len()];
                 c.mem.other = vec![None; s.status.len()];
+                let mut lk = s.locked.clone();
+                lk.resize(s.status.len(), false);
+                c.mem.locked = lk;
                 c.view.slice_on = s.view.slice_on;
                 c.view.slice_size = s.view.slice_size;
                 c.view.slice_start = s.view.slice_start;
@@ -839,7 +898,21 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
             }
             let view = bp.terrain.as_ref().map(|t| t.focus(bp.w)).map(|(x, y)| (x as f64 - 11.5, y as f64 - 6.0, x as f64 + 12.5, y as f64 + 7.0));
             c.bp = Some(Arc::new(bp));
-            c.h = Some(default_pose(&place, view.unwrap_or_else(|| c.area())));
+            if let Some(s) = saved.as_ref().filter(|s| {
+                s.pose.is_some_and(|m| m.iter().all(|v| v.is_finite()) && H3(m).inv().is_some())
+                    && s.game_size == Some((place.game.width, place.game.height))
+                    && (!s.view.follow || s.by_hand)
+            }) {
+                c.h = s.pose.map(H3);
+                c.fine_deg = s.fine_deg;
+                c.by_hand = s.by_hand;
+                if !s.view.follow {
+                    c.view.follow = false;
+                }
+                restored_pose = true;
+            } else {
+                c.h = Some(default_pose(&place, view.unwrap_or_else(|| c.area())));
+            }
             c.rebase();
         } else {
             c.bp = Some(Arc::new(bp));
@@ -855,13 +928,16 @@ async fn open_with(app: AppHandle, bp: Blueprint, saved: Option<Save>) -> Result
             c.say("warn", "没找到星布谷地的窗口。先打开游戏、进入建造模式，再点「贴合格子」。");
         } else if !note.is_empty() {
             c.say("warn", note);
+        } else if restored_pose {
+            c.stop();
+            c.say("ok", "已恢复上次摆好的蓝图位置。需要重新贴格时点「贴合格子」。");
         } else if !c.view.follow {
             c.stop();
             c.say("info", "蓝图已固定，不会跟着镜头移动。需要重新贴格时点「贴合格子」。");
         } else {
             c.say("info", "正在找游戏里的格子…");
         }
-        if c.view.follow {
+        if c.view.follow && !restored_pose {
             c.look(900);
         }
     }
@@ -922,6 +998,9 @@ fn sync_overlay_blueprint(app: AppHandle, state: State<App>, blueprint: Blueprin
                     for i in 0..old.cells.len() {
                         if id(&old, i) != id(&blueprint, i) {
                             c.mem.status[i] = 0;
+                            if let Some(lk) = c.mem.locked.get_mut(i) {
+                                *lk = false;
+                            }
                         }
                     }
                 } else {
@@ -1087,6 +1166,97 @@ fn shift_cells(app: AppHandle, state: State<App>, dx: i32, dy: i32, turns: Optio
         }
         c.nudge(&mut tr, &m);
         c.rev = c.rev.max(rev);
+        c.dirty = true;
+    }
+    emit_view(&app);
+}
+
+/// 精细微调：任意角度地面旋转（度）、小步细移（格）、缩放倍率、3D 透视俯角（度）
+#[tauri::command]
+fn nudge_pose(
+    app: AppHandle,
+    state: State<App>,
+    dx: Option<f64>,
+    dy: Option<f64>,
+    deg: Option<f64>,
+    scale: Option<f64>,
+    pitch: Option<f64>,
+    rev: Option<u64>,
+) {
+    {
+        let mut tr = state.tracker.lock().unwrap();
+        let mut c = state.core.lock().unwrap();
+        if c.h.is_none() {
+            return;
+        }
+        let dx = dx.unwrap_or(0.0).clamp(-20.0, 20.0);
+        let dy = dy.unwrap_or(0.0).clamp(-20.0, 20.0);
+        let deg = deg.unwrap_or(0.0).clamp(-180.0, 180.0);
+        let k = scale.unwrap_or(1.0).clamp(0.5, 2.0);
+        let dp = pitch.unwrap_or(0.0).clamp(-30.0, 30.0);
+        if ![dx, dy, deg, k, dp].iter().all(|v| v.is_finite()) {
+            return;
+        }
+        let has_plane = dx.abs() > 1e-6 || dy.abs() > 1e-6 || deg.abs() > 1e-6 || (k - 1.0).abs() > 1e-6;
+        let has_pitch = dp.abs() > 1e-6;
+        if !has_plane && !has_pitch {
+            return;
+        }
+        c.push_undo();
+        if has_plane {
+            let a = c.area();
+            let (cx, cy) = ((a.0 + a.2) * 0.5, (a.1 + a.3) * 0.5);
+            let mut m = H3::translate(dx, dy);
+            if deg.abs() > 1e-6 {
+                m = m.mul(&H3::around(cx, cy, &H3::rotate(deg.to_radians())));
+                let mut d = (c.fine_deg + deg).rem_euclid(360.0);
+                if d > 180.0 {
+                    d -= 360.0;
+                }
+                c.fine_deg = (d * 10.0).round() / 10.0;
+            }
+            if (k - 1.0).abs() > 1e-6 {
+                m = m.mul(&H3::around(cx, cy, &H3::scale(k, k)));
+            }
+            c.nudge(&mut tr, &m);
+        }
+        if has_pitch {
+            let g = c.place.game;
+            if let Some(nh) = c.h.and_then(|h| blueprint_core::geom::Camera::tilt(&h, g.width as f64, g.height as f64, dp)) {
+                c.h = Some(nh);
+                c.live = None;
+                tr.clear();
+                c.want_anchor = true;
+                c.edits += 1;
+                c.moved = true;
+                c.rebase();
+            }
+        }
+        c.by_hand = true;
+        c.stop();
+        c.rev = rev.map_or(c.rev + 1, |r| c.rev.max(r));
+        c.dirty = true;
+    }
+    emit_view(&app);
+}
+
+/// 撤销上一步微调
+#[tauri::command]
+fn undo_pose(app: AppHandle, state: State<App>) {
+    {
+        let mut tr = state.tracker.lock().unwrap();
+        let mut c = state.core.lock().unwrap();
+        let Some((h, deg)) = c.pose_undo.pop() else { return };
+        c.h = Some(h);
+        c.fine_deg = deg;
+        c.live = None;
+        tr.clear();
+        c.want_anchor = true;
+        c.rev += 1;
+        c.edits += 1;
+        c.moved = true;
+        c.dirty = true;
+        c.rebase();
     }
     emit_view(&app);
 }
@@ -1143,6 +1313,22 @@ fn set_items(app: AppHandle, state: State<App>, items: Vec<(usize, bool)>) {
     let _ = app.emit("bp-progress", &p);
 }
 
+/// 地砖画里按 F6 手动标对 / 取消锁定：[第几格, 是否锁定为已铺好]
+#[tauri::command]
+fn set_tiles(app: AppHandle, state: State<App>, cells: Vec<(usize, bool)>) {
+    let p = {
+        let mut c = state.core.lock().unwrap();
+        let Some(bp) = c.bp.clone() else { return };
+        if bp.terrain.is_some() {
+            return;
+        }
+        c.mem.set_locked(&cells, &bp);
+        c.dirty = true;
+        c.progress()
+    };
+    let _ = app.emit("bp-progress", &p);
+}
+
 /// 手动摆放：直接给出 蓝图格子 -> 页面坐标
 #[tauri::command]
 fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
@@ -1163,6 +1349,7 @@ fn set_pose(app: AppHandle, state: State<App>, m: [f64; 9], rev: u64) {
         c.want_anchor = true;
         tr.clear();
         c.moved = true;
+        c.dirty = true;
         c.spot = None;
         c.rebase();
     }
@@ -1415,14 +1602,14 @@ fn close_overlay(app: AppHandle) {
     show_main(app);
 }
 
-/// F6 只在改地形时占用，平时留给别的软件
+/// F6 在蓝图打开时用来标好格子/物品（地砖画手动标对、地形和工坊物品标完成），关掉蓝图就还给别的软件
 fn mark_key(app: &AppHandle, open: bool) {
-    let on = open && app.state::<App>().core.lock().unwrap().view.terrain;
+    let terrain = app.state::<App>().core.lock().unwrap().view.terrain;
     let g = app.global_shortcut();
     for k in [Shortcut::new(None, Code::F6), Shortcut::new(Some(Modifiers::SHIFT), Code::F6)] {
-        if on != g.is_registered(k) {
-            let r = if on { g.register(k) } else { g.unregister(k) };
-            if r.is_err() && on {
+        if open != g.is_registered(k) {
+            let r = if open { g.register(k) } else { g.unregister(k) };
+            if r.is_err() && open && terrain {
                 app.state::<App>().core.lock().unwrap().say("warn", "快捷键 F6 被别的程序占用了，改好的地方可以点「这一步都改好了」来标记。");
             }
         }
@@ -1547,9 +1734,12 @@ pub fn run() {
             get_snapshot,
             update_view,
             shift_cells,
+            nudge_pose,
+            undo_pose,
             jump_to,
             set_ground,
             set_items,
+            set_tiles,
             set_pose,
             snap_now,
             page_scale,

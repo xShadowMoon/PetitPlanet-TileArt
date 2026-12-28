@@ -11,12 +11,17 @@ pub struct ScreenRect {
 /// color contamination from our own translucent blueprint overlay.
 #[cfg(windows)]
 pub fn set_exclude_from_capture(hwnd_raw: *mut core::ffi::c_void, on: bool) -> bool {
-    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowDisplayAffinity, SetWindowDisplayAffinity};
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
     if hwnd_raw.is_null() {
         return false;
     }
-    unsafe { SetWindowDisplayAffinity(hwnd_raw, if on { WDA_EXCLUDEFROMCAPTURE } else { 0 }) != 0 }
+    let want = if on { WDA_EXCLUDEFROMCAPTURE } else { 0 };
+    let mut cur = 0u32;
+    if unsafe { GetWindowDisplayAffinity(hwnd_raw, &mut cur) } != 0 && cur == want {
+        return true;
+    }
+    unsafe { SetWindowDisplayAffinity(hwnd_raw, want) != 0 }
 }
 
 #[cfg(not(windows))]

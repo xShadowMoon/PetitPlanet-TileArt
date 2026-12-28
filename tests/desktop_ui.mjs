@@ -481,6 +481,67 @@ try {
     ok('物品清单面板：按建筑/路面/装饰/植物分组、实时计数、点击单品高亮、悬停联动');
   }
 
+  // ---- 地砖画微调面板、Shift 快捷微调、F6 手动标对、收尾筛选 ----
+  {
+    await size(860, 640);
+    await go('../desktop/dist/dock.html'); await b.ev(`localStorage.setItem('pp_roll', '0')`);
+    await upd('snapshot', snap({ mode: 'place', snapped: true }, { pose: { ...snap().pose, fine_deg: -44, can_undo: true } }));
+    assert.equal(await hidden('fineBox'), true);
+    await click('#fineBtn'); assert.equal(await hidden('fineBox'), false);
+    assert.equal(await text('degTxt'), '-44°');
+    await click('[data-deg="-45"]'); assert.equal((await calls('nudge_pose')).at(-1).deg, -45);
+    await click('[data-deg="1"]'); assert.equal((await calls('nudge_pose')).at(-1).deg, 1);
+    await click('#degReset'); assert.equal((await calls('nudge_pose')).at(-1).deg, 44);
+    await click('[data-sc="0.95"]'); assert.equal((await calls('nudge_pose')).at(-1).scale, 0.95);
+    await click('[data-pitch="2"]'); assert.equal((await calls('nudge_pose')).at(-1).pitch, 2);
+    await click('#stepFine');
+    await click('[data-d="1,0"]');
+    assert.equal((await calls('nudge_pose')).at(-1).dx, 0.1);
+    assert.equal((await calls('nudge_pose')).at(-1).dy, 0);
+    await click('#stepFine');
+    await click('[data-d="1,0"]');
+    assert.equal((await calls('shift_cells')).at(-1).dx, 1);
+    await click('#poseUndo'); assert.equal((await calls('undo_pose')).length, 1);
+    await upd('snapshot', snap({ mode: 'build', filter: 'todo' }));
+    assert.equal(await hidden('fineBox'), true);
+    assert.equal(await hidden('now'), true);
+    assert.match(await text('hint'), /收尾模式.*还差 34 块.*1 块铺错.*F6/);
+    ok('控制条微调面板与收尾模式：1°/5°/45° 旋转、回正、细移 0.1 格、缩放、透视、撤销与仅未铺筛选都正常');
+
+    await size(1200, 800);
+    await go('../desktop/dist/overlay.html');
+    await upd('snapshot', snap({ mode: 'place', snapped: true }));
+    await b.ev(`window.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, shiftKey: true, cancelable: true }))`);
+    assert.equal((await calls('nudge_pose')).at(-1).deg, 1);
+    await b.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, cancelable: true }))`);
+    assert.equal((await calls('nudge_pose')).at(-1).dx, 0.1);
+    // F6 手动标对误判红框 & 再次按 F6 取消；Shift+F6 连标同色相邻片
+    await upd('snapshot', snap({ mode: 'build', filter: 'all' }));
+    await upd('cursor', [1, 0]);
+    assert.match(await text('tip'), /铺错了.*误判按 F6 标好/);
+    await upd('mark', [true, false]); await upd('mark', [false, false]);
+    assert.deepEqual((await calls('set_tiles')).at(-1).cells, [[1, true]]);
+    const lockedProg = { ...progress, statuses: progress.statuses.map((s, i) => i === 1 ? 1 : s), locked: progress.statuses.map((_, i) => i === 1) };
+    await upd('progress', lockedProg); await upd('cursor', [1, 0]);
+    assert.match(await text('tip'), /手动标好.*再按 F6 取消/);
+    await upd('mark', [true, false]); await upd('mark', [false, false]);
+    assert.deepEqual((await calls('set_tiles')).at(-1).cells, [[1, false]]);
+    await upd('cursor', [2, 0]);
+    await upd('mark', [true, true]); await upd('mark', [false, true]);
+    assert.ok((await calls('set_tiles')).at(-1).cells.length > 5, 'Shift+F6 应一次标完一整片同色砖');
+    // 收尾模式：把画面内都标成已铺好，只留一块画面外的铺错砖，箭头应指过去
+    const allOkExceptLast = progress.statuses.map((_, i) => i === W * H - 1 ? 2 : 1);
+    await upd('snapshot', {
+      ...snap({ mode: 'build', filter: 'todo' }),
+      pose: { m: [120, 0, 100, 0, 120, 100, 0, 0, 1], st: 'ok', rev: 5 },
+      progress: { ...progress, statuses: allOkExceptLast, correct: 34, wrong: 1, unsure: 0 },
+    });
+    await b.wait(100);
+    assert.ok(!await b.ev(`return document.getElementById('arrow').classList.contains('off')`), '收尾模式画面外有错砖时箭头应亮起');
+    assert.match(await text('arrowTxt'), /铺错的砖在这边.*第 9 排/);
+    ok('悬浮蓝图：Shift+滚轮旋转、Shift+方向键细移、F6/Shift+F6 手动标对与收尾模式箭头指路全部正常');
+  }
+
   assert.deepEqual(b.errors, []); ok('桌面界面没有脚本错误');
 } finally {
   await b.close();

@@ -47,6 +47,11 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
 #mapTxt{font-size:12px;line-height:1.6}
 #more .row{flex-wrap:wrap;gap:5px 14px}
 #more small{display:block;color:#a9bba1;font-size:11px}
+#fineBox{width:0;min-width:100%}
+#fineBox .row{flex-wrap:wrap;gap:4px}
+#fineBox .lbl{color:#a9bba1;margin-right:2px}
+#fineBox button{padding:1px 6px;min-height:24px;font-size:12px}
+#fineBox small{color:#a9bba1;font-size:11px}
 </style>
 </head>
 <body>
@@ -78,8 +83,9 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
  <div class="row wrap">
  <div class="grp wrap" id="rowPlace">
   <button id="snap" class="main" title="自动找到游戏里的格子，把蓝图贴上去">贴合格子<kbd id="kF7">Ctrl+F7</kbd></button>
-  <button class="sq" data-d="-1,0" title="左移一格">←</button><button class="sq" data-d="0,-1" title="上移一格">↑</button><button class="sq" data-d="0,1" title="下移一格">↓</button><button class="sq" data-d="1,0" title="右移一格">→</button>
+  <button class="sq" data-d="-1,0" title="左移（切到细移可挪 0.1 格）">←</button><button class="sq" data-d="0,-1" title="上移（切到细移可挪 0.1 格）">↑</button><button class="sq" data-d="0,1" title="下移（切到细移可挪 0.1 格）">↓</button><button class="sq" data-d="1,0" title="右移（切到细移可挪 0.1 格）">→</button>
   <button id="turn">转 90°</button>
+  <button id="fineBtn" title="旋转 1°/5°/45°、细移 0.1 格、缩放和透视倾角">微调</button>
   <button id="corners" title="自动贴不准时，拖四个黄点对到格子角上">手动对四角</button>
   <button id="half" data-land title="和游戏里的线总差半格时点一下（拿地砖画笔贴合的才需要）">错开半格</button>
   <span class="now" id="baseBox" data-land title="蓝图贴着的这块地在第几层，一般会自己认出来">这块地在 <button class="sq" id="bM">−</button><b id="bTxt"></b><button class="sq" id="bP">＋</button></span>
@@ -87,13 +93,28 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
 
  <div class="grp wrap" id="rowBuild">
   <div class="seg" id="filter">
-   <button data-f="all" title="整块蓝图都显示">全部</button><button data-f="color" title="一次只显示一种砖">一种一种</button><button data-f="row" title="一次只显示一排">一排一排</button>
+   <button data-f="all" title="整块蓝图都显示">全部</button><button data-f="color" title="一次只显示一种砖">一种</button><button data-f="row" title="一次只显示一排">一排</button><button data-f="todo" title="收尾模式：只看未铺和铺错的砖，画面外自动箭头指路">仅未铺</button>
   </div>
   <div class="seg" id="steps" data-land><button data-p="auto">一步一步改</button><button data-p="all">全部显示</button></div>
   <div class="now" id="now"><button class="sq" id="prev">◀</button><span id="nowTxt" class="now"></span><button class="sq" id="next">▶</button></div>
   <span class="sp" data-land></span><button id="allDone" data-land title="这一步的格子全部标成改好了"></button>
  </div>
   <div class="now" id="slice"><button class="sq" id="sL" title="左边一块">◀</button><button class="sq" id="sU" title="上面一块">▲</button><button class="sq" id="sD" title="下面一块">▼</button><button class="sq" id="sR" title="右边一块">▶</button><b id="sTxt"></b><button id="mapBtn" title="看整张图铺到哪了，点一块就跳过去">全图</button></div>
+ </div>
+ <div id="fineBox" hidden>
+  <div class="row">
+   <span class="lbl">旋转 <b id="degTxt">0°</b></span>
+   <button data-deg="-45">-45°</button><button data-deg="-5">-5°</button><button data-deg="-1">-1°</button>
+   <button data-deg="1">+1°</button><button data-deg="5">+5°</button><button data-deg="45">+45°</button>
+   <button id="degReset" title="把微调角度归零">回正</button>
+  </div>
+  <div class="row">
+   <button id="stepFine" title="打开后，上面 ← ↑ ↓ → 每次细挪 0.1 格">细移 0.1 格</button>
+   <span class="lbl">大小</span><button data-sc="0.95">-5%</button><button data-sc="0.99">-1%</button><button data-sc="1.01">+1%</button><button data-sc="1.05">+5%</button>
+   <span class="lbl">透视</span><button data-pitch="2" title="远处偏窄、更斜时点更平">更平</button><button data-pitch="-2" title="远处偏宽、太平时点更斜">更斜</button>
+   <button id="poseUndo" title="撤销上一步微调">撤销</button>
+  </div>
+  <div class="row"><small>快捷微调：摆位置时按住 Shift + 滚轮旋转 1°，Shift + 方向键细移 0.1 格</small></div>
  </div>
  <div class="row" id="rowRuns"><div id="runs"></div></div>
 
@@ -126,6 +147,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
    <button id="clear">清空进度</button>
    <button id="main">打开主界面</button>
    <span class="mut" id="f8">切换摆位置 / 铺砖：Ctrl+F8</span>
+   <span class="mut" data-tile>误判手动标好：F6</span>
   </div>
  </div>
  </div>
@@ -139,7 +161,7 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   'use strict';
   const { S, invoke, send, rowsOf, colsOf, blocks } = PP, $ = id => document.getElementById(id);
   const set = patch => { Object.assign(S.view, patch); render(); return invoke('update_view', { patch }); };
-  let map = false, told = false, more = false, leaving = false, msgAt = 0, lastMsg = '', clearAt = 0, doneAt = 0, mapAt = 0;
+  let map = false, told = false, more = false, fine = false, stepFine = false, leaving = false, msgAt = 0, lastMsg = '', clearAt = 0, doneAt = 0, mapAt = 0;
 
   // 一句话说清现在该做什么
   const terr = () => S.bp && S.bp.terrain ? TR.load(S.bp, S.prog.ground, S.prog.item_done) : null;
@@ -168,10 +190,14 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
       }
       return s && !s.left ? ['ok', '这一步改完了，点 ▶ 看下一步。'] : ['info', { up: '蓝色方块是要垫起来的。', down: '红色的坑是要挖掉的。', fill: '黄色的水要先填平。', pour: '青色的地方要挖成水。' }[s ? s.id.replace(/\d/, '') : ''] || '蓝色垫高，红色挖低，青色挖成水，黄色填平。'];
     }
-    if (v.mode !== 'build') return v.snapped ? ['info', '拖动蓝图到要铺的地方，位置对了就点「2 开始铺砖」。'] : v.looking ? ['info', '正在找游戏里的格子…'] : ['info', '先点「贴合格子」，让蓝图对上游戏里的格子。'];
+    if (v.mode !== 'build') return v.snapped ? ['info', '拖动蓝图到要铺的地方；歪了一点点可点「微调」，对准了就点「2 开始铺砖」。'] : v.looking ? ['info', '正在找游戏里的格子…'] : ['info', '先点「贴合格子」，让蓝图对上游戏里的格子。'];
     if (prog.total && prog.correct === prog.total) return ['ok', '全部铺对了，完工！'];
     if (prog.total && S.view.slice_on && !blockLeft()) return ['ok', '这一块铺完了！点箭头换下一块，或点「全图」挑一块。'];
-    if (prog.wrong) return ['warn', `有 ${prog.wrong} 块铺错了（红框）。点上面的数字，错的会闪。`];
+    if (v.filter === 'todo') {
+      const rem = Math.max(0, prog.total - prog.correct);
+      return [prog.wrong ? 'warn' : 'info', `收尾模式：还差 ${rem} 块${prog.wrong ? `（其中 ${prog.wrong} 块铺错）` : ''}；误判红框可指着按 F6 手动标好。`];
+    }
+    if (prog.wrong) return ['warn', `有 ${prog.wrong} 块铺错了（红框）。点上面的数字，错的会闪；误判可指着按 F6 标好。`];
     return ['info', '照着编号铺。鼠标指到哪格，就告诉你那格铺什么。'];
   }
 
@@ -212,10 +238,16 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
     $('score').hidden = !T && (v.verify === false || blind);
     $('score').innerHTML = `<span class="g">✓ ${prog.correct}/${prog.total}</span>` + (prog.wrong ? `<span class="r">✕ ${prog.wrong}</span>` : '') + (prog.unsure ? `<span class="o">? ${prog.unsure}</span>` : '');
     $('legend').classList.toggle('on', !!v.legend); $('moreBtn').classList.toggle('on', more); $('more').hidden = !more;
+    $('fineBtn').classList.toggle('on', fine); $('fineBox').hidden = build || !fine;
+    $('stepFine').classList.toggle('on', stepFine);
+    const fd = Math.round((S.pose.fine_deg || 0) * 10) / 10;
+    $('degTxt').textContent = `${fd > 0 ? '+' : ''}${fd}°`;
+    $('degReset').disabled = Math.abs(fd) < 0.05;
+    $('poseUndo').disabled = !S.pose.can_undo;
     $('rowClose').hidden = !leaving; $('close').classList.toggle('on', leaving);
     $('rowPlace').hidden = build; $('rowBuild').hidden = !build;
     [...$('filter').children].forEach(b => b.classList.toggle('on', b.dataset.f === v.filter));
-    $('now').hidden = T ? v.part === 'all' : v.filter === 'all';
+    $('now').hidden = T ? v.part === 'all' : (v.filter === 'all' || v.filter === 'todo');
     $('rowRuns').hidden = !!T || !build || v.filter !== 'row';
     if (T) {
       const id = TR.part(T, v.part), s = T.steps.find(s => s.id === id), k = T.steps.indexOf(s);
@@ -358,7 +390,20 @@ input[type=checkbox]{width:16px;height:16px;accent-color:#6fb242;margin:0}
   on('closeOnly', () => { leaving = false; render(); invoke('close_overlay'); });
   on('quit', () => invoke('quit_app'));
   on('snap', () => invoke('snap_now', {}));
-  document.querySelectorAll('[data-d]').forEach(b => { b.onclick = () => { const [dx, dy] = b.dataset.d.split(',').map(Number); invoke('shift_cells', { dx, dy, turns: 0, rev: ++S.rev }); }; });
+  on('fineBtn', () => { fine = !fine; render(); });
+  on('stepFine', () => { stepFine = !stepFine; render(); });
+  document.querySelectorAll('[data-d]').forEach(b => {
+    b.onclick = () => {
+      const [dx, dy] = b.dataset.d.split(',').map(Number);
+      if (stepFine) invoke('nudge_pose', { dx: dx * 0.1, dy: dy * 0.1, rev: ++S.rev });
+      else invoke('shift_cells', { dx, dy, turns: 0, rev: ++S.rev });
+    };
+  });
+  document.querySelectorAll('[data-deg]').forEach(b => { b.onclick = () => invoke('nudge_pose', { deg: +b.dataset.deg, rev: ++S.rev }); });
+  on('degReset', () => { const fd = S.pose.fine_deg || 0; if (Math.abs(fd) >= 0.05) invoke('nudge_pose', { deg: -fd, rev: ++S.rev }); });
+  document.querySelectorAll('[data-sc]').forEach(b => { b.onclick = () => invoke('nudge_pose', { scale: +b.dataset.sc, rev: ++S.rev }); });
+  document.querySelectorAll('[data-pitch]').forEach(b => { b.onclick = () => invoke('nudge_pose', { pitch: +b.dataset.pitch, rev: ++S.rev }); });
+  on('poseUndo', () => invoke('undo_pose'));
   on('turn', () => invoke('shift_cells', { dx: 0, dy: 0, turns: 1, rev: ++S.rev }));
   on('corners', () => { invoke('stop_looking'); send('bp-corners', null); });
   $('filter').onclick = e => {
