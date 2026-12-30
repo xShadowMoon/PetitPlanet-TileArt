@@ -4,6 +4,7 @@
 :root[data-theme=dark]{color-scheme:dark;--bg:#0f160e;--card:#172119;--ink:#e8f0e2;--mut:#9cb097;--deep:#9ad474;--line:#293827;--stage:#0b110a;--shadow:0 4px 22px rgba(0,0,0,.35)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "PingFang SC","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+img{-webkit-user-drag:none;user-drag:none}
 header{background:linear-gradient(180deg,#5ba437,#488a2a);color:#fff;padding:10px 16px}
 header .in,main{max-width:1280px;margin:0 auto}
 header .top{display:flex;justify-content:space-between;align-items:center;gap:12px}

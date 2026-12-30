@@ -1019,18 +1019,50 @@ function load(file) {
 $('drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
 if ($('changeImgBtn')) $('changeImgBtn').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('file').click(); } };
 $('file').onchange = e => { const f = e.target.files && e.target.files[0]; if (f) load(f); e.target.value = ''; };
-['dragover', 'dragenter'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.add('on'); }));
-['dragleave', 'drop'].forEach(t => $('drop').addEventListener(t, e => { e.preventDefault(); $('drop').classList.remove('on'); }));
-$('drop').addEventListener('drop', e => load(e.dataTransfer.files[0]));
-// 进入工作台后也可拖拽图片到任意位置直接替换
-addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+function hasUnsavedEdits() {
+  return !!((S.mask && S.mask.some(Boolean)) || (S.over && S.over.some(v => v >= 0)) || S.editCache.size > 0);
+}
+function loadDroppedOrPasted(file) {
+  if (!file) return;
+  if (S.img) {
+    const msg = hasUnsavedEdits()
+      ? '当前画布有手动修图内容，确定替换为新图片吗？（未保存的修改会丢失）'
+      : '确定替换为新图片吗？';
+    if (!confirm(msg)) return;
+  }
+  load(file);
+}
+let internalDrag = false;
+addEventListener('dragstart', e => {
+  internalDrag = true;
+  e.preventDefault();
+}, true);
+['dragend', 'pointerup', 'pointercancel', 'blur'].forEach(t => addEventListener(t, () => { internalDrag = false; }, true));
+['dragover', 'dragenter'].forEach(t => $('drop').addEventListener(t, e => {
+  if (internalDrag || !e.dataTransfer?.types?.includes('Files')) return;
+  e.preventDefault();
+  $('drop').classList.add('on');
+}));
+['dragleave', 'drop'].forEach(t => $('drop').addEventListener(t, e => { $('drop').classList.remove('on'); }));
+$('drop').addEventListener('drop', e => {
+  e.preventDefault();
+  if (internalDrag) { internalDrag = false; return; }
+  loadDroppedOrPasted(e.dataTransfer?.files?.[0]);
+});
+// 进入工作台后也可拖拽外部图片替换，但屏蔽页面内部拖拽并二次确认，防止误把地砖小图标拖进去覆盖修图
+addEventListener('dragover', e => { if (!internalDrag && e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
 addEventListener('drop', e => {
   if (e.target.closest('#drop')) return;
+  if (internalDrag) { internalDrag = false; e.preventDefault(); return; }
   const f = e.dataTransfer?.files?.[0];
-  if (f) { e.preventDefault(); load(f); }
+  if (f) { e.preventDefault(); loadDroppedOrPasted(f); }
 });
-addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) load(f); });
-const loadSample = () => { if (SAMPLE_URI.startsWith('data:image/')) loadImageUrl(SAMPLE_URI, false); };
+addEventListener('paste', e => { const f = [...(e.clipboardData?.files || [])][0]; if (f) loadDroppedOrPasted(f); });
+const loadSample = () => {
+  if (!SAMPLE_URI.startsWith('data:image/')) return;
+  if (S.img && hasUnsavedEdits() && !confirm('当前画布有手动修图内容，确定切换为示例图吗？（未保存的修改会丢失）')) return;
+  loadImageUrl(SAMPLE_URI, false);
+};
 $('trySample').onclick = $('trySampleEmpty').onclick = loadSample;
 if ($('hdrLoadProj')) $('hdrLoadProj').onclick = () => $('projFile').click();
 if ($('loadProjEmpty')) $('loadProjEmpty').onclick = () => $('projFile').click();
